@@ -19,8 +19,10 @@ rejection evidence for the lifetime of each provider behavior.
 REST/MCP shapes, serial protocol, heartbeat/capabilities, hot reconfiguration,
 touch and semantic LED control retain their existing boundaries.
 See the [provider implementation and limits](architecture/physical-provider-interface.md).
-MQTT, ESPHome, distributed source configuration/history and hardware validation
-remain deferred; this introduces no network dependency or new runtime settings.
+Optional MQTT observation ingress is implemented; see [MQTT](mqtt.md). MQTT
+sources are isolated from native context/history and existing REST/MCP. Direct
+ESPHome Native API, source-aware public history and hardware validation remain
+deferred.
 
 ### Hardware baseline
 

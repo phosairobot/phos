@@ -1278,6 +1278,17 @@ def build_runtime(
     core.add_behavior(semantic_overlay)
     native_provider = NativeSerialPhysicalProvider(controller)
     register_physical_provider(core, native_provider)
+    if config.mqtt_enabled:
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.physical import ClockTrustPolicy
+        def mqtt_secret_store():
+            return secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets")
+        for broker in config.mqtt_brokers:
+            provider = MqttPhysicalProvider(core, broker, secrets_factory=mqtt_secret_store,
+                                            base_dir=config.resolve_path(Path(".")))
+            policy = ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
+                                      broker.get("max_clock_skew_seconds", 300))
+            register_physical_provider(core, provider, clock_policy=policy)
     # Provider lifecycle may yield during activation. Start rendering after
     # those boundaries so its first frame sees completed Core startup.
     core.add_behavior(eye_render_loop)

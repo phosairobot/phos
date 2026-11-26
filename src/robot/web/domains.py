@@ -67,7 +67,7 @@ GROUPS["runtime_camera_preview"] = [GROUPS["vision"][1]]
 GROUPS["runtime_expression"] = GROUPS["expression"]
 GROUPS["runtime_logging"] = GROUPS["logging"]
 GROUPS["behavior"] = [("behavior", "Eye behavior", ("behavior.",), None)]
-GROUPS["integrations"] = GROUPS["security"]
+GROUPS["integrations"] = [*GROUPS["security"], ("mqtt", "MQTT observations", ("mqtt.",), None)]
 GROUPS["backgrounds"] = []
 GROUPS["voice"] = [("stt", "Speech-to-text", ("voice.enabled", "voice.stt.provider"), None),
                     ("vosk", "Local / Vosk", ("voice.stt.model_path", "voice.stt.language"), "local"),

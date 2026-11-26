@@ -421,7 +421,8 @@ compatible for direct consumers, while runtime composition selects the provider
 ingress path. Touch and expressive LED output keep their existing services.
 The internal envelope does not change REST/MCP contracts or history semantics.
 
-MQTT and ESPHome remain subsequent optional providers. Distributed source
+MQTT is an optional observation-only provider; ESPHome Native API remains a
+subsequent optional provider. Distributed source
 configuration, spatial/fusion logic, source-aware history and public contract
 extensions remain separate milestones. Reject a second provider/sensor manager,
 third event bus, universal actuation API or required network/cloud dependency.

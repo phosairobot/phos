@@ -132,6 +132,7 @@ nav:
           - MCP protocol reference: mcp.md
           - API contract notes: api.md
           - Hardware controller protocol: hardware-controller.md
+          - MQTT observations: mqtt.md
           - Display & expressions: visual-system.md
           - Vision pipeline: vision.md
           - Vision model evaluation: vision-model-evaluation.md

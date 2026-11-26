@@ -308,6 +308,7 @@ class CloudExpressionConfig:
 # The section structure maps to the existing typed RuntimeConfig surface. Values
 # Values live only in phos.yaml; this mapping is schema, not a second set of defaults.
 _SCHEMA = {
+    "mqtt": {"enabled": "mqtt_enabled", "brokers": "mqtt_brokers"},
     "web": {"enabled": "web_enabled", "host": "web_host", "port": "web_port"},
     "mcp": {"enabled": "mcp_enabled", "host": "mcp_host", "port": "mcp_port", "path": "mcp_path",
             "authentication": {"mode": "mcp_authentication_mode", "anonymous_permission_profile": "mcp_anonymous_permission_profile"}},
@@ -413,7 +414,7 @@ _SCHEMA = {
 _PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error"}
 _TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
-                 "interaction_supported_languages"}
+                 "interaction_supported_languages", "mqtt_brokers"}
 
 
 def _decode(document, schema=_SCHEMA, location="config"):
@@ -475,6 +476,8 @@ class RuntimeConfig:
     """
 
     environmental_type: str
+    mqtt_enabled: bool
+    mqtt_brokers: tuple
     environmental_provider: str
     presence_led_reactions_enabled: bool
     presence_led_entered_duration_ms: int
@@ -718,6 +721,7 @@ class RuntimeConfig:
                 overrides[name] = Path(overrides[name]).resolve()
         repository = ConfigRepository()
         document = repository.document()
+        document.setdefault("mqtt", {"enabled": False, "brokers": []})
         appearance = document.setdefault("appearance", {"config_file": None})
         if isinstance(appearance, dict):
             appearance.setdefault("presentation_owner", {"agent_id": None}); appearance.setdefault("mode", "global")
@@ -780,6 +784,7 @@ class RuntimeConfig:
                 display["state_effects"].pop("smooth_transitions", None)
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
+            document.setdefault("mqtt", {"enabled": False, "brokers": []})
             appearance = document.setdefault("appearance", {"config_file": None})
             if isinstance(appearance, dict):
                 appearance.setdefault("presentation_owner", {"agent_id": None}); appearance.setdefault("mode", "global")
@@ -832,7 +837,7 @@ class RuntimeConfig:
                     elif isinstance(value, Path):
                         value = str(value)
                     elif isinstance(value, tuple):
-                        value = list(value)
+                        value = copy.deepcopy(list(value))
                     result[key] = value
             return result
         return encode(_SCHEMA)
@@ -847,6 +852,10 @@ class RuntimeConfig:
             value = self.resolve_path(getattr(self, name))
             if value is not None:
                 section[key] = os.path.relpath(value, path.parent)
+        for broker in document["mqtt"]["brokers"]:
+            ca_file = broker["tls"]["ca_file"]
+            if ca_file is not None:
+                broker["tls"]["ca_file"] = os.path.relpath(self.resolve_path(Path(ca_file)), path.parent)
         validated = self.from_dict(document, base_dir=path.parent)
         return validated.to_dict()
 
@@ -872,6 +881,8 @@ class RuntimeConfig:
         return self.face_tracking_enabled or self.expression_enabled or self.camera_preview_enabled
 
     def validate(self) -> None:
+        from robot.mqtt_config import validate_mqtt_settings
+        validate_mqtt_settings(self.mqtt_enabled, self.mqtt_brokers)
         def number(name, *, minimum=0, inclusive=False, maximum=None, integer=False):
             value = getattr(self, name)
             if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)

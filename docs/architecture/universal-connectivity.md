@@ -1,6 +1,7 @@
 # Universal connectivity within a bounded scope
 
-Status: proposed; no MQTT or ESPHome integration is implemented by this document.
+Status: native serial and optional MQTT observation provider implemented;
+ESPHome Native API remains proposed.
 See the [architecture audit](physical-intelligence-vision.md) for the source
 baseline, implementation sequence, and evidence limits. “Universal” describes
 normalization into PHOS semantics, not support for every device or protocol.
@@ -18,7 +19,7 @@ Initial connectivity work is limited to:
 | Path | Current status | Proposed responsibility |
 | --- | --- | --- |
 | Existing native hardware and USB serial | Implemented | Preserve framing, discovery, heartbeat, session retirement, telemetry and resolved expressive LED output |
-| MQTT | Absent from runtime/configuration/dependencies | Optional subscription-only adapter for explicit typed measurement mappings |
+| MQTT | Implemented as an optional provider | Subscription-only typed observation mappings; see [MQTT](../mqtt.md) |
 | ESPHome Native API | Absent from runtime/configuration/dependencies | Optional direct connection and sensor-state subscriptions for approved entities |
 
 No other protocol is to be implemented during this initiative. Home Assistant

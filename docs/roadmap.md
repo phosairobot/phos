@@ -11,8 +11,9 @@ status and hardware validation records below remain unchanged.
 
 The [native physical-provider foundation](architecture/physical-provider-interface.md#implemented-native-provider-foundation)
 is now implemented: a shared asynchronous contract, Core lifecycle registration,
-native adapter and awaited observation ingress. This does not complete the
-broader PI-1–PI-7 source-aware/spatial roadmap or implement MQTT/ESPHome.
+native adapter and awaited observation ingress. Optional MQTT ingress is
+implemented as described in [MQTT](mqtt.md). This does not complete the broader
+PI-1–PI-7 source-aware/spatial roadmap or implement ESPHome Native API.
 
 ## Current feature status — Expanded Eye Expressions
 

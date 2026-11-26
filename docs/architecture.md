@@ -2,13 +2,13 @@
 
 For the documentation-only audit and proposed source-aware evolution, see
 [Physical intelligence vision and architecture audit](architecture/physical-intelligence-vision.md).
-Its MQTT, ESPHome, spatial and fusion designs are proposals, not implemented
-capabilities or replacements for the accepted architecture below.
+Its spatial, fusion and ESPHome Native API designs are proposals. The optional
+[MQTT observation provider](mqtt.md) is implemented with source isolation.
 
 The [physical provider interface](architecture/physical-provider-interface.md)
 records the implemented native-provider foundation: provider lifecycle uses the
 existing Core behavior registry and awaited observations use the existing event
-bus. MQTT, ESPHome and distributed-source views remain deferred.
+bus. ESPHome Native API and distributed-source public views remain deferred.
 
 ## High-level model
 
