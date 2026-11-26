@@ -201,6 +201,8 @@ class RemoteApplicationService:
     def health(self): return self._call("health")
     def capabilities(self): return self._call("capabilities")
     def config(self): return self._call("config")
+    def mqtt_discovery_candidates(self): return self._call("mqtt_discovery_candidates")
+    def mqtt_discovery_action(self, value): return self._call("mqtt_discovery_action", value)
     def update_config(self, value): return self._call("update_config", value)
     def configure_runtime(self, value): return self._call("configure_runtime", value)
     def configure_stt(self, value): return self._call("configure_stt", value)
@@ -312,6 +314,154 @@ class RemoteApplicationService:
 
 class PhosApplicationService:
     """Small provider-neutral command boundary for a running PHOS instance."""
+
+    def invalidate_mqtt_approval(self, provider_id, candidate_id, revision):
+        """Persist a known discovery revision change through canonical configuration."""
+        if self._lifecycle is None:
+            raise RuntimeError("configuration_unavailable")
+        with self._mqtt_review_lock:
+            document = self._lifecycle.config_repository.load().to_dict()
+            broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+            if broker is None:
+                return
+            approval = next((a for a in broker.get("discovery_approvals", []) if a["candidate_id"] == candidate_id), None)
+            if approval is None or approval["revision"] != revision or approval.get("invalidated"):
+                return
+            approval["invalidated"] = True
+            config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+            self._lifecycle.config_repository.save(config)
+
+    def mqtt_discovery_candidates(self):
+        """Expose bounded metadata through the administrator application boundary."""
+        candidates = [candidate for provider in getattr(self._runtime, "_mqtt_providers", ())
+                      for candidate in provider.discovery_candidates()]
+        if self._lifecycle is not None:
+            brokers = self._lifecycle.config_repository.load().to_dict()["mqtt"]["brokers"]
+            approvals = {(b["id"], a["candidate_id"]): a for b in brokers for a in b.get("discovery_approvals", [])}
+            for candidate in candidates:
+                candidate["approval"] = approvals.get((candidate["provider_id"], candidate["candidate_id"]))
+                provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == candidate["provider_id"]), None)
+                runtime_status = provider.discovery_runtime_status(candidate["candidate_id"]) if provider else "pending_activation"
+                candidate["runtime_status"] = runtime_status if candidate["approval"] or runtime_status in {"revoked", "reconciliation_pending"} else "pending_review"
+                candidate["runtime_info"] = provider.discovery_runtime_info(candidate["candidate_id"]) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
+            present = {(c["provider_id"], c["candidate_id"]) for c in candidates}
+            for (provider_id, candidate_id), approval in approvals.items():
+                if (provider_id, candidate_id) not in present:
+                    candidates.append({"provider_id": provider_id, "candidate_id": candidate_id,
+                        "config_topic": approval["config_topic"], "component_id": approval["component_id"],
+                        "revision": approval["revision"], "metadata": {"name": approval["display_name"]},
+                        "mapping": approval["mapping"], "diagnostic": "not_currently_discovered",
+                        "edit": None, "rejected": False, "approval": approval})
+                    provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id), None)
+                    candidates[-1]["runtime_status"] = provider.discovery_runtime_status(candidate_id) if provider else "pending_activation"
+                    candidates[-1]["runtime_info"] = provider.discovery_runtime_info(candidate_id) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
+        return candidates
+
+    def mqtt_discovery_action(self, request):
+        """Review and persist MQTT discovery mappings; activation is separate."""
+        import copy
+        if self._lifecycle is None or not isinstance(request, dict):
+            raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
+        action, provider_id, candidate_id = (request.get(k) for k in ("action", "provider_id", "candidate_id"))
+        revision = request.get("revision")
+        if action not in {"edit", "approve", "reject", "revoke"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
+            raise ApplicationError("invalid_request", "Invalid discovery request.")
+        if action == "revoke":
+            with self._mqtt_review_lock:
+                document = self._lifecycle.config_repository.load().to_dict()
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                if broker is None:
+                    raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+                approvals = broker.get("discovery_approvals", [])
+                broker["discovery_approvals"] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                try:
+                    config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                    self._lifecycle.config_repository.save(config)
+                except (ConfigurationError, OSError) as error:
+                    raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
+            provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id), None)
+            if provider is not None:
+                try:
+                    provider.revoke_discovery_runtime(candidate_id)
+                except Exception as error:
+                    raise ApplicationError("deactivation_pending", "Approval was removed but runtime deactivation is not confirmed; restart PHOS.", status=503) from error
+            return {"status": "revoked", "activation": "inactive"}
+        providers = [p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id]
+        if not providers:
+            raise ApplicationError("provider_not_found", "MQTT provider is unavailable.", status=404)
+        provider = providers[0]
+        try:
+            with self._mqtt_review_lock:
+                if action == "reject":
+                    provider.reject_discovery_candidate(candidate_id, revision)
+                    return {"status": "rejected"}
+                if action == "edit":
+                    edit = request.get("edit")
+                    if not isinstance(edit, dict) or set(edit) != {"mapping", "display_name"} or not isinstance(edit["mapping"], dict):
+                        raise ApplicationError("invalid_mapping", "A complete MQTT mapping and display name are required.")
+                    self._validate_discovery_mapping(provider_id, edit["mapping"], candidate_id)
+                    if edit["display_name"] is not None and (not isinstance(edit["display_name"], str) or not 1 <= len(edit["display_name"]) <= 128 or any(ord(c) < 32 for c in edit["display_name"])):
+                        raise ApplicationError("invalid_mapping", "Invalid display name.")
+                    provider.edit_discovery_candidate(candidate_id, revision, copy.deepcopy(edit))
+                    return {"status": "edited"}
+
+                def persist(candidate, edit):
+                    document = self._lifecycle.config_repository.load().to_dict()
+                    broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                    if broker is None:
+                        raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+                    approvals = broker.setdefault("discovery_approvals", [])
+                    previous = next((a for a in approvals if a["candidate_id"] == candidate_id), None)
+                    if action == "revoke":
+                        approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                    else:
+                        if candidate["mapping"] is None and edit is None:
+                            raise ApplicationError("unsupported_candidate", "This candidate cannot be approved.")
+                        mapping = copy.deepcopy(edit["mapping"] if edit else candidate["mapping"])
+                        if request.get("mapping") != mapping:
+                            raise ApplicationError("stale_review", "Review the current proposed mapping before approval.", status=409)
+                        if mapping.get("id") != "discovery-" + candidate_id:
+                            raise ApplicationError("invalid_mapping", "The source identity must remain stable.")
+                        name = edit["display_name"] if edit else candidate["metadata"].get("name")
+                        approval = {"candidate_id": candidate_id, "revision": revision, "config_topic": candidate["config_topic"], "component_id": candidate["component_id"], "display_name": name, "mapping": mapping}
+                        for existing in broker["sources"]:
+                            if existing.get("id") == mapping.get("id") or (existing.get("topic"), existing.get("quantity"), existing.get("field")) == (mapping.get("topic"), mapping.get("quantity"), mapping.get("field")):
+                                raise ApplicationError("mapping_conflict", "A manual mapping already uses this source.", status=409)
+                        if previous == approval:
+                            state = provider.discovery_runtime_status(candidate_id)
+                            return {"status": "approved", "activation": "active" if state == "active" else "pending"}
+                        approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                        approvals.append(approval)
+                    try:
+                        config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                        self._lifecycle.config_repository.save(config)
+                    except (ConfigurationError, OSError) as error:
+                        raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
+                    return {"status": "revoked" if action == "revoke" else "approved", "activation": "pending" if action == "approve" else "inactive", "_changed": True}
+                result = provider.review_discovery_candidate(candidate_id, revision, persist)
+            if result.pop("_changed", False) and result.get("status") == "approved":
+                try:
+                    provider.revoke_discovery_runtime(candidate_id)
+                    provider.mark_discovery_pending(candidate_id)
+                except Exception as error:
+                    raise ApplicationError("deactivation_pending", "Approval was saved but prior runtime deactivation is not confirmed; restart PHOS.", status=503) from error
+            return result
+        except ValueError as error:
+            if str(error) in {"stale_revision", "candidate_not_found"}:
+                raise ApplicationError(str(error), "Candidate changed or is unavailable.", status=409) from error
+            raise
+
+    def _validate_discovery_mapping(self, provider_id, mapping, candidate_id):
+        document = self._lifecycle.config_repository.load().to_dict()
+        broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+        if broker is None:
+            raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+        broker["discovery_approvals"] = [a for a in broker.get("discovery_approvals", []) if a["candidate_id"] != candidate_id]
+        broker["sources"].append(mapping)
+        try:
+            RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+        except ConfigurationError as error:
+            raise ApplicationError("invalid_mapping", "The MQTT mapping is invalid.") from error
     def __init__(self, runtime, *, lifecycle=None, clock=time.monotonic):
         self._runtime = runtime
         self._core = runtime.core
@@ -333,6 +483,7 @@ class PhosApplicationService:
         self._last: dict[str, object] = {}
         self._semantic_availability = self._semantic_health = None
         self._lock = RLock()
+        self._mqtt_review_lock = RLock()
         self._unsubscribers = [
             self._core.events.subscribe(STATE_CHANGED, lambda event: self._emit("robot_state_changed", event.data)),
             self._core.events.subscribe(STATE_CHANGED, self._on_robot_state_changed),

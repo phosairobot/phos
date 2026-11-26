@@ -2769,3 +2769,56 @@ def test_imu_form_and_status_use_shared_configuration_and_lifecycle(setup):
     page = client.get('/configuration/sensors').get_data(as_text=True)
     assert 'stale' in page and 'No fresh reading' in page
     assert '1.250 / 2.500' not in page
+
+
+def test_mqtt_discovery_listing_requires_admin_and_escapes_metadata(setup):
+    _, path, _ = setup
+
+    class CandidateService:
+        def mqtt_discovery_candidates(self):
+            return [{"candidate_id": "c1", "provider_id": "broker", "config_topic": "homeassistant/sensor/a/config", "metadata": {"name": "<script>bad</script>"}, "mapping": {"topic": "room/temp"}, "diagnostic": None, "revision": "rev"}]
+
+    app = create_app(path, application_service=CandidateService())
+    assert app.test_client().get("/api/v1/mqtt/discovery/candidates").status_code == 401
+    client = authorize(app)
+    response = client.get("/api/v1/mqtt/discovery/candidates")
+    assert response.status_code == 200
+    assert response.get_json()["candidates"][0]["revision"] == "rev"
+    page = client.get("/configuration/integrations")
+    assert page.status_code == 200
+    assert "&lt;script&gt;bad&lt;/script&gt;" in page.get_data(as_text=True)
+    assert "<script>bad</script>" not in page.get_data(as_text=True)
+
+
+def test_mqtt_discovery_review_controls_persist_and_revoke(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.runtime import build_runtime
+    from robot.ui import MemoryEyeDisplay
+    from tests.test_mqtt_provider import broker
+
+    settings = broker(sources=[], discovery={"enabled": True, "prefix": "homeassistant"})
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,), startup_ready_sound_enabled=False)
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    runtime._application_service._lifecycle = SimpleNamespace(config_repository=ConfigRepository(path), path=path)
+    provider = runtime._mqtt_providers[0]
+    provider._discovery_message("homeassistant/sensor/room/temp/config", json.dumps({"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}).encode())
+    app = create_app(path, application_service=runtime._application_service)
+    assert app.test_client().post("/api/v1/mqtt/discovery/candidates", json={}).status_code == 401
+    client = authorize(app)
+    page = client.get("/configuration/integrations")
+    candidate = runtime._application_service.mqtt_discovery_candidates()[0]
+    data = {"csrf_token": csrf(page), "provider_id": candidate["provider_id"], "candidate_id": candidate["candidate_id"], "revision": candidate["revision"], "mapping": json.dumps(candidate["mapping"]), "display_name": "Kitchen", "action": "edit"}
+    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    data["action"] = "approve"
+    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
+    data["action"] = "revoke"
+    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
+    data["action"] = "reject"
+    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert runtime._application_service.mqtt_discovery_candidates()[0]["rejected"]

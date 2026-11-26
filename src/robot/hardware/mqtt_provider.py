@@ -8,6 +8,7 @@ import json
 import logging
 import random
 import ssl
+import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -25,6 +26,10 @@ from robot.physical import (
 
 _MAX_PAYLOAD = 4096
 _MAX_QUEUE = 128
+
+
+class _CleanReconnect(Exception):
+    """Reconnect with a clean session to remove unverified subscriptions."""
 
 
 def _field(document, path):
@@ -78,9 +83,43 @@ class MqttPhysicalProvider:
             item["id"]: {"mapping": item, "last": None, "availability": "unknown"}
             for item in settings["sources"]
         }
+        self._manual_ids = frozenset(self._sources)
+        self._approvals = {
+            a["candidate_id"]: a for a in settings.get("discovery_approvals", [])
+        }
+        self._invalidated = {
+            cid
+            for cid, approval in self._approvals.items()
+            if approval.get("invalidated")
+        }
+        self._invalidation_handler = None
+        self._invalidation_failures = set()
+        self._invalidation_retry_after = {}
+        self._runtime_status = {
+            key: (
+                "reapproval_required"
+                if key in self._invalidated
+                else "pending_activation"
+            )
+            for key in self._approvals
+        }
+        self._message_lock = None
+        self._loop = None
+        self._client_session = None
+        self._reconcile_requested = None
+        self._reconcile_complete = None
         self._connected_at = None
         self._attempts = self._accepted = self._rejected = self._retained = 0
         self._active_topics = ()
+        self._discovery = settings.get(
+            "discovery", {"enabled": False, "prefix": "homeassistant"}
+        )
+        self._candidates = {}
+        self._candidate_edits = {}
+        self._candidate_rejections = set()
+        self._discovery_lock = threading.Lock()
+        self._discovery_rejected = 0
+        self._discovery_error = None
 
     @property
     def provider_id(self):
@@ -90,6 +129,10 @@ class MqttPhysicalProvider:
         if self._task is not None and not self._task.done():
             return
         self._sink = sink
+        self._loop = asyncio.get_running_loop()
+        self._message_lock = asyncio.Lock()
+        self._reconcile_requested = asyncio.Event()
+        self._reconcile_complete = asyncio.Event()
         self._task = self._core.tasks.create(
             self._run(), name=f"mqtt:{self.provider_id}"
         )
@@ -142,6 +185,11 @@ class MqttPhysicalProvider:
         )
 
     def diagnostics(self):
+        with self._discovery_lock:
+            discovery_count = len(self._candidates)
+            compatible_count = sum(
+                c.mapping is not None for c in self._candidates.values()
+            )
         return {
             "connection": self._connection.value,
             "last_connected_at": self._connected_at,
@@ -152,11 +200,322 @@ class MqttPhysicalProvider:
             "rejected": self._rejected,
             "retained_withheld": self._retained,
             "last_error": self._error.code if self._error else None,
+            "discovery_enabled": self._discovery["enabled"],
+            "discovery_candidates": discovery_count,
+            "discovery_compatible": compatible_count,
+            "discovery_rejected": self._discovery_rejected,
+            "discovery_last_error": self._discovery_error,
             "sources": {
                 sid: self._source_status(source)
                 for sid, source in self._sources.items()
             },
         }
+
+    def discovery_candidates(self):
+        """Return a detached bounded snapshot; candidates have no authority."""
+        from dataclasses import asdict
+        from robot.mqtt_discovery import candidate_revision
+
+        with self._discovery_lock:
+            return [
+                {
+                    **asdict(candidate),
+                    "revision": candidate_revision(candidate),
+                    "edit": self._candidate_edits.get(candidate.candidate_id),
+                    "rejected": candidate.candidate_id in self._candidate_rejections,
+                }
+                for candidate in self._candidates.values()
+            ]
+
+    def discovery_runtime_status(self, candidate_id):
+        return self._runtime_status.get(candidate_id, "pending_activation")
+
+    def set_invalidation_handler(self, handler):
+        self._invalidation_handler = handler
+
+    def discovery_runtime_info(self, candidate_id):
+        source = self._sources.get("discovery-" + candidate_id)
+        freshness = "unknown"
+        if source is not None and source["last"] is not None:
+            freshness = (
+                "stale"
+                if self._clock() - source["last"]
+                >= source["mapping"]["stale_after_seconds"]
+                else "fresh"
+            )
+        return {
+            "connection": self._connection.value,
+            "availability": source["availability"] if source is not None else "unknown",
+            "freshness": freshness,
+        }
+
+    def mark_discovery_pending(self, candidate_id):
+        self._runtime_status[candidate_id] = "pending_activation"
+
+    async def _revoke_runtime(self, candidate_id):
+        async with self._message_lock:
+            known = (
+                candidate_id in self._approvals
+                or candidate_id in self._candidates
+                or candidate_id in self._runtime_status
+            )
+            self._approvals.pop(candidate_id, None)
+            self._invalidated.discard(candidate_id)
+            self._invalidation_failures.discard(candidate_id)
+            self._invalidation_retry_after.pop(candidate_id, None)
+            if known:
+                self._runtime_status[candidate_id] = "reconciliation_pending"
+            self._sources.pop("discovery-" + candidate_id, None)
+            reconnect = await self._reconcile_topics()
+            disconnected = self._client_session is None
+        if disconnected:
+            raise RuntimeError("broker_reconciliation_pending")
+        if reconnect:
+            await asyncio.wait_for(self._reconcile_complete.wait(), timeout=8)
+        if known:
+            self._runtime_status[candidate_id] = "revoked"
+
+    def revoke_discovery_runtime(self, candidate_id):
+        """Wait for any in-flight observation before confirming revocation."""
+        try:
+            running_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            running_loop = None
+        if running_loop is self._loop and running_loop is not None:
+            raise RuntimeError("runtime_deactivation_requires_service_thread")
+        if self._loop is None or not self._loop.is_running():
+            known = (
+                candidate_id in self._approvals
+                or candidate_id in self._candidates
+                or candidate_id in self._runtime_status
+            )
+            self._approvals.pop(candidate_id, None)
+            self._invalidated.discard(candidate_id)
+            self._invalidation_failures.discard(candidate_id)
+            self._invalidation_retry_after.pop(candidate_id, None)
+            self._sources.pop("discovery-" + candidate_id, None)
+            if known:
+                self._runtime_status[candidate_id] = "revoked"
+            return
+        future = asyncio.run_coroutine_threadsafe(
+            self._revoke_runtime(candidate_id), self._loop
+        )
+        try:
+            future.result(timeout=10)
+        except Exception:
+            future.cancel()
+            raise
+
+    async def _reconcile_topics(self):
+        client = self._client_session
+        if client is None:
+            return False
+        desired = {source["mapping"]["topic"] for source in self._sources.values()}
+        desired.update(
+            source["mapping"]["availability_topic"]
+            for source in self._sources.values()
+            if source["mapping"].get("availability_topic")
+        )
+        if self._discovery["enabled"]:
+            prefix = self._discovery["prefix"]
+            desired.update(
+                f"{prefix}/{component}/{suffix}/config"
+                for component in ("sensor", "binary_sensor", "device")
+                for suffix in ("+", "+/+")
+            )
+        current = set(self._active_topics)
+        for topic in sorted(desired - current):
+            result = await client.subscribe(topic, qos=self._settings["qos"])
+            if result and any(
+                getattr(code, "is_failure", False)
+                or (type(code) is int and code >= 128)
+                for code in result
+            ):
+                raise RuntimeError("subscription_rejected")
+            current.add(topic)
+            self._active_topics = tuple(sorted(current))
+        if current - desired:
+            # aiomqtt 2.x does not expose MQTT 5 UNSUBACK reason codes.
+            # Rebuild a clean session rather than assume removal succeeded.
+            self._reconcile_complete.clear()
+            self._reconcile_requested.set()
+            self._connection = PhysicalConnection.CONNECTING
+            return True
+        return False
+
+    async def _reconcile_discovery(self, topic, withdrawn=()):
+        from robot.mqtt_discovery import candidate_revision
+
+        with self._discovery_lock:
+            candidates = dict(self._candidates)
+        for cid, approval in self._approvals.items():
+            if approval["config_topic"] != topic:
+                continue
+            candidate = candidates.get(cid)
+            sid = "discovery-" + cid
+            if candidate is None and cid not in withdrawn:
+                self._sources.pop(sid, None)
+                self._runtime_status[cid] = (
+                    "invalidation_persistence_failed"
+                    if cid in self._invalidation_failures
+                    else "reapproval_required"
+                    if cid in self._invalidated
+                    else "pending_review"
+                )
+            elif (
+                cid in withdrawn
+                or cid in self._invalidated
+                or candidate_revision(candidate) != approval["revision"]
+            ):
+                self._sources.pop(sid, None)
+                needs_persistence = (
+                    cid not in self._invalidated or cid in self._invalidation_failures
+                )
+                if needs_persistence:
+                    self._invalidated.add(cid)
+                    if self._clock() < self._invalidation_retry_after.get(cid, 0):
+                        self._runtime_status[cid] = "invalidation_persistence_failed"
+                        continue
+                    try:
+                        if self._invalidation_handler is None:
+                            raise RuntimeError("configuration_unavailable")
+                        await asyncio.to_thread(
+                            self._invalidation_handler,
+                            self.provider_id,
+                            cid,
+                            approval["revision"],
+                        )
+                    except Exception:
+                        self._invalidation_failures.add(cid)
+                        self._invalidation_retry_after[cid] = self._clock() + 5
+                        self._runtime_status[cid] = "invalidation_persistence_failed"
+                        continue
+                    self._invalidation_failures.discard(cid)
+                    self._invalidation_retry_after.pop(cid, None)
+                self._runtime_status[cid] = "reapproval_required"
+            else:
+                self._sources[sid] = self._sources.get(sid) or {
+                    "mapping": approval["mapping"],
+                    "last": None,
+                    "availability": "unknown",
+                }
+                self._runtime_status[cid] = "pending_activation"
+        try:
+            reconnect = await self._reconcile_topics()
+        except Exception:
+            for cid, approval in self._approvals.items():
+                if approval["config_topic"] == topic:
+                    self._sources.pop("discovery-" + cid, None)
+                    self._runtime_status[cid] = "activation_failed"
+            raise
+        if reconnect:
+            return
+        for cid, approval in self._approvals.items():
+            if (
+                approval["config_topic"] == topic
+                and "discovery-" + cid in self._sources
+            ):
+                self._runtime_status[cid] = "active"
+
+    def review_discovery_candidate(self, candidate_id, revision, operation):
+        """Run a review transaction while announcements cannot change its revision."""
+        from dataclasses import asdict
+        from robot.mqtt_discovery import candidate_revision
+
+        with self._discovery_lock:
+            candidate = self._candidates.get(candidate_id)
+            if candidate is None:
+                raise ValueError("candidate_not_found")
+            if revision != candidate_revision(candidate):
+                raise ValueError("stale_revision")
+            return operation(asdict(candidate), self._candidate_edits.get(candidate_id))
+
+    def edit_discovery_candidate(self, candidate_id, revision, edit):
+        def apply(_candidate, _current):
+            self._candidate_edits[candidate_id] = edit
+            self._candidate_rejections.discard(candidate_id)
+
+        return self.review_discovery_candidate(candidate_id, revision, apply)
+
+    def reject_discovery_candidate(self, candidate_id, revision):
+        def apply(_candidate, _current):
+            self._candidate_rejections.add(candidate_id)
+            self._candidate_edits.pop(candidate_id, None)
+
+        return self.review_discovery_candidate(candidate_id, revision, apply)
+
+    def _discovery_message(self, topic, payload):
+        from robot.mqtt_discovery import DiscoveryError, parse_discovery
+
+        try:
+            candidates = parse_discovery(
+                self.provider_id, self._discovery["prefix"], topic, payload
+            )
+        except DiscoveryError as error:
+            with self._discovery_lock:
+                self._discovery_rejected += 1
+                self._discovery_error = str(error)
+                removed = {
+                    key
+                    for key, value in self._candidates.items()
+                    if value.config_topic == topic
+                }
+                self._candidates = {
+                    key: value
+                    for key, value in self._candidates.items()
+                    if value.config_topic != topic
+                }
+                for key in removed:
+                    self._candidate_edits.pop(key, None)
+                    if key not in self._approvals:
+                        self._runtime_status.pop(key, None)
+            return set()
+        with self._discovery_lock:
+            if payload == b"":
+                removed = {
+                    key
+                    for key, value in self._candidates.items()
+                    if value.config_topic == topic
+                }
+                self._candidates = {
+                    key: value
+                    for key, value in self._candidates.items()
+                    if value.config_topic != topic
+                }
+                for key in removed:
+                    self._candidate_edits.pop(key, None)
+                    self._candidate_rejections.discard(key)
+                    if key not in self._approvals:
+                        self._runtime_status.pop(key, None)
+                return {
+                    cid
+                    for cid, approval in self._approvals.items()
+                    if approval["config_topic"] == topic
+                }
+            withdrawn = set()
+            for candidate in candidates:
+                if candidate.diagnostic == "component_removed":
+                    withdrawn.add(candidate.candidate_id)
+                    self._candidates.pop(candidate.candidate_id, None)
+                    self._candidate_edits.pop(candidate.candidate_id, None)
+                    self._candidate_rejections.discard(candidate.candidate_id)
+                    if candidate.candidate_id not in self._approvals:
+                        self._runtime_status.pop(candidate.candidate_id, None)
+                elif (
+                    candidate.candidate_id in self._candidates
+                    or len(self._candidates) < 128
+                ):
+                    old = self._candidates.get(candidate.candidate_id)
+                    if old is not None:
+                        from robot.mqtt_discovery import candidate_revision
+
+                        if candidate_revision(old) != candidate_revision(candidate):
+                            self._candidate_edits.pop(candidate.candidate_id, None)
+                    self._candidates[candidate.candidate_id] = candidate
+                else:
+                    self._discovery_rejected += 1
+                    self._discovery_error = "candidate_capacity"
+            return withdrawn
 
     def _prepare_security(self):
         refs = (self._settings["username_ref"], self._settings["password_ref"])
@@ -203,6 +562,11 @@ class MqttPhysicalProvider:
             password=password,
             identifier=self._settings["client_id"],
             protocol=protocol,
+            **(
+                {"clean_start": True}
+                if self._settings["protocol"] == "5"
+                else {"clean_session": True}
+            ),
             tls_context=context,
             keepalive=self._settings["keepalive"],
             timeout=self._settings["timeout_seconds"],
@@ -225,6 +589,11 @@ class MqttPhysicalProvider:
                         for source in self._sources.values()
                         if source["mapping"].get("availability_topic")
                     )
+                    if self._discovery["enabled"]:
+                        prefix = self._discovery["prefix"]
+                        for component in ("sensor", "binary_sensor", "device"):
+                            topics.add(f"{prefix}/{component}/+/config")
+                            topics.add(f"{prefix}/{component}/+/+/config")
                     for topic in sorted(topics):
                         result = await client.subscribe(
                             topic, qos=self._settings["qos"]
@@ -236,17 +605,49 @@ class MqttPhysicalProvider:
                         ):
                             raise RuntimeError("subscription_rejected")
                     self._active_topics = tuple(sorted(topics))
+                    self._client_session = client
                     self._connection = PhysicalConnection.CONNECTED
                     self._connected_at = datetime.now(timezone.utc).isoformat()
                     self._error = None
-                    async for message in client.messages:
+                    self._reconcile_requested.clear()
+                    self._reconcile_complete.set()
+                    for cid, status in tuple(self._runtime_status.items()):
+                        if (
+                            status == "reconciliation_pending"
+                            and cid not in self._approvals
+                        ):
+                            self._runtime_status[cid] = "revoked"
+                    messages = client.messages.__aiter__()
+                    while True:
+                        receive = asyncio.ensure_future(messages.__anext__())
+                        wake = asyncio.create_task(self._reconcile_requested.wait())
+                        try:
+                            done, _ = await asyncio.wait(
+                                (receive, wake), return_when=asyncio.FIRST_COMPLETED
+                            )
+                            if wake in done:
+                                raise _CleanReconnect()
+                            try:
+                                message = receive.result()
+                            except StopAsyncIteration:
+                                raise OSError("connection ended") from None
+                        finally:
+                            for task in (receive, wake):
+                                if not task.done():
+                                    task.cancel()
+                            await asyncio.gather(receive, wake, return_exceptions=True)
                         previous_count = self._accepted
-                        await self._message(message)
+                        async with self._message_lock:
+                            await self._message(message)
+                        if self._reconcile_requested.is_set():
+                            raise _CleanReconnect()
                         if self._accepted > previous_count:
                             delay = self._settings["retry_initial_seconds"]
-                    raise OSError("connection ended")
             except asyncio.CancelledError:
                 raise
+            except _CleanReconnect:
+                delay = self._settings["retry_initial_seconds"]
+                continue
             except Exception as error:
                 was_connected = self._connection is PhysicalConnection.CONNECTED
                 category = (
@@ -285,7 +686,31 @@ class MqttPhysicalProvider:
                             pass
             finally:
                 self._connection = PhysicalConnection.DISCONNECTED
+                self._client_session = None
                 self._active_topics = ()
+                for sid in tuple(self._sources):
+                    if sid not in self._manual_ids:
+                        self._sources.pop(sid, None)
+                for cid in self._approvals:
+                    if self._runtime_status.get(cid) not in {
+                        "activation_failed",
+                        "invalidation_persistence_failed",
+                    }:
+                        self._runtime_status[cid] = (
+                            "reapproval_required"
+                            if cid in self._invalidated
+                            else "pending_activation"
+                        )
+                with self._discovery_lock:
+                    self._candidates.clear()
+                    self._candidate_edits.clear()
+                    self._candidate_rejections.clear()
+                for cid in tuple(self._runtime_status):
+                    if (
+                        cid not in self._approvals
+                        and self._runtime_status[cid] != "reconciliation_pending"
+                    ):
+                        self._runtime_status.pop(cid, None)
                 for source in self._sources.values():
                     source["availability"] = "unknown"
                     source["last"] = None
@@ -302,6 +727,23 @@ class MqttPhysicalProvider:
             message.payload,
             bool(message.retain),
         )
+        discovery_prefix = self._discovery["prefix"] + "/"
+        discovery_tail = (
+            topic[len(discovery_prefix) :].split("/")
+            if topic.startswith(discovery_prefix)
+            else []
+        )
+        if (
+            self._discovery["enabled"]
+            and len(discovery_tail) in (3, 4)
+            and discovery_tail[0] in {"sensor", "binary_sensor", "device"}
+            and discovery_tail[-1] == "config"
+        ):
+            # Approval persistence holds the candidate lock in the service
+            # thread; do not block the provider event loop while it completes.
+            withdrawn = await asyncio.to_thread(self._discovery_message, topic, payload)
+            await self._reconcile_discovery(topic, withdrawn)
+            return
         if not isinstance(payload, bytes) or len(payload) > _MAX_PAYLOAD:
             self._rejected += 1
             return

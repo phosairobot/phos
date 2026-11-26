@@ -1,6 +1,35 @@
 {% extends 'base.html' %}
 {% block content %}
 <h2>{{ page.title }}</h2><p>{{ page.description }}</p>
+{% if area == 'integrations' %}
+<section class="status" aria-label="MQTT discovery candidates">
+<h3>MQTT discovery candidates</h3>
+<p>New approvals require a PHOS restart. Activation waits for the current discovery configuration.</p>
+{% for candidate in mqtt_candidates %}
+<details><summary>{{ candidate.metadata.name or candidate.candidate_id }} — {{ candidate.provider_id }}</summary>
+<dl><dt>Compatibility</dt><dd>{{ candidate.diagnostic or 'Compatible for review' }}</dd>
+<dt>Discovery topic</dt><dd>{{ candidate.config_topic }}</dd>
+<dt>Revision</dt><dd>{{ candidate.revision }}</dd>
+<dt>Approval</dt><dd>{{ 'Approved' if candidate.approval else ('Rejected' if candidate.rejected else 'Pending review') }}</dd>
+<dt>Runtime mapping</dt><dd>{{ candidate.runtime_status | default('pending_review') | replace('_', ' ') }}</dd>
+<dt>Broker connection</dt><dd>{{ candidate.runtime_info.connection | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</dd>
+<dt>Device availability</dt><dd>{{ candidate.runtime_info.availability | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</dd>
+<dt>Measurement freshness</dt><dd>{{ candidate.runtime_info.freshness | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</dd></dl>
+<form method="post" action="{{ url_for('mqtt_discovery_review') }}">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="provider_id" value="{{ candidate.provider_id }}">
+<input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}">
+<input type="hidden" name="revision" value="{{ candidate.revision }}">
+<label>Display name <input name="display_name" value="{{ candidate.edit.display_name if candidate.edit else (candidate.metadata.name or '') }}"></label>
+<label>MQTT mapping (JSON)<textarea name="mapping" rows="10">{{ (candidate.edit.mapping if candidate.edit else candidate.mapping) | tojson(indent=2) }}</textarea></label>
+<button name="action" value="edit">Save edit</button>
+<button name="action" value="approve">Approve</button>
+<button name="action" value="reject">Reject</button>
+{% if candidate.approval %}<button name="action" value="revoke">Revoke</button>{% endif %}
+</form></details>
+{% else %}<p>No discovery candidates are currently available.</p>{% endfor %}
+</section>
+{% endif %}
 {% if area == 'controller' %}
 <p><a class="secondary-action" href="{{ url_for('configuration', area='controller') }}">Refresh Ports</a></p>
 <section class="status" aria-label="External hardware controller status"><h3>Connection status</h3><dl>

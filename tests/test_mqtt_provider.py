@@ -68,6 +68,7 @@ class FakeClient:
         self.messages = self
 
     async def __aenter__(self):
+        self.subscriptions.clear()
         return self
 
     async def __aexit__(self, *_args):
@@ -75,6 +76,11 @@ class FakeClient:
 
     async def subscribe(self, topic, *, qos):
         self.subscriptions.append((topic, qos))
+
+    async def unsubscribe(self, topic):
+        self.subscriptions = [
+            entry for entry in self.subscriptions if entry[0] != topic
+        ]
 
     def __aiter__(self):
         return self
@@ -747,5 +753,1407 @@ def test_runtime_native_and_external_same_metric_stay_separate(monkeypatch):
         finally:
             await runtime.stop()
         assert client.closed and runtime.core.tasks.active_count == 0
+
+    asyncio.run(exercise())
+
+
+def test_discovery_inactive_candidates_reconnect_and_removal():
+    async def exercise():
+        core, seen, clients = RobotCore(), [], []
+        settings = broker(
+            sources=[], discovery={"enabled": True, "prefix": "homeassistant"}
+        )
+        RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,)).validate()
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: clients.append(FakeClient()) or clients[-1],
+        )
+        register_physical_provider(core, provider)
+        core.events.subscribe(PHYSICAL_OBSERVATION, lambda e: seen.append(e))
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[-1].subscriptions))
+            client = clients[-1]
+            assert ("homeassistant/sensor/+/config", 1) in client.subscriptions
+            topic = "homeassistant/sensor/room/temp/config"
+            payload = json.dumps(
+                {"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+            ).encode()
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(lambda: len(provider.discovery_candidates()) == 1)
+            await client.queue.put(msg(topic, payload, retained=True))
+            await client.queue.put(msg("room/temp", b"22"))
+            await asyncio.sleep(0.02)
+            assert len(provider.discovery_candidates()) == 1
+            assert not seen and ("room/temp", 1) not in client.subscriptions
+            await client.queue.put(OSError())
+            await eventually(
+                lambda: len(clients) > 1 and bool(clients[-1].subscriptions)
+            )
+            await clients[-1].queue.put(msg(topic, b"", retained=True))
+            await eventually(lambda: not provider.discovery_candidates())
+        finally:
+            await core.stop()
+        assert core.tasks.active_count == 0
+
+    asyncio.run(exercise())
+
+
+def test_discovery_review_persistence_and_revision(tmp_path):
+    import copy
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.services import ApplicationError
+
+    settings = broker(
+        sources=[], discovery={"enabled": True, "prefix": "homeassistant"}
+    )
+    config = RuntimeConfig(
+        mqtt_enabled=True, mqtt_brokers=(settings,), startup_ready_sound_enabled=False
+    )
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    provider = runtime._mqtt_providers[0]
+    service = runtime._application_service
+    service._lifecycle = SimpleNamespace(
+        config_repository=ConfigRepository(path), path=path
+    )
+    topic = "homeassistant/sensor/room/temp/config"
+    payload = {"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+    provider._discovery_message(topic, json.dumps(payload).encode())
+    candidate = service.mqtt_discovery_candidates()[0]
+    base = {
+        "provider_id": settings["id"],
+        "candidate_id": candidate["candidate_id"],
+        "revision": candidate["revision"],
+    }
+    mapping = copy.deepcopy(candidate["mapping"])
+    mapping["zone"] = "kitchen"
+    with pytest.raises(ApplicationError):
+        service.mqtt_discovery_action(
+            {
+                **base,
+                "action": "edit",
+                "edit": {
+                    "mapping": {**mapping, "unit": "wrong"},
+                    "display_name": "Kitchen",
+                },
+            }
+        )
+    assert (
+        service.mqtt_discovery_action(
+            {
+                **base,
+                "action": "edit",
+                "edit": {"mapping": mapping, "display_name": "Kitchen"},
+            }
+        )["status"]
+        == "edited"
+    )
+    with pytest.raises(ApplicationError) as stale:
+        service.mqtt_discovery_action(
+            {**base, "action": "approve", "mapping": candidate["mapping"]}
+        )
+    assert stale.value.code == "stale_review"
+    approved = service.mqtt_discovery_action(
+        {**base, "action": "approve", "mapping": mapping}
+    )
+    assert approved == {"status": "approved", "activation": "pending"}
+    assert (
+        service.mqtt_discovery_action({**base, "action": "approve", "mapping": mapping})
+        == approved
+    )
+    saved = RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]
+    assert (
+        saved["sources"] == [] and saved["discovery_approvals"][0]["mapping"] == mapping
+    )
+    assert not provider._sources
+    restarted = build_runtime(
+        config=RuntimeConfig.from_file(path), eye_display=MemoryEyeDisplay()
+    )
+    restarted._application_service._lifecycle = SimpleNamespace(
+        config_repository=ConfigRepository(path), path=path
+    )
+    assert not restarted._mqtt_providers[0]._sources
+    assert (
+        restarted._application_service.mqtt_discovery_candidates()[0]["approval"][
+            "mapping"
+        ]
+        == mapping
+    )
+    provider._discovery_message(
+        topic, json.dumps({**payload, "stat_t": "other/temp"}).encode()
+    )
+    with pytest.raises(ApplicationError) as changed:
+        service.mqtt_discovery_action({**base, "action": "approve", "mapping": mapping})
+    assert changed.value.code == "stale_revision"
+    updated = service.mqtt_discovery_candidates()[0]
+    assert (
+        service.mqtt_discovery_action(
+            {**base, "revision": updated["revision"], "action": "revoke"}
+        )["status"]
+        == "revoked"
+    )
+    assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
+        "discovery_approvals"
+    ]
+    assert (
+        service.mqtt_discovery_action(
+            {**base, "revision": updated["revision"], "action": "reject"}
+        )["status"]
+        == "rejected"
+    )
+    assert service.mqtt_discovery_candidates()[0]["rejected"]
+
+
+def test_discovery_approval_conflict_and_failed_write(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.services import ApplicationError
+
+    settings = broker(discovery={"enabled": True, "prefix": "homeassistant"})
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,))
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    provider, service = runtime._mqtt_providers[0], runtime._application_service
+    repository = ConfigRepository(path)
+    service._lifecycle = SimpleNamespace(config_repository=repository, path=path)
+    payload = {"stat_t": "sensors/room", "dev_cla": "temperature", "unit_of_meas": "°C"}
+    provider._discovery_message(
+        "homeassistant/sensor/room/temp/config", json.dumps(payload).encode()
+    )
+    candidate = service.mqtt_discovery_candidates()[0]
+    request = {
+        "provider_id": settings["id"],
+        "candidate_id": candidate["candidate_id"],
+        "revision": candidate["revision"],
+        "action": "approve",
+        "mapping": candidate["mapping"],
+    }
+    with pytest.raises(ApplicationError) as conflict:
+        service.mqtt_discovery_action(request)
+    assert conflict.value.code == "mapping_conflict"
+    provider._discovery_message(
+        "homeassistant/sensor/room/temp/config",
+        json.dumps({**payload, "stat_t": "other"}).encode(),
+    )
+    candidate = service.mqtt_discovery_candidates()[0]
+    request.update(revision=candidate["revision"], mapping=candidate["mapping"])
+    monkeypatch.setattr(
+        repository, "save", lambda _: (_ for _ in ()).throw(OSError("failed"))
+    )
+    with pytest.raises(ApplicationError):
+        service.mqtt_discovery_action(request)
+    assert (
+        not RuntimeConfig.from_file(path)
+        .to_dict()["mqtt"]["brokers"][0]
+        .get("discovery_approvals")
+    )
+
+
+def test_discovery_approval_serializes_announcement_with_persistence(
+    tmp_path, monkeypatch
+):
+    import threading
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+
+    settings = broker(
+        sources=[], discovery={"enabled": True, "prefix": "homeassistant"}
+    )
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,))
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    provider, service = runtime._mqtt_providers[0], runtime._application_service
+    repository = ConfigRepository(path)
+    service._lifecycle = SimpleNamespace(config_repository=repository, path=path)
+    topic = "homeassistant/sensor/room/temp/config"
+    payload = {"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+    provider._discovery_message(topic, json.dumps(payload).encode())
+    candidate = service.mqtt_discovery_candidates()[0]
+    request = {
+        "provider_id": settings["id"],
+        "candidate_id": candidate["candidate_id"],
+        "revision": candidate["revision"],
+        "action": "approve",
+        "mapping": candidate["mapping"],
+    }
+    entered, release, updated = threading.Event(), threading.Event(), threading.Event()
+    save = repository.save
+
+    def slow_save(value):
+        entered.set()
+        assert release.wait(3)
+        save(value)
+
+    monkeypatch.setattr(repository, "save", slow_save)
+    result = []
+    worker = threading.Thread(
+        target=lambda: result.append(service.mqtt_discovery_action(request))
+    )
+    worker.start()
+    assert entered.wait(3)
+
+    def announce():
+        provider._discovery_message(
+            topic, json.dumps({**payload, "stat_t": "other"}).encode()
+        )
+        updated.set()
+
+    other = threading.Thread(target=announce)
+    other.start()
+    assert not updated.wait(0.05)
+    release.set()
+    worker.join(3)
+    other.join(3)
+    assert not worker.is_alive() and not other.is_alive() and updated.is_set()
+    assert result[0]["status"] == "approved"
+    assert (
+        RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
+            "discovery_approvals"
+        ][0]["mapping"]["topic"]
+        == "room/temp"
+    )
+    assert service.mqtt_discovery_candidates()[0]["mapping"]["topic"] == "other"
+
+
+def test_ambiguous_candidate_can_be_corrected_with_valid_manual_mapping(tmp_path):
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.services import ApplicationError
+
+    settings = broker(
+        sources=[], discovery={"enabled": True, "prefix": "homeassistant"}
+    )
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,))
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    service, provider = runtime._application_service, runtime._mqtt_providers[0]
+    service._lifecycle = SimpleNamespace(
+        config_repository=ConfigRepository(path), path=path
+    )
+    provider._discovery_message(
+        "homeassistant/sensor/room/co2/config",
+        json.dumps(
+            {"stat_t": "room/co2", "dev_cla": "carbon_dioxide", "unit_of_meas": "ppm"}
+        ).encode(),
+    )
+    candidate = service.mqtt_discovery_candidates()[0]
+    base = {
+        "provider_id": settings["id"],
+        "candidate_id": candidate["candidate_id"],
+        "revision": candidate["revision"],
+    }
+    assert candidate["mapping"] is None
+    with pytest.raises(ApplicationError):
+        service.mqtt_discovery_action({**base, "action": "approve", "mapping": None})
+    mapping = {
+        "id": "discovery-" + candidate["candidate_id"],
+        "topic": "room/co2",
+        "quantity": "eco2_ppm",
+        "format": "scalar",
+        "unit": "ppm",
+        "stale_after_seconds": 120,
+    }
+    service.mqtt_discovery_action(
+        {
+            **base,
+            "action": "edit",
+            "edit": {"mapping": mapping, "display_name": "Estimated CO2"},
+        }
+    )
+    assert (
+        service.mqtt_discovery_action(
+            {**base, "action": "approve", "mapping": mapping}
+        )["activation"]
+        == "pending"
+    )
+    assert (
+        RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
+            "discovery_approvals"
+        ][0]["mapping"]["quantity"]
+        == "eco2_ppm"
+    )
+
+
+def test_changed_ambiguous_announcement_invalidates_manual_review(tmp_path):
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.services import ApplicationError
+
+    settings = broker(
+        sources=[], discovery={"enabled": True, "prefix": "homeassistant"}
+    )
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,))
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    service, provider = runtime._application_service, runtime._mqtt_providers[0]
+    service._lifecycle = SimpleNamespace(
+        config_repository=ConfigRepository(path), path=path
+    )
+    topic = "homeassistant/sensor/room/co2/config"
+    payload = {"stat_t": "room/co2", "dev_cla": "carbon_dioxide", "unit_of_meas": "ppm"}
+    provider._discovery_message(topic, json.dumps(payload).encode())
+    candidate = service.mqtt_discovery_candidates()[0]
+    base = {
+        "provider_id": settings["id"],
+        "candidate_id": candidate["candidate_id"],
+        "revision": candidate["revision"],
+    }
+    mapping = {
+        "id": "discovery-" + candidate["candidate_id"],
+        "topic": "room/co2",
+        "quantity": "eco2_ppm",
+        "format": "scalar",
+        "unit": "ppm",
+        "stale_after_seconds": 120,
+    }
+    service.mqtt_discovery_action(
+        {**base, "action": "edit", "edit": {"mapping": mapping, "display_name": "CO2"}}
+    )
+    provider._discovery_message(
+        topic, json.dumps({**payload, "stat_t": "other/co2"}).encode()
+    )
+    with pytest.raises(ApplicationError) as error:
+        service.mqtt_discovery_action({**base, "action": "approve", "mapping": mapping})
+    assert error.value.code == "stale_revision"
+    assert service.mqtt_discovery_candidates()[0]["edit"] is None
+
+
+def test_approved_discovery_activates_and_suspends_on_change():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        announcement = {
+            "stat_t": "room/temp",
+            "dev_cla": "temperature",
+            "unit_of_meas": "°C",
+        }
+        payload = json.dumps(announcement).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            sources=[source()],
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        core, seen, clients = RobotCore(), [], []
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: clients.append(FakeClient()) or clients[-1],
+        )
+        provider.set_invalidation_handler(lambda *_: None)
+        register_physical_provider(core, provider)
+        core.events.subscribe(
+            PHYSICAL_OBSERVATION, lambda event: seen.append(event.data["observation"])
+        )
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            client = clients[0]
+            assert all(t != "room/temp" for t, _ in client.subscriptions)
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            assert sum(t == "room/temp" for t, _ in client.subscriptions) == 1
+            await client.queue.put(msg("room/temp", b"23"))
+            await eventually(lambda: len(seen) == 1)
+            assert seen[0].source_id == "mqtt-room/discovery-" + candidate.candidate_id
+            await client.queue.put(
+                msg(
+                    topic, json.dumps({**announcement, "stat_t": "other/temp"}).encode()
+                )
+            )
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            await eventually(
+                lambda: len(clients) == 2 and bool(clients[1].subscriptions)
+            )
+            client = clients[1]
+            assert all(t != "room/temp" for t, _ in client.subscriptions)
+            assert (
+                len(clients) == 2
+            )  # No repeated reconnect for an unchanged topic set.
+            assert any(t == "sensors/room" for t, _ in client.subscriptions)
+            await client.queue.put(msg("room/temp", b"24"))
+            await asyncio.sleep(0.02)
+            assert len(seen) == 1
+            # Returning to the old configuration must not clear reapproval
+            # within this process.
+            await client.queue.put(msg(topic, payload, retained=True))
+            await asyncio.sleep(0.02)
+            assert (
+                provider.discovery_runtime_status(candidate.candidate_id)
+                == "reapproval_required"
+            )
+            assert all(t != "room/temp" for t, _ in client.subscriptions)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_shared_topic_revocation_waits_for_inflight_and_preserves_manual():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {
+                "stat_t": "sensors/room",
+                "dev_cla": "temperature",
+                "unit_of_meas": "°C",
+                "avty_t": "sensors/status",
+            }
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            sources=[
+                source(
+                    availability_topic="sensors/status",
+                    available_payload="online",
+                    unavailable_payload="offline",
+                )
+            ],
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        core, clients, seen = RobotCore(), [], []
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: clients.append(FakeClient()) or clients[-1],
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        async def handle(event):
+            seen.append(event.data["observation"].source_id)
+            if "discovery-" in seen[-1]:
+                entered.set()
+                await release.wait()
+
+        core.events.subscribe(PHYSICAL_OBSERVATION, handle)
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            client = clients[0]
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            assert sum(t == "sensors/room" for t, _ in client.subscriptions) == 1
+            assert sum(t == "sensors/status" for t, _ in client.subscriptions) == 1
+            await client.queue.put(msg("sensors/room", b"23"))
+            await asyncio.wait_for(entered.wait(), 2)
+            revoke = asyncio.create_task(
+                provider._revoke_runtime(candidate.candidate_id)
+            )
+            await asyncio.sleep(0.02)
+            assert not revoke.done()
+            release.set()
+            await asyncio.wait_for(revoke, 2)
+            assert (
+                provider.discovery_runtime_status(candidate.candidate_id) == "revoked"
+            )
+            assert sum(t == "sensors/room" for t, _ in client.subscriptions) == 1
+            assert sum(t == "sensors/status" for t, _ in client.subscriptions) == 1
+            previous = len(seen)
+            await client.queue.put(msg("sensors/room", b"24"))
+            await eventually(lambda: len(seen) > previous)
+            assert all("discovery-" not in item for item in seen[previous:])
+        finally:
+            release.set()
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_discovery_subscription_failure_reports_activation_failure():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    class RejectState(FakeClient):
+        async def subscribe(self, topic, *, qos):
+            if topic == "room/temp":
+                return [128]
+            return await super().subscribe(topic, qos=qos)
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+            retry_initial_seconds=10,
+            retry_max_seconds=10,
+        )
+        client, core = RejectState(), RobotCore()
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: client,
+        )
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(client.subscriptions))
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "activation_failed"
+                )
+            )
+            assert "discovery-" + candidate.candidate_id not in provider._sources
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_admin_revoke_stops_active_mapping_and_keeps_manual(tmp_path):
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        config = RuntimeConfig(
+            mqtt_enabled=True,
+            mqtt_brokers=(settings,),
+            startup_ready_sound_enabled=False,
+        )
+        path = tmp_path / "phos.yaml"
+        config.save(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        service, provider = runtime._application_service, runtime._mqtt_providers[0]
+        service._lifecycle = SimpleNamespace(
+            config_repository=ConfigRepository(path), path=path
+        )
+        client = FakeClient()
+        provider._factory = lambda _: client
+        seen = []
+        runtime.core.events.subscribe(
+            PHYSICAL_OBSERVATION, lambda event: seen.append(event.data["observation"])
+        )
+        await runtime.start()
+        try:
+            await eventually(lambda: bool(client.subscriptions))
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await client.queue.put(msg("external/temp", b"22"))
+            await eventually(lambda: len(seen) == 1)
+            request = {
+                "action": "revoke",
+                "provider_id": settings["id"],
+                "candidate_id": candidate.candidate_id,
+                "revision": candidate_revision(candidate),
+            }
+            result = await asyncio.to_thread(service.mqtt_discovery_action, request)
+            assert result == {"status": "revoked", "activation": "inactive"}
+            assert all(item[0] != "external/temp" for item in client.subscriptions)
+            await client.queue.put(msg("external/temp", b"23"))
+            await client.queue.put(msg("sensors/room", b"24"))
+            await eventually(lambda: len(seen) == 2)
+            assert seen[-1].source_id == "mqtt-room/room"
+            assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
+                "discovery_approvals"
+            ]
+        finally:
+            await runtime.stop()
+
+    asyncio.run(exercise())
+
+
+def test_approved_discovery_reconnect_and_explicit_removal():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        core, clients, seen = RobotCore(), [], []
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: clients.append(FakeClient()) or clients[-1],
+            jitter=lambda a, b: 1,
+        )
+        provider.set_invalidation_handler(lambda *_: None)
+        register_physical_provider(core, provider)
+        core.events.subscribe(
+            PHYSICAL_OBSERVATION, lambda event: seen.append(event.data["observation"])
+        )
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            await clients[0].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await clients[0].queue.put(OSError())
+            await eventually(
+                lambda: len(clients) == 2 and bool(clients[1].subscriptions)
+            )
+            assert (
+                provider.discovery_runtime_status(candidate.candidate_id)
+                == "pending_activation"
+            )
+            assert all(t != "external/temp" for t, _ in clients[1].subscriptions)
+            await clients[1].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await clients[1].queue.put(msg(topic, b"", retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            await eventually(
+                lambda: len(clients) == 3 and bool(clients[2].subscriptions)
+            )
+            assert all(t != "external/temp" for t, _ in clients[2].subscriptions)
+            assert any(t == "sensors/room" for t, _ in clients[2].subscriptions)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_sensitive_change_persists_invalidation_across_restart(tmp_path):
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        document = {
+            "stat_t": "external/temp",
+            "dev_cla": "temperature",
+            "unit_of_meas": "°C",
+        }
+        payload = json.dumps(document).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        config = RuntimeConfig(
+            mqtt_enabled=True,
+            mqtt_brokers=(settings,),
+            startup_ready_sound_enabled=False,
+        )
+        path = tmp_path / "phos.yaml"
+        config.save(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        runtime._application_service._lifecycle = SimpleNamespace(
+            config_repository=ConfigRepository(path), path=path
+        )
+        client = FakeClient()
+        provider = runtime._mqtt_providers[0]
+        provider._factory = lambda _: client
+        await runtime.start()
+        try:
+            await eventually(lambda: bool(client.subscriptions))
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await client.queue.put(
+                msg(topic, json.dumps({**document, "stat_t": "other/temp"}).encode())
+            )
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            saved = RuntimeConfig.from_file(path)
+            assert (
+                saved.to_dict()["mqtt"]["brokers"][0]["discovery_approvals"][0][
+                    "invalidated"
+                ]
+                is True
+            )
+        finally:
+            await runtime.stop()
+        restarted = build_runtime(config=saved, eye_display=MemoryEyeDisplay())
+        restarted._application_service._lifecycle = SimpleNamespace(
+            config_repository=ConfigRepository(path), path=path
+        )
+        client2 = FakeClient()
+        provider2 = restarted._mqtt_providers[0]
+        provider2._factory = lambda _: client2
+        await restarted.start()
+        try:
+            await eventually(lambda: bool(client2.subscriptions))
+            await client2.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider2.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            assert all(t != "external/temp" for t, _ in client2.subscriptions)
+            await eventually(lambda: bool(provider2.discovery_candidates()))
+            changed_payload = json.dumps({**document, "stat_t": "other/temp"}).encode()
+            await client2.queue.put(msg(topic, changed_payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider2.discovery_candidates()[0]["revision"]
+                    != candidate_revision(candidate)
+                )
+            )
+            reviewed = provider2.discovery_candidates()[0]
+            request = {
+                "action": "approve",
+                "provider_id": "mqtt-room",
+                "candidate_id": reviewed["candidate_id"],
+                "revision": reviewed["revision"],
+                "mapping": reviewed["mapping"],
+            }
+            result = await asyncio.to_thread(
+                restarted._application_service.mqtt_discovery_action, request
+            )
+            assert result == {"status": "approved", "activation": "pending"}
+            assert (
+                not RuntimeConfig.from_file(path)
+                .to_dict()["mqtt"]["brokers"][0]["discovery_approvals"][0]
+                .get("invalidated", False)
+            )
+        finally:
+            await restarted.stop()
+        restarted2 = build_runtime(
+            config=RuntimeConfig.from_file(path), eye_display=MemoryEyeDisplay()
+        )
+        client3 = FakeClient()
+        provider3 = restarted2._mqtt_providers[0]
+        provider3._factory = lambda _: client3
+        await restarted2.start()
+        try:
+            await eventually(lambda: bool(client3.subscriptions))
+            await client3.queue.put(msg(topic, changed_payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider3.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            assert any(t == "other/temp" for t, _ in client3.subscriptions)
+        finally:
+            await restarted2.stop()
+
+    asyncio.run(exercise())
+
+
+def test_invalidation_persistence_failure_stays_suspended_and_retries():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        doc = {
+            "stat_t": "external/temp",
+            "dev_cla": "temperature",
+            "unit_of_meas": "°C",
+        }
+        payload = json.dumps(doc).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        core, client = RobotCore(), FakeClient()
+        now = [100.0]
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: client,
+            clock=lambda: now[0],
+        )
+        calls = []
+
+        def persist(*args):
+            calls.append(args)
+            if len(calls) == 1:
+                raise OSError("failed")
+
+        provider.set_invalidation_handler(persist)
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(client.subscriptions))
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await client.queue.put(
+                msg(topic, json.dumps({**doc, "stat_t": "other/temp"}).encode())
+            )
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "invalidation_persistence_failed"
+                )
+            )
+            await eventually(
+                lambda: provider._connection is PhysicalConnection.CONNECTED
+            )
+            assert all(t != "external/temp" for t, _ in client.subscriptions)
+            await client.queue.put(msg(topic, payload, retained=True))
+            await asyncio.sleep(0.02)
+            assert len(calls) == 1
+            now[0] += 5
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            assert len(calls) == 2
+            assert all(t != "external/temp" for t, _ in client.subscriptions)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_unknown_revocations_do_not_grow_runtime_status():
+    provider = MqttPhysicalProvider(
+        RobotCore(), broker(), secrets_factory=lambda: None, base_dir="."
+    )
+    for index in range(1000):
+        provider.revoke_discovery_runtime(str(index))
+    assert not provider._runtime_status
+
+
+def test_device_component_withdrawal_keeps_other_approved_source():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/device/room/config"
+        doc = {
+            "dev": {"ids": "room"},
+            "o": {"name": "test"},
+            "cmps": {
+                "temp": {
+                    "p": "sensor",
+                    "stat_t": "room/temp",
+                    "dev_cla": "temperature",
+                    "unit_of_meas": "°C",
+                },
+                "humidity": {
+                    "p": "sensor",
+                    "stat_t": "room/humidity",
+                    "dev_cla": "humidity",
+                    "unit_of_meas": "%",
+                },
+            },
+        }
+        payload = json.dumps(doc).encode()
+        candidates = parse_discovery("mqtt-room", "homeassistant", topic, payload)
+        approvals = [
+            {
+                "candidate_id": c.candidate_id,
+                "revision": candidate_revision(c),
+                "config_topic": topic,
+                "component_id": c.component_id,
+                "display_name": None,
+                "mapping": c.mapping,
+            }
+            for c in candidates
+        ]
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=approvals,
+        )
+        client, core = FakeClient(), RobotCore()
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: client,
+        )
+        provider.set_invalidation_handler(lambda *_: None)
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(client.subscriptions))
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: all(
+                    provider.discovery_runtime_status(c.candidate_id) == "active"
+                    for c in candidates
+                )
+            )
+            removed = {
+                **doc,
+                "cmps": {"temp": {"p": "sensor"}, "humidity": doc["cmps"]["humidity"]},
+            }
+            await client.queue.put(
+                msg(topic, json.dumps(removed).encode(), retained=True)
+            )
+            temperature = next(c for c in candidates if c.component_id == "temp")
+            humidity = next(c for c in candidates if c.component_id == "humidity")
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(temperature.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            await eventually(
+                lambda: provider._connection is PhysicalConnection.CONNECTED
+            )
+            await client.queue.put(
+                msg(topic, json.dumps(removed).encode(), retained=True)
+            )
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(humidity.candidate_id) == "active"
+                )
+            )
+            assert provider.discovery_runtime_status(humidity.candidate_id) == "active"
+            assert all(t != "room/temp" for t, _ in client.subscriptions)
+            assert any(t == "room/humidity" for t, _ in client.subscriptions)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+@pytest.mark.parametrize(
+    "protocol,expected",
+    [("3.1.1", {"clean_session": True}), ("5", {"clean_start": True})],
+)
+def test_client_explicitly_requests_clean_sessions(monkeypatch, protocol, expected):
+    import sys
+
+    captured = {}
+
+    class FakeApi:
+        ProtocolVersion = SimpleNamespace(V5=5, V311=4)
+
+        @staticmethod
+        def Client(*args, **kwargs):
+            captured.update(kwargs)
+            return object()
+
+    monkeypatch.setitem(sys.modules, "aiomqtt", FakeApi)
+    provider = MqttPhysicalProvider(
+        RobotCore(),
+        broker(protocol=protocol),
+        secrets_factory=lambda: None,
+        base_dir=".",
+    )
+    asyncio.run(provider._client())
+    assert all(captured[key] == value for key, value in expected.items())
+    assert ("clean_session" in captured) != ("clean_start" in captured)
+
+
+@pytest.mark.parametrize("protocol", ["3.1.1", "5"])
+def test_clean_reconciliation_removes_topic_without_using_unsubscribe(protocol):
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    class NoUnsubscribe(FakeClient):
+        async def unsubscribe(self, topic):
+            raise AssertionError("UNSUBACK is not verifiable")
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            protocol=protocol,
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        clients, core = [], RobotCore()
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: clients.append(NoUnsubscribe()) or clients[-1],
+        )
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            await clients[0].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            await provider._revoke_runtime(candidate.candidate_id)
+            assert len(clients) == 2 and clients[0].closed
+            assert all(t != "external/temp" for t, _ in clients[1].subscriptions)
+            assert any(t == "sensors/room" for t, _ in clients[1].subscriptions)
+            await asyncio.sleep(0.05)
+            assert len(clients) == 2
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_failed_reconciliation_does_not_claim_broker_removal():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    class Unreachable(FakeClient):
+        async def __aenter__(self):
+            raise OSError("offline")
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+            retry_initial_seconds=1,
+            retry_max_seconds=1,
+        )
+        clients, core = [], RobotCore()
+
+        def make(_):
+            client = FakeClient() if not clients else Unreachable()
+            clients.append(client)
+            return client
+
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=make,
+        )
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            await clients[0].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            revoking = asyncio.create_task(
+                provider._revoke_runtime(candidate.candidate_id)
+            )
+            await eventually(
+                lambda: provider.diagnostics()["last_error"] == "connection_failed"
+            )
+            assert (
+                not revoking.done()
+                and "discovery-" + candidate.candidate_id not in provider._sources
+            )
+            assert (
+                provider.discovery_runtime_status(candidate.candidate_id)
+                == "reconciliation_pending"
+            )
+            revoking.cancel()
+            await asyncio.gather(revoking, return_exceptions=True)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
+def test_failed_removal_invalidation_blocks_old_revision_and_retries(
+    tmp_path, monkeypatch
+):
+    from robot.config import ConfigRepository
+    from robot.lifecycle import LifecycleService
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        config = RuntimeConfig(
+            mqtt_enabled=True,
+            mqtt_brokers=(settings,),
+            startup_ready_sound_enabled=False,
+        )
+        path = tmp_path / "phos.yaml"
+        config.save(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        repository = ConfigRepository(path)
+        lifecycle = LifecycleService(repository, config)
+        runtime._application_service._lifecycle = lifecycle
+        clients = []
+        provider = runtime._mqtt_providers[0]
+        now = [100.0]
+        provider._clock = lambda: now[0]
+        provider._factory = lambda _: clients.append(FakeClient()) or clients[-1]
+        await runtime.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            await clients[0].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "active"
+                )
+            )
+            save = repository.save
+            monkeypatch.setattr(
+                repository,
+                "save",
+                lambda _: (_ for _ in ()).throw(OSError("unavailable")),
+            )
+            await clients[0].queue.put(msg(topic, b"", retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "invalidation_persistence_failed"
+                )
+            )
+            await eventually(
+                lambda: len(clients) == 2 and bool(clients[1].subscriptions)
+            )
+            reload_result = await asyncio.to_thread(lifecycle.execute, "reload")
+            assert reload_result["ok"]
+            await clients[1].queue.put(msg(topic, payload, retained=True))
+            await asyncio.sleep(0.05)
+            assert (
+                provider.discovery_runtime_status(candidate.candidate_id)
+                == "invalidation_persistence_failed"
+            )
+            assert all(t != "external/temp" for t, _ in clients[1].subscriptions)
+            assert any(t == "sensors/room" for t, _ in clients[1].subscriptions)
+            monkeypatch.setattr(repository, "save", save)
+            now[0] += 5
+            await clients[1].queue.put(msg(topic, payload, retained=True))
+            await eventually(
+                lambda: (
+                    provider.discovery_runtime_status(candidate.candidate_id)
+                    == "reapproval_required"
+                )
+            )
+            assert (
+                RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
+                    "discovery_approvals"
+                ][0]["invalidated"]
+                is True
+            )
+            assert all(t != "external/temp" for t, _ in clients[1].subscriptions)
+        finally:
+            await runtime.stop()
+
+    asyncio.run(exercise())
+
+
+def test_revocation_during_connection_start_does_not_duplicate_subscriptions():
+    from robot.mqtt_discovery import parse_discovery, candidate_revision
+
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps(
+            {"stat_t": "external/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}
+        ).encode()
+        candidate = parse_discovery("mqtt-room", "homeassistant", topic, payload)[0]
+        approval = {
+            "candidate_id": candidate.candidate_id,
+            "revision": candidate_revision(candidate),
+            "config_topic": topic,
+            "component_id": "",
+            "display_name": None,
+            "mapping": candidate.mapping,
+        }
+        settings = broker(
+            discovery={"enabled": True, "prefix": "homeassistant"},
+            discovery_approvals=[approval],
+        )
+        entered, release = asyncio.Event(), asyncio.Event()
+
+        class SlowClient(FakeClient):
+            async def subscribe(self, name, *, qos):
+                if not entered.is_set():
+                    entered.set()
+                    await release.wait()
+                return await super().subscribe(name, qos=qos)
+
+        client, core = SlowClient(), RobotCore()
+        provider = MqttPhysicalProvider(
+            core,
+            settings,
+            secrets_factory=lambda: None,
+            base_dir=".",
+            client_factory=lambda _: client,
+        )
+        register_physical_provider(core, provider)
+        await core.start()
+        try:
+            await asyncio.wait_for(entered.wait(), 2)
+            with pytest.raises(RuntimeError, match="broker_reconciliation_pending"):
+                await provider._revoke_runtime(candidate.candidate_id)
+            release.set()
+            await eventually(lambda: provider.snapshot().available)
+            assert len(client.subscriptions) == len(set(client.subscriptions))
+            assert candidate.candidate_id not in provider._approvals
+        finally:
+            release.set()
+            await core.stop()
 
     asyncio.run(exercise())

@@ -628,6 +628,27 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         """Runtime is navigation only; start with its focused Vision page."""
         return redirect(url_for("runtime_configuration", section="vision"))
 
+    @app.post("/configuration/integrations/discovery")
+    def mqtt_discovery_review():
+        import json
+        if application_service is None:
+            abort(503)
+        try:
+            operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision")}
+            if operation["action"] in {"edit", "approve"}:
+                mapping = json.loads(request.form.get("mapping", ""))
+                if operation["action"] == "edit":
+                    operation["edit"] = {"mapping": mapping, "display_name": request.form.get("display_name") or None}
+                else:
+                    operation["mapping"] = mapping
+            result = application_service.mqtt_discovery_action(operation)
+            flash("Discovery source " + result["status"] + ("; activation is pending." if result.get("activation") == "pending" else "."))
+        except ApplicationError as error:
+            flash(error.message, "error")
+        except ValueError:
+            flash("The mapping must be a valid JSON object.", "error")
+        return redirect(url_for("configuration", area="integrations"))
+
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
     def runtime_configuration(section):
         area = f"runtime_{section.replace('-', '_')}"
@@ -795,6 +816,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             except ApplicationError:
                 controller_status = {"state": "unavailable"}
         admin_network = None
+        mqtt_candidates = []
+        if area == "integrations" and application_service is not None:
+            try:
+                mqtt_candidates = application_service.mqtt_discovery_candidates()
+            except (ApplicationError, AttributeError):
+                pass
         if area in {"general", "network"} and application_service is not None:
             try:
                 admin_network = application_service.get_admin_network_info()
@@ -837,6 +864,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                pending=current is not None and document != current,
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
+                               mqtt_candidates=mqtt_candidates,
                                iris_resolver=IrisColorResolver), status
 
     @app.post("/controller/diagnostics/clear")

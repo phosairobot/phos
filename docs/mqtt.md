@@ -1,8 +1,8 @@
 # MQTT physical observations
 
-PHOS optionally subscribes to explicitly configured sensor topics on an external
+PHOS optionally subscribes to explicitly configured or approved sensor topics on an external
 MQTT broker. This is observation-only: no commands, PHOS state publishing,
-Home Assistant discovery, or new MCP tools. Direct ESPHome Native API support
+or new MCP tools. Direct ESPHome Native API support
 belongs to a separate milestone.
 
 ## Installation and boundaries
@@ -15,6 +15,75 @@ The provider owns an asynchronously cancelled task and reconnects and restores
 subscriptions with capped exponential backoff and jitter. The client queue holds
 at most 128 messages; aiomqtt can discard messages when full and does not expose
 the count here, so complete temporal coverage cannot be assumed.
+
+### Discovery implementation status
+
+Discovery is optional. A broker may opt into the candidate collector with
+`discovery: {enabled: true, prefix:
+homeassistant}`. It subscribes only to sensor, binary sensor and device
+configuration topics within that prefix. Candidate records are bounded to 128
+per broker. Administrators can inspect the current candidates on the existing
+Integrations page or through `GET /api/v1/mqtt/discovery/candidates`; these
+views require the existing administrator session. On the Integrations page,
+review the candidate, edit its mapping JSON and display name as needed, then
+approve or reject it. Approval saves the exact reviewed mapping and revision
+in the broker's canonical `discovery_approvals` configuration. A changed
+announcement invalidates an old review; approval also checks that the submitted
+mapping still matches the current edit. Repeated approvals are idempotent.
+Approvals can be revoked from the same page, including after restart when a
+candidate is temporarily absent. Rejections and edits are process-local.
+
+New approvals require a controlled PHOS restart. On each connection, PHOS
+waits for a discovery announcement matching the approved revision before
+subscribing to its state and availability topics. Missing discovery information
+therefore leaves a mapping pending. A changed or withdrawn announcement
+suspends the mapping; a changed revision requires explicit reapproval and a
+restart. A detected revision change marks the saved approval invalid, including
+across restarts. If that configuration write fails, the source remains suspended
+in the running process and reports `invalidation_persistence_failed`; repair
+configuration storage before restarting, because the failure cannot be recorded
+durably. In particular, after such a failure a restart followed by the device
+republishing the old approved revision may activate that mapping. In the running
+process, PHOS keeps it suspended and retries the invalidation only on a later
+announcement, at most once per five seconds per source. Display-only name
+changes do not change the revision. Shared topics
+remain subscribed while any authorized source needs them. Revocation waits for
+in-flight message processing and removes subscriptions no longer needed before
+reporting runtime deactivation. Broker disconnection is not discovery removal;
+after reconnect, PHOS again waits for a current matching announcement. Retained
+physical readings are still withheld. External observations remain isolated
+from native state and existing public context and MCP responses.
+
+aiomqtt 2.x does not expose MQTT 5 UNSUBACK reason codes. When a topic is no
+longer needed, PHOS instead removes its local authorization and rebuilds the
+affected provider's connection with a clean MQTT session. MQTT 3.1.1 explicitly
+uses `clean_session=True`; MQTT 5 explicitly uses `clean_start=True`. PHOS
+restores only authorized subscriptions. Shared topics do not cause a reconnect
+while another source still needs them. Other sources on that broker experience
+a temporary interruption during a rebuild; other providers are independent.
+Revocation is not reported as broker-side reconciliation success until the new
+clean connection and its subscriptions succeed. An explicit discovery removal
+also invalidates the approval and requires reapproval.
+
+The isolated `amqtt` broker tests exercise authenticated discovery approval,
+restart, live ingress, sensitive changes and reapproval, revocation with a clean
+session, shared manual topics, explicit removals and broker loss. They inspect
+the test broker's subscription records; they do not inspect MQTT 5 UNSUBACK
+reason codes. ESPHome and Zigbee2MQTT examples in the parser tests are synthetic;
+physical interoperability and Mosquitto remain separate release validations.
+
+The experimental parser accepts retained configuration metadata separately from
+measurements and limits payloads to 16 KiB, 32 device components and eight JSON
+nesting levels. It accepts only simple `{{ value_json.key }}` paths of up to four
+components; unsupported expressions and unknown options are rejected. It never
+evaluates templates. Unrecognized or ambiguous semantic classes are not mapped,
+including carbon dioxide where discovery metadata does not establish whether a
+reading is directly measured or estimated. This is not a claim of Home Assistant,
+ESPHome or Zigbee2MQTT compatibility. See the official [Home Assistant MQTT
+discovery](https://www.home-assistant.io/integrations/mqtt/), [ESPHome MQTT
+component](https://esphome.io/components/mqtt/) and [Zigbee2MQTT Home Assistant
+integration](https://www.zigbee2mqtt.io/guide/usage/integrations/home_assistant.html)
+documentation for their respective formats.
 
 Each live source observation goes through the existing physical provider
 validation and Core event bus. Its provider, source, optional device/entity and

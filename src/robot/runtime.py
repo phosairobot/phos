@@ -1278,6 +1278,7 @@ def build_runtime(
     core.add_behavior(semantic_overlay)
     native_provider = NativeSerialPhysicalProvider(controller)
     register_physical_provider(core, native_provider)
+    mqtt_providers = []
     if config.mqtt_enabled:
         from robot.hardware.mqtt_provider import MqttPhysicalProvider
         from robot.physical import ClockTrustPolicy
@@ -1286,6 +1287,7 @@ def build_runtime(
         for broker in config.mqtt_brokers:
             provider = MqttPhysicalProvider(core, broker, secrets_factory=mqtt_secret_store,
                                             base_dir=config.resolve_path(Path(".")))
+            mqtt_providers.append(provider)
             policy = ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
                                       broker.get("max_clock_skew_seconds", 300))
             register_physical_provider(core, provider, clock_policy=policy)
@@ -1380,6 +1382,7 @@ def build_runtime(
                        tts_provider=tts_provider, audio_output=audio_output, tts_status=tts_status,
                        object_awareness=object_awareness)
     runtime._temporal_history = temporal_history
+    runtime._mqtt_providers = tuple(mqtt_providers)
     native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
 
     def accept_physical_observation(event: Event) -> None:
@@ -1418,6 +1421,8 @@ def build_runtime(
     # reuse this instance so a semantic transition reaches history once.
     from robot.services.application import PhosApplicationService
     runtime._application_service = PhosApplicationService(runtime)
+    for mqtt_provider in mqtt_providers:
+        mqtt_provider.set_invalidation_handler(runtime._application_service.invalidate_mqtt_approval)
     # Retain the private interaction attribute while callers migrate to the
     # canonical runtime-owned service.
     runtime._interaction_application_service = runtime._application_service

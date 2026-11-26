@@ -652,6 +652,8 @@ class LifecycleService:
             "application.set_overlay": lambda: self._application_service.set_overlay(payload),
             "application.clear_overlay": lambda: self._application_service.clear_overlay(),
             "application.config": lambda: self._application_service.config(),
+            "application.mqtt_discovery_candidates": lambda: self._application_service.mqtt_discovery_candidates(),
+            "application.mqtt_discovery_action": lambda: self._application_service.mqtt_discovery_action(payload),
             "application.update_config": lambda: self._application_service.update_config(payload),
             "application.configure_runtime": lambda: self._application_service.configure_runtime(payload),
             "application.configure_stt": lambda: self._application_service.configure_stt(payload),

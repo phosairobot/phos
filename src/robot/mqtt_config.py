@@ -25,7 +25,12 @@ _BROKER_KEYS = {
     "retry_max_seconds",
     "sources",
 }
-_BROKER_OPTIONAL = {"trusted_clock_domains", "max_clock_skew_seconds"}
+_BROKER_OPTIONAL = {
+    "trusted_clock_domains",
+    "max_clock_skew_seconds",
+    "discovery",
+    "discovery_approvals",
+}
 _SOURCE_KEYS = {
     "id",
     "device_id",
@@ -178,8 +183,66 @@ def validate_mqtt_settings(enabled, brokers):
             _error()
         if not _number(broker.get("max_clock_skew_seconds", 300), 0, 86400):
             _error()
+        discovery = broker.get(
+            "discovery", {"enabled": False, "prefix": "homeassistant"}
+        )
+        if (
+            not isinstance(discovery, dict)
+            or set(discovery) != {"enabled", "prefix"}
+            or type(discovery["enabled"]) is not bool
+            or not _topic(discovery["prefix"])
+            or discovery["prefix"].startswith("$")
+            or any(not part for part in discovery["prefix"].split("/"))
+        ):
+            _error()
         sources = broker["sources"]
-        if not isinstance(sources, list) or not 1 <= len(sources) <= 64:
+        approvals = broker.get("discovery_approvals", [])
+        if not isinstance(approvals, list) or len(approvals) > 64:
+            _error()
+        approved_ids = set()
+        for approval in approvals:
+            if (
+                not isinstance(approval, dict)
+                or set(approval) - {"invalidated"}
+                != {
+                    "candidate_id",
+                    "revision",
+                    "config_topic",
+                    "component_id",
+                    "display_name",
+                    "mapping",
+                }
+                or type(approval.get("invalidated", False)) is not bool
+                or not isinstance(approval["candidate_id"], str)
+                or not re.fullmatch(r"[0-9a-f]{32}", approval["candidate_id"])
+                or not isinstance(approval["revision"], str)
+                or not re.fullmatch(r"[0-9a-f]{64}", approval["revision"])
+                or not _topic(approval["config_topic"])
+                or not isinstance(approval["component_id"], str)
+                or len(approval["component_id"]) > 128
+                or (
+                    approval["display_name"] is not None
+                    and not _text(approval["display_name"])
+                )
+                or approval["candidate_id"] in approved_ids
+            ):
+                _error()
+            approved_ids.add(approval["candidate_id"])
+        if approvals:
+            # Validate proposals with the same source schema as manual mappings.
+            staged = dict(broker)
+            staged.pop("discovery_approvals", None)
+            staged["sources"] = (
+                list(sources) + [item["mapping"] for item in approvals]
+                if isinstance(sources, list)
+                else sources
+            )
+            validate_mqtt_settings(enabled, [staged])
+        if (
+            not isinstance(sources, list)
+            or len(sources) > 64
+            or (not sources and not discovery["enabled"])
+        ):
             _error()
         source_ids = set()
         for source in sources:
@@ -206,6 +269,18 @@ def validate_mqtt_settings(enabled, brokers):
                 or len(provider_id) + len(sid) + 1 > 128
             ):
                 _error()
+            if discovery["enabled"]:
+                prefix = discovery["prefix"] + "/"
+                for name in ("topic", "availability_topic"):
+                    topic = source.get(name)
+                    if isinstance(topic, str) and topic.startswith(prefix):
+                        parts = topic[len(prefix) :].split("/")
+                        if (
+                            len(parts) in (3, 4)
+                            and parts[0] in {"sensor", "binary_sensor", "device"}
+                            and parts[-1] == "config"
+                        ):
+                            _error()
             source_ids.add(sid)
             quantity = source["quantity"]
             if not isinstance(quantity, str) or (
