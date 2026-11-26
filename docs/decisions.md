@@ -398,3 +398,30 @@ conversion at startup remains rejected because configuration changes must be
 deliberate, reviewable and recoverable; an explicit one-time migration tool
 handles older JSON files. This decision affects configuration files only, not
 PHOS JSON APIs, MCP payloads, or the `phos-hw` JSON Lines protocol.
+
+## ADR-027 — Shared physical provider lifecycle and native observation ingress
+
+**Status:** Accepted for the native provider foundation.
+
+Physical observation providers use a small asynchronous `PhysicalProvider`
+contract. Register each instance through the existing Core behavior registry,
+which enforces distinct provider IDs and owns startup/shutdown. A lifecycle
+adapter isolates optional-provider failures and bounds cooperative activation/
+cleanup; implementations remain responsible for their background work and I/O.
+
+Validated immutable observations enter the existing Core event bus through an
+awaited sink. Serial delivery provides bounded backpressure without a new queue,
+event bus, sensor manager or state store. Blocking drivers remain off the event
+loop. The runtime binds the canonical native provider to existing sensor services;
+new instances cannot implicitly become alternative public snapshot sources.
+
+The native adapter reuses `ControllerService` protocol, heartbeat, negotiation,
+reconnect and hot-reconfiguration machinery. Existing telemetry callbacks remain
+compatible for direct consumers, while runtime composition selects the provider
+ingress path. Touch and expressive LED output keep their existing services.
+The internal envelope does not change REST/MCP contracts or history semantics.
+
+MQTT and ESPHome remain subsequent optional providers. Distributed source
+configuration, spatial/fusion logic, source-aware history and public contract
+extensions remain separate milestones. Reject a second provider/sensor manager,
+third event bus, universal actuation API or required network/cloud dependency.

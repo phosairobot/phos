@@ -1,5 +1,19 @@
 # PHOS roadmap
 
+## Physical intelligence strategy — proposed, not scheduled
+
+The [physical intelligence architecture audit](architecture/physical-intelligence-vision.md)
+defines separately scoped PI-1–PI-7 acceptance gates for native provenance,
+source-aware evidence, optional MQTT/ESPHome connectivity, spatial assessment,
+and compatible MCP evolution. This is a documentation-only proposal; it does not
+mark integrations implemented or authorize the next milestone. Existing release
+status and hardware validation records below remain unchanged.
+
+The [native physical-provider foundation](architecture/physical-provider-interface.md#implemented-native-provider-foundation)
+is now implemented: a shared asynchronous contract, Core lifecycle registration,
+native adapter and awaited observation ingress. This does not complete the
+broader PI-1–PI-7 source-aware/spatial roadmap or implement MQTT/ESPHome.
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,

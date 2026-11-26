@@ -3,6 +3,27 @@
 This file is an implementation handoff for coding agents. It records what is present in the checked-out repository and distinguishes implementation from hardware verification.
 
 ## Identity and baseline
+
+### Physical provider foundation
+
+The native serial controller is adapted through the provider-independent
+`robot.physical.PhysicalProvider` protocol and `PhysicalProviderBehavior`,
+registered with the existing Core lifecycle. `NativeSerialPhysicalProvider`
+delivers validated, bounded immutable observations through the existing Core
+event bus to runtime-owned sensor handlers. Concurrent instances have distinct
+IDs; the existing native source binding alone updates legacy sensor snapshots.
+Canonical ingress validates known measurement and native semantic payloads;
+provider clock claims need a runtime-owned allowlist and skew check to qualify
+for source-time ordering. A bounded RAM diagnostic buffer retains conflict and
+rejection evidence for the lifetime of each provider behavior.
+REST/MCP shapes, serial protocol, heartbeat/capabilities, hot reconfiguration,
+touch and semantic LED control retain their existing boundaries.
+See the [provider implementation and limits](architecture/physical-provider-interface.md).
+MQTT, ESPHome, distributed source configuration/history and hardware validation
+remain deferred; this introduces no network dependency or new runtime settings.
+
+### Hardware baseline
+
 - Project: PHOS.
 - Python namespace: `robot`.
 - Target: Raspberry Pi 3.

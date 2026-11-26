@@ -1,5 +1,15 @@
 # PHOS Architecture
 
+For the documentation-only audit and proposed source-aware evolution, see
+[Physical intelligence vision and architecture audit](architecture/physical-intelligence-vision.md).
+Its MQTT, ESPHome, spatial and fusion designs are proposals, not implemented
+capabilities or replacements for the accepted architecture below.
+
+The [physical provider interface](architecture/physical-provider-interface.md)
+records the implemented native-provider foundation: provider lifecycle uses the
+existing Core behavior registry and awaited observations use the existing event
+bus. MQTT, ESPHome and distributed-source views remain deferred.
+
 ## High-level model
 
 ### Repository ownership

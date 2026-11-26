@@ -18,6 +18,8 @@ from robot.hardware.environmental import environmental_provider_type
 from robot.hardware.mpu6050 import MPU6050Provider
 from robot.hardware.ws2812b import LEDRingProvider, LEDRingSocketProvider
 from robot.hardware.serial_controller import ControllerService
+from robot.hardware.native_provider import NativeSerialPhysicalProvider, NATIVE_MEASUREMENTS
+from robot.physical import PHYSICAL_OBSERVATION, ObservationKind, ObservationStatus, register_physical_provider
 from robot.motion import MotionSettings
 from robot.motion import MotionState
 from robot.sensors import (EnvironmentalSensorProvider, EnvironmentalSensorService,
@@ -137,6 +139,7 @@ class PhosRuntime:
         self._preview_tasks = set()
         self._stopping = False
         self._unsubscribers: list[Callable[[], None]] = []
+        self._physical_observation_handler: Callable[[Event], None] | None = None
         self._started_callbacks: list[Callable[[], None]] = []
         self._started = False
         self._vision_started = False
@@ -822,6 +825,9 @@ class PhosRuntime:
         if self._started:
             raise RuntimeError("PHOS runtime is already running.")
         self._unsubscribers = [self.core.events.subscribe(STATE_CHANGED, self._log_state_transition)]
+        if self._physical_observation_handler is not None:
+            self._unsubscribers.append(self.core.events.subscribe(PHYSICAL_OBSERVATION,
+                                                                 self._physical_observation_handler))
         self._stopping = False
         self._loop = asyncio.get_running_loop()
         if self._semantic_led is not None and self._pending_semantic_led_palette is not None:
@@ -1268,10 +1274,13 @@ def build_runtime(
     core.add_behavior(presence)
     core.add_behavior(attention)
     core.add_behavior(behavior_engine)
-    core.add_behavior(eye_render_loop)
     core.add_behavior(semantic_led)
     core.add_behavior(semantic_overlay)
-    core.add_behavior(controller)
+    native_provider = NativeSerialPhysicalProvider(controller)
+    register_physical_provider(core, native_provider)
+    # Provider lifecycle may yield during activation. Start rendering after
+    # those boundaries so its first frame sees completed Core startup.
+    core.add_behavior(eye_render_loop)
     runtime_holder = {}
     environmental_interpreter = EnvironmentalInterpreter(
         _environmental_settings(config),
@@ -1360,6 +1369,37 @@ def build_runtime(
                        tts_provider=tts_provider, audio_output=audio_output, tts_status=tts_status,
                        object_awareness=object_awareness)
     runtime._temporal_history = temporal_history
+    native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
+
+    def accept_physical_observation(event: Event) -> None:
+        observation = event.data["observation"]
+        # Existing public snapshots have one canonical native source. Other
+        # registered instances must never overwrite it without an explicit
+        # source binding in a later configuration milestone.
+        if observation.provider_id != native_provider.provider_id:
+            return
+        if observation.generation != controller.status()["session_generation"]:
+            return
+        values, generation = observation.values, observation.generation
+        if observation.kind is ObservationKind.MEASUREMENT:
+            if observation.status is not ObservationStatus.AVAILABLE:
+                return
+            accept_controller_sensor(native_quantities[values["quantity"]], values["value"], generation)
+        elif observation.kind is ObservationKind.AVAILABILITY:
+            accept_controller_sensor_status({"sensor": "ens160", **values}, generation)
+        elif config.imu_provider == "controller" and observation.status is ObservationStatus.AVAILABLE:
+            imu = controller_sensors["imu"]
+            if observation.kind is ObservationKind.MOTION:
+                states = {"stationary": MotionState.STILL, "moving": MotionState.MOVING,
+                          "tilt_left": MotionState.TILT_LEFT, "tilt_right": MotionState.TILT_RIGHT,
+                          "tilt_forward": MotionState.TILT_FORWARD, "tilt_backward": MotionState.TILT_BACK,
+                          "shake": MotionState.SHAKE, "impact": MotionState.IMPACT}
+                imu.accept_controller_motion(states[values["state"]], values["intensity"], generation=generation)
+            elif observation.kind is ObservationKind.ORIENTATION:
+                imu.accept_controller_orientation(IMUReading(*values["acceleration_m_s2"],
+                                                             *values["angular_velocity_dps"]), generation=generation)
+
+    runtime._physical_observation_handler = accept_physical_observation
     runtime._secrets_service = secrets_service
     # Compose one canonical application service after the runtime exists.  It
     # owns the semantic Core-event observers as well as the permitted

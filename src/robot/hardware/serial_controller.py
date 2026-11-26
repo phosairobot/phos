@@ -10,6 +10,7 @@ import math
 import threading
 import time
 from collections import deque
+from collections.abc import Awaitable
 from datetime import datetime, timezone
 from enum import Enum
 from typing import Callable
@@ -176,7 +177,7 @@ class ControllerService(Behavior):
         self._open_settle_seconds = OPEN_SETTLE_SECONDS
         self._sleep = asyncio.sleep
         self._clock = clock
-        self._read_operation = read_operation or (lambda transport, started: asyncio.to_thread(self._read_once, started))
+        self._read_operation = read_operation or (lambda transport, started: asyncio.to_thread(self._read_once, started, transport))
         self._messages = deque(maxlen=100)
         self._reconfigure_lock = None
         self._diagnostic_started_at = 0.0
@@ -186,9 +187,21 @@ class ControllerService(Behavior):
         self._diagnostic_decoded_count = 0
         self._diagnostic_rejected_count = 0
         self._diagnostic_types = {}
+        self._telemetry_sink: Callable[[str, dict, int], Awaitable[None]] | None = None
+        self._connection_failed = False
 
     @property
     def state(self) -> ControllerConnection: return self._state
+
+    @property
+    def enabled(self) -> bool: return self._enabled
+
+    @property
+    def connection_failed(self) -> bool: return self._connection_failed
+
+    def set_telemetry_sink(self, sink: Callable[[str, dict, int], Awaitable[None]]) -> None:
+        """Install the awaited physical-provider ingress; legacy sinks remain compatible."""
+        self._telemetry_sink = sink
 
     @staticmethod
     def serial_ports() -> list[dict]:
@@ -372,10 +385,19 @@ class ControllerService(Behavior):
     async def _run(self) -> None:
         while True:
             self._state = ControllerConnection.CONNECTING
-            transport = (self._factory(self._device, self._baud_rate, dtr=self._serial_dtr, rts=self._serial_rts)
-                         if self._factory is SerialControllerTransport else self._factory(self._device, self._baud_rate))
+            transport = None
             try:
-                await asyncio.to_thread(transport.open)
+                transport = (self._factory(self._device, self._baud_rate, dtr=self._serial_dtr, rts=self._serial_rts)
+                             if self._factory is SerialControllerTransport else self._factory(self._device, self._baud_rate))
+                opening = asyncio.create_task(asyncio.to_thread(transport.open))
+                try:
+                    await asyncio.shield(opening)
+                except asyncio.CancelledError:
+                    # A worker cannot be killed: close only after open has
+                    # finished, so a late open cannot leak a serial handle.
+                    await asyncio.gather(opening, return_exceptions=True)
+                    raise
+                self._connection_failed = False
                 self._transport, self._state = transport, ControllerConnection.CONNECTED
                 decoder, next_heartbeat = self._new_session()
                 logger.info("PHOS CONTROLLER: connected device=%s", self._device)
@@ -384,31 +406,46 @@ class ControllerService(Behavior):
                     self._read_connected(decoder, next_heartbeat, reader_ready=reader_ready,
                                          initial_handshake_sent=initial_handshake_sent),
                     name="hardware-controller-reader")
+                settle_task = asyncio.create_task(self._await_reader_and_settle(reader_ready))
                 try:
-                    await self._await_reader_and_settle(reader_ready)
+                    # A reader can fail before readiness. Do not wait forever
+                    # for an event a completed task can no longer produce.
+                    await asyncio.wait((reader_task, settle_task), return_when=asyncio.FIRST_COMPLETED)
+                    if reader_task.done():
+                        await reader_task
+                    await settle_task
                     logger.debug("PHOS CONTROLLER: requesting capabilities generation=%s", self._session_generation)
                     await self._request_capabilities()
                     initial_handshake_sent.set()
                     await reader_task
                 finally:
+                    settle_task.cancel()
                     if not reader_task.done():
                         reader_task.cancel()
-                        await asyncio.gather(reader_task, return_exceptions=True)
+                    await asyncio.gather(settle_task, reader_task, return_exceptions=True)
             except asyncio.CancelledError:
                 raise
             except Exception as error:
-                self._provider_disconnected_sink()
+                self._connection_failed = True
+                try:
+                    self._provider_disconnected_sink()
+                except Exception:
+                    logger.warning("PHOS CONTROLLER: disconnect observer failed")
                 logger.warning("PHOS CONTROLLER: disconnected device=%s operation=%s exception=%s message=%s",
                                getattr(error, "device", self._device), getattr(error, "operation", "lifecycle"),
                                getattr(error, "original_type", type(error).__name__), self._safe_error_message(error))
             finally:
-                self._session_retired_sink(self._session_generation)
+                try:
+                    self._session_retired_sink(self._session_generation)
+                except Exception:
+                    logger.warning("PHOS CONTROLLER: session retirement observer failed")
                 if self._transport is transport:
                     self._transport = None
                 self._deactivate_session_capabilities()
                 self._state = ControllerConnection.DISCONNECTED
                 self._log_led_availability("disconnected")
-                await self._close_transport(transport)
+                if transport is not None:
+                    await self._close_transport(transport)
             await self._sleep(self._reconnect_delay)
 
     def _new_session(self) -> tuple[JsonLinesDecoder, float]:
@@ -428,10 +465,13 @@ class ControllerService(Behavior):
         logger.debug("PHOS CONTROLLER: serial session opened generation=%s", self._session_generation)
         return JsonLinesDecoder(), self._last_peer_activity + self._heartbeat_interval
 
-    def _read_once(self, started: threading.Event) -> bytes:
+    def _read_once(self, started: threading.Event, transport=None) -> bytes:
         """Mark the session reader active immediately before its blocking read."""
         started.set()
-        return self._transport.read()
+        active_transport = transport if transport is not None else self._transport
+        if active_transport is None:
+            raise OSError("serial transport is closed")
+        return active_transport.read()
 
     async def _await_reader_and_settle(self, reader_ready: asyncio.Event) -> None:
         """Apply the bounded open settle once, after a session reader is active."""
@@ -464,11 +504,20 @@ class ControllerService(Behavior):
                 next_heartbeat = now + self._heartbeat_interval
             read_started = threading.Event()
             read_task = asyncio.create_task(self._read_operation(self._transport, read_started))
-            if reader_ready is not None and not reader_ready.is_set():
-                await asyncio.to_thread(read_started.wait)
-                reader_ready.set()
-                logger.debug("PHOS CONTROLLER: reader started generation=%s", self._session_generation)
-            data = await read_task
+            try:
+                if reader_ready is not None and not reader_ready.is_set():
+                    # Poll only initial thread readiness; cancellation never
+                    # leaves an uninterruptible Event.wait worker behind.
+                    while not read_started.is_set() and not read_task.done():
+                        await asyncio.sleep(.001)
+                    if read_started.is_set():
+                        reader_ready.set()
+                        logger.debug("PHOS CONTROLLER: reader started generation=%s", self._session_generation)
+                data = await read_task
+            finally:
+                if not read_task.done():
+                    read_task.cancel()
+                await asyncio.gather(read_task, return_exceptions=True)
             if not data:
                 # Give queued complete protocol frames a chance to establish
                 # liveness before declaring a peer dead.  This matters after
@@ -554,7 +603,10 @@ class ControllerService(Behavior):
                 imu_logger.debug("PHOS CONTROLLER RX IMU raw=%s",
                                  safe_frame_repr(message.raw_frame or b"", limit=8192))
             try:
-                self._imu_update_sink(message, self._session_generation)
+                if self._telemetry_sink is not None:
+                    await self._telemetry_sink(message.type, dict(payload), self._session_generation)
+                else:
+                    self._imu_update_sink(message, self._session_generation)
             except Exception as error:
                 logger.warning("PHOS CONTROLLER: IMU integration failure type=%s exception=%s message=%s",
                                message.type, type(error).__name__, self._safe_error_message(error))
@@ -567,7 +619,10 @@ class ControllerService(Behavior):
                         or payload.get("compensation_active") not in {True, False, None}):
                     self._invalid_sensor_update(message, "invalid ENS160 status")
                     return
-                self._sensor_status_sink(dict(payload), self._session_generation)
+                if self._telemetry_sink is not None:
+                    await self._telemetry_sink(message.type, dict(payload), self._session_generation)
+                else:
+                    self._sensor_status_sink(dict(payload), self._session_generation)
             return
         if message.payload.get("sensor") == "push":
             if message.payload.get("event") != "pressed":
@@ -599,7 +654,10 @@ class ControllerService(Behavior):
             self._invalid_sensor_update(message, "humidity must be from 0 to 100")
             return
         try:
-            self._sensor_update_sink(sensor, value, self._session_generation)
+            if self._telemetry_sink is not None:
+                await self._telemetry_sink(message.type, dict(payload), self._session_generation)
+            else:
+                self._sensor_update_sink(sensor, value, self._session_generation)
         except Exception as error:
             logger.warning("PHOS CONTROLLER: sensor integration failure sensor=%s value=%r unit=%r exception=%s message=%s raw=%s",
                            sensor, value, unit, type(error).__name__, self._safe_error_message(error),
