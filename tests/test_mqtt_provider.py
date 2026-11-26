@@ -156,7 +156,7 @@ def test_existing_configuration_editor_round_trips_broker_objects(tmp_path):
         "mqtt.enabled": "on",
         "mqtt.brokers": json.dumps(before["mqtt"]["brokers"])[1:-1],
     }
-    prepared = editor.prepare_form_update(form, area="integrations")
+    prepared = editor.prepare_form_update(form, area="mqtt")
     assert prepared.document["mqtt"] == before["mqtt"]
 
 

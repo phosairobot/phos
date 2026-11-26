@@ -22,9 +22,9 @@ Discovery is optional. A broker may opt into the candidate collector with
 `discovery: {enabled: true, prefix:
 homeassistant}`. It subscribes only to sensor, binary sensor and device
 configuration topics within that prefix. Candidate records are bounded to 128
-per broker. Administrators can inspect the current candidates on the existing
-Integrations page or through `GET /api/v1/mqtt/discovery/candidates`; these
-views require the existing administrator session. On the Integrations page,
+per broker. Administrators can inspect the current candidates on the dedicated
+**Connectivity → MQTT Discovery** page or through `GET /api/v1/mqtt/discovery/candidates`; these
+views require the existing administrator session. On that page,
 review the candidate, edit its mapping JSON and display name as needed, then
 approve or reject it. Approval saves the exact reviewed mapping and revision
 in the broker's canonical `discovery_approvals` configuration. A changed

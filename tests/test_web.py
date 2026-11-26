@@ -1018,6 +1018,45 @@ def test_canonical_admin_navigation_has_unique_destinations_and_redirects_legacy
     assert "Detailed runtime diagnostics" in status
 
 
+def test_connectivity_navigation_has_canonical_pages_and_protects_them(setup):
+    app, _, _ = setup
+    unauthenticated = app.test_client()
+    for path in ("/configuration/controller", "/configuration/mqtt", "/configuration/mqtt_discovery"):
+        assert unauthenticated.get(path).location == "/login"
+
+    client = authorize(app)
+    dashboard = client.get("/").get_data(as_text=True)
+    sidebar = re.search(r'<nav class="side-nav".*?</nav>', dashboard, re.DOTALL).group(0)
+    assert sidebar.count('href="/configuration/controller"') == 1
+    assert sidebar.count('href="/configuration/mqtt"') == 1
+    assert sidebar.count('href="/configuration/mqtt_discovery"') == 1
+    assert "Connectivity" in sidebar and "Native Controller" in sidebar
+    assert "ESPHome" not in sidebar
+
+    for path, title in (("/configuration/controller", "Native Controller"),
+                        ("/configuration/mqtt", "MQTT"),
+                        ("/configuration/mqtt_discovery", "MQTT Discovery")):
+        page = client.get(path)
+        text = page.get_data(as_text=True)
+        assert page.status_code == 200 and f"<h2>{title}</h2>" in text
+        assert '<details class="nav-group is-active" open>' in text
+
+
+def test_disabled_mqtt_configuration_is_editable_and_persists(setup):
+    app, path, _ = setup
+    client = authorize(app)
+    page = client.get("/configuration/mqtt")
+    text = page.get_data(as_text=True)
+    assert page.status_code == 200
+    assert 'name="mqtt.enabled" type="checkbox"' in text
+    assert 'name="mqtt.brokers"' in text
+    assert "optional dependency is unavailable" in text
+
+    data = form(client, "mqtt")
+    assert client.post("/configuration/mqtt", data=data).status_code == 302
+    assert RuntimeConfig.from_file(path).mqtt_enabled is False
+
+
 def test_mcp_settings_navigation_is_visible_active_and_uses_the_responsive_sidebar(setup):
     app, _, _ = setup
     client = authorize(app)
@@ -2491,7 +2530,7 @@ def test_hardware_controller_page_uses_application_read_models_and_persists_conf
     app.testing = True
     client = authorize(app)
     page = client.get("/configuration/controller").get_data(as_text=True)
-    assert "Hardware Controller" in page and "USB Serial" in page and "connected" in page
+    assert "Native Controller" in page and "USB Serial" in page and "connected" in page
     assert 'data-controller-status="state"' in page
     assert 'data-controller-status="configured_device"' in page
     assert "sensor_update" in page and ">heartbeat</td>" not in page and "&lt;script&gt;" in page
@@ -2784,7 +2823,7 @@ def test_mqtt_discovery_listing_requires_admin_and_escapes_metadata(setup):
     response = client.get("/api/v1/mqtt/discovery/candidates")
     assert response.status_code == 200
     assert response.get_json()["candidates"][0]["revision"] == "rev"
-    page = client.get("/configuration/integrations")
+    page = client.get("/configuration/mqtt_discovery")
     assert page.status_code == 200
     assert "&lt;script&gt;bad&lt;/script&gt;" in page.get_data(as_text=True)
     assert "<script>bad</script>" not in page.get_data(as_text=True)
@@ -2809,16 +2848,16 @@ def test_mqtt_discovery_review_controls_persist_and_revoke(tmp_path):
     app = create_app(path, application_service=runtime._application_service)
     assert app.test_client().post("/api/v1/mqtt/discovery/candidates", json={}).status_code == 401
     client = authorize(app)
-    page = client.get("/configuration/integrations")
+    page = client.get("/configuration/mqtt_discovery")
     candidate = runtime._application_service.mqtt_discovery_candidates()[0]
     data = {"csrf_token": csrf(page), "provider_id": candidate["provider_id"], "candidate_id": candidate["candidate_id"], "revision": candidate["revision"], "mapping": json.dumps(candidate["mapping"]), "display_name": "Kitchen", "action": "edit"}
-    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
     data["action"] = "approve"
-    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
     assert RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
     data["action"] = "revoke"
-    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
     assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
     data["action"] = "reject"
-    assert client.post("/configuration/integrations/discovery", data=data).status_code == 302
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
     assert runtime._application_service.mqtt_discovery_candidates()[0]["rejected"]

@@ -27,7 +27,9 @@ DOMAINS = {
     "behavior": {"title": "Behavior", "description": "Supported eye and environmental behavior settings."},
     "integrations": {"title": "Integrations", "description": "Optional Web Administration integration settings."},
     "voice": {"title": "Voice & speech", "description": "Offline Vosk/optional Cartesia STT and text-to-speech settings."},
-    "controller": {"title": "Hardware Controller", "description": "Generic external serial controller configuration, status and bounded diagnostics."},
+    "controller": {"title": "Native Controller", "description": "Native serial controller configuration, status and bounded diagnostics."},
+    "mqtt": {"title": "MQTT", "description": "Optional MQTT observation provider configuration and runtime diagnostics."},
+    "mqtt_discovery": {"title": "MQTT Discovery", "description": "Review, authorize and monitor MQTT discovery candidates."},
     "mcp": {"title": "MCP", "description": "Local MCP listener settings and live runtime status."},
 }
 
@@ -67,7 +69,9 @@ GROUPS["runtime_camera_preview"] = [GROUPS["vision"][1]]
 GROUPS["runtime_expression"] = GROUPS["expression"]
 GROUPS["runtime_logging"] = GROUPS["logging"]
 GROUPS["behavior"] = [("behavior", "Eye behavior", ("behavior.",), None)]
-GROUPS["integrations"] = [*GROUPS["security"], ("mqtt", "MQTT observations", ("mqtt.",), None)]
+GROUPS["integrations"] = [*GROUPS["security"]]
+GROUPS["mqtt"] = [("mqtt", "MQTT observations", ("mqtt.",), None)]
+GROUPS["mqtt_discovery"] = []
 GROUPS["backgrounds"] = []
 GROUPS["voice"] = [("stt", "Speech-to-text", ("voice.enabled", "voice.stt.provider"), None),
                     ("vosk", "Local / Vosk", ("voice.stt.model_path", "voice.stt.language"), "local"),
@@ -101,6 +105,8 @@ ERROR_DESTINATIONS = {
     "runtime_expression": "runtime_expression",
     "runtime_logging": "runtime_logging",
     "integrations": "integrations",
+    "mqtt": "mqtt",
+    "mqtt_discovery": "mqtt_discovery",
 }
 
 

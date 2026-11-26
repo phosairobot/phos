@@ -628,6 +628,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         """Runtime is navigation only; start with its focused Vision page."""
         return redirect(url_for("runtime_configuration", section="vision"))
 
+    @app.post("/configuration/mqtt-discovery/review")
     @app.post("/configuration/integrations/discovery")
     def mqtt_discovery_review():
         import json
@@ -647,7 +648,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             flash(error.message, "error")
         except ValueError:
             flash("The mapping must be a valid JSON object.", "error")
-        return redirect(url_for("configuration", area="integrations"))
+        return redirect(url_for("configuration", area="mqtt_discovery"))
 
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
     def runtime_configuration(section):
@@ -816,10 +817,15 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             except ApplicationError:
                 controller_status = {"state": "unavailable"}
         admin_network = None
-        mqtt_candidates = []
-        if area == "integrations" and application_service is not None:
+        mqtt_candidates, mqtt_diagnostics = [], []
+        if area == "mqtt_discovery" and application_service is not None:
             try:
                 mqtt_candidates = application_service.mqtt_discovery_candidates()
+            except (ApplicationError, AttributeError):
+                pass
+        if area == "mqtt" and application_service is not None:
+            try:
+                mqtt_diagnostics = application_service.mqtt_diagnostics()
             except (ApplicationError, AttributeError):
                 pass
         if area in {"general", "network"} and application_service is not None:
@@ -865,6 +871,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
                                mqtt_candidates=mqtt_candidates,
+                               mqtt_diagnostics=mqtt_diagnostics,
                                iris_resolver=IrisColorResolver), status
 
     @app.post("/controller/diagnostics/clear")

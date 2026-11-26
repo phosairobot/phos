@@ -1,5 +1,18 @@
 # PHOS web administration user manual
 
+## Connectivity configuration
+
+**Connectivity** groups physical-provider configuration without changing its
+canonical configuration or runtime ownership. **Native Controller** contains
+the existing serial-controller settings and diagnostics. **MQTT** contains the
+saved provider configuration (including multiple brokers, authentication
+references, TLS, reconnection policies, manual mappings, availability and
+freshness) plus runtime diagnostics; it remains available when MQTT is disabled
+or its optional dependency is absent. **MQTT Discovery** is the sole web page
+for reviewing candidates, edits, approval, rejection and revocation. Approval
+and broker/discovery configuration changes require a controlled PHOS restart.
+Network listener settings remain under **Settings → Network**.
+
 Current controller-backed sensor status uses `sensors.ens160` and `sensors.aht21`. The Sensors page distinguishes ENS160 validity/warm-up, AQI-UBA (1–5), compensation and per-measurement usability from AHT21 controller-provenance temperature/humidity. No direct-Pi ENS160/AHT21 configuration path exists.
 
 PHOS includes an optional single-administrator configuration editor. It uses the

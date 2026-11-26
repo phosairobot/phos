@@ -1,10 +1,10 @@
 {% extends 'base.html' %}
 {% block content %}
 <h2>{{ page.title }}</h2><p>{{ page.description }}</p>
-{% if area == 'integrations' %}
+{% if area == 'mqtt_discovery' %}
 <section class="status" aria-label="MQTT discovery candidates">
 <h3>MQTT discovery candidates</h3>
-<p>New approvals require a PHOS restart. Activation waits for the current discovery configuration.</p>
+<p>New approvals require a controlled PHOS restart. Activation waits for the current discovery configuration.</p>
 {% for candidate in mqtt_candidates %}
 <details><summary>{{ candidate.metadata.name or candidate.candidate_id }} — {{ candidate.provider_id }}</summary>
 <dl><dt>Compatibility</dt><dd>{{ candidate.diagnostic or 'Compatible for review' }}</dd>
@@ -28,6 +28,15 @@
 {% if candidate.approval %}<button name="action" value="revoke">Revoke</button>{% endif %}
 </form></details>
 {% else %}<p>No discovery candidates are currently available.</p>{% endfor %}
+</section>
+{% endif %}
+{% if area == 'mqtt' %}
+<section class="status" aria-label="MQTT provider diagnostics">
+<h3>Provider diagnostics</h3>
+{% for diagnostic in mqtt_diagnostics %}
+<details><summary>{{ diagnostic.provider_id }} — {{ diagnostic.connection | default('unknown') }}</summary>
+<dl><dt>Last connection</dt><dd>{{ diagnostic.last_connected_at or 'None' }}</dd><dt>Reconnection attempts</dt><dd>{{ diagnostic.reconnection_attempts }}</dd><dt>Active subscriptions</dt><dd>{{ diagnostic.active_subscription_count }}</dd><dt>Approved sources</dt><dd>{{ diagnostic.approved_source_count }}</dd><dt>Accepted / rejected</dt><dd>{{ diagnostic.accepted }} / {{ diagnostic.rejected }}</dd><dt>Last error</dt><dd>{{ diagnostic.last_error or 'None' }}</dd><dt>Discovery</dt><dd>{{ 'Enabled' if diagnostic.discovery_enabled else 'Disabled' }}</dd></dl>
+</details>{% else %}<p>MQTT is disabled, not running, or its optional dependency is unavailable. Its saved configuration remains editable below.</p>{% endfor %}
 </section>
 {% endif %}
 {% if area == 'controller' %}

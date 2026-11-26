@@ -153,6 +153,7 @@ HELP = {
     "expression.smoothing": "Requires repeated confident observations. Keep neutral disabled until calibrated.",
     "voice.stt": "Local / Vosk is the offline default. Cartesia Ink is opt-in, uses the existing Cartesia credential, and requires restart after saving. PHOS VAD still determines utterance boundaries; batch transcription only is used.",
     "logging": "Blank file means console only. Paths are relative to the configuration file. Enable diagnostics temporarily.",
+    "mqtt": "MQTT is optional and remains configurable when disabled or when its optional client dependency is unavailable. Brokers is a JSON list: each broker holds its stable ID, address, authentication references, TLS, connection/reconnection policy, manual source mappings, availability and freshness settings. Credentials remain external and are referenced by name only. Save changes, then Restart PHOS to apply them.",
 }
 
 # Presentation labels and short field guidance supplement the canonical schema;

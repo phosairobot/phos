@@ -357,6 +357,11 @@ class PhosApplicationService:
                     candidates[-1]["runtime_info"] = provider.discovery_runtime_info(candidate_id) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
         return candidates
 
+    def mqtt_diagnostics(self):
+        """Expose provider-owned diagnostics through the application boundary."""
+        return [self._plain(provider.diagnostics()) | {"provider_id": provider.provider_id}
+                for provider in getattr(self._runtime, "_mqtt_providers", ())]
+
     def mqtt_discovery_action(self, request):
         """Review and persist MQTT discovery mappings; activation is separate."""
         import copy
