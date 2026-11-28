@@ -20,9 +20,10 @@ REST/MCP shapes, serial protocol, heartbeat/capabilities, hot reconfiguration,
 touch and semantic LED control retain their existing boundaries.
 See the [provider implementation and limits](architecture/physical-provider-interface.md).
 Optional MQTT observation ingress is implemented; see [MQTT](mqtt.md). MQTT
-sources are isolated from native context/history and existing REST/MCP. Direct
-ESPHome Native API, source-aware public history and hardware validation remain
-deferred.
+sources remain isolated from native context and history: authorized current
+values are exposed separately as MCP `external_observations`, not merged into
+native snapshots or retained history. Direct ESPHome Native API and source-aware
+public history remain deferred.
 
 ### Hardware baseline
 
@@ -805,3 +806,33 @@ external observation, and a fresh authorized MCP result. This is distinct from
 the automated broker suite and does not establish every MQTT lifecycle scenario.
 The earlier report of an empty external-observations array has no conclusively
 recorded root cause; it is not presented as resolved by this status note.
+
+## MQTT final acceptance status (04J)
+
+The MQTT provider architecture, canonical ingress, multiple broker lifecycle,
+Discovery review/approval/revocation/reapproval, dynamic activation, Topic
+Explorer, shared-topic subscription preservation, candidate removal, and MCP
+external-observation path are implemented. Focused automated coverage uses an
+isolated `amqtt` broker plus `aiomqtt`; it is distinct from a Mosquitto or
+physical-device result. The maintainer has separately reported real Mosquitto
+and ESPHome acceptance for scalar and JSON readings, multiple authorized
+entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
+candidate removal, MCP Inspector, and ChatGPT retrieval.
+
+Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
+current Web Admin supports explicit broker manual mappings and completion/edit
+of a Discovery candidate, but Topic Explorer does not create a mapping. ESPHome
+Native API, source fusion, spatial inference, distributed history, and
+provider-specific MCP tools remain outside this completed MQTT milestone.
+
+### Regression closure follow-up (04J.2)
+
+The complete-suite failures reported during MQTT closure were narrowed to three
+regressions: MQTT rejection logging read a nonexistent ingress-result attribute
+after a canonical rejection and could terminate the receive loop; the native
+ENS160 bridge forwarded canonical normalized integral readings as floats to the
+legacy integer-only aggregate; and a native-context test omitted the intentional
+`external_observations` response member. The implementation now uses the
+ingress result code, restores exact integers only at the ENS160 compatibility
+boundary, and verifies the complete native-plus-empty-external MCP shape. The
+maintainer must still run the complete suite once to record final closure.

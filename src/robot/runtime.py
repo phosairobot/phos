@@ -1282,6 +1282,11 @@ def build_runtime(
 
     controller_sensors = {}
     def accept_controller_sensor(name, value, generation=None):
+        # Canonical measurement normalization represents numbers as floats.
+        # ENS160 wire values are deliberately integer-only and its established
+        # aggregate reading contract retains that constraint.
+        if name in {"eco2", "tvoc", "aqi"} and isinstance(value, float) and value.is_integer():
+            value = int(value)
         if name in {"temperature", "pressure", "humidity"}:
             if config.environmental_provider == "controller":
                 controller_sensors["environmental"].accept_controller_update(name, value)

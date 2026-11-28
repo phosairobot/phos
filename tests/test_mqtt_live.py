@@ -190,7 +190,11 @@ def test_real_broker_discovery_approval_lifecycle(tmp_path):
                 )
                 assert all("discovery-" not in o.source_id for o in received)
                 result = await action("approve", candidate)
-                assert result["activation"] == "pending"
+                # The live provider may finish the narrow subscription add
+                # before the review response is returned.  Both states are
+                # truthful; the restart and subsequent active checks below
+                # verify the persisted lifecycle rather than response timing.
+                assert result["activation"] in {"pending", "active"}
                 assert RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
                     "discovery_approvals"
                 ]

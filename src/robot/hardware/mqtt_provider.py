@@ -1037,7 +1037,7 @@ class MqttPhysicalProvider:
                 else:
                     self._rejected += 1
                     logger.debug("PHOS MQTT observation rejected provider=%s source=%s reason=%s",
-                                 self.provider_id, mapping["id"], result.reason)
+                                 self.provider_id, mapping["id"], result.code)
             except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
                 self._rejected += 1
 

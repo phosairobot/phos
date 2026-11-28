@@ -501,20 +501,25 @@ def test_runtime_native_ingress_preserves_context_history_and_mcp_contracts():
             await reads.put(frame("motion_update", {"state": "moving", "intensity": "low"}))
             await eventually(lambda: application.get_physical_context()["motion"]["motion_state"] == "moving")
             context = adapter.get_physical_context()
-            assert set(context) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression"}
+            assert set(context) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression", "external_observations"}
+            assert context["external_observations"] == []
             assert context["environment"]["temperature_c"] == 23
             assert context["air_quality"]["eco2_ppm"] == 400
             assert context["air_quality"]["tvoc_ppb"] == 1
             samples = application.query_measurements("temperature_c")["samples"]
             assert len(samples) == 1 and samples[0]["source"] == "environmental"
             assert set(samples[0]) == {"metric", "value", "unit", "observed_at", "source", "quality"}
+            assert [sample["value"] for sample in application.query_measurements("eco2_ppm")["samples"]] == [400]
+            assert [sample["value"] for sample in application.query_measurements("tvoc_ppb")["samples"]] == [1]
             # A second registered provider is not an implicit public-source selector.
             emitted = asyncio.Event()
             runtime.core.events.subscribe(PHYSICAL_OBSERVATION,
                                           lambda event: emitted.set() if event.data["observation"].provider_id == "other-source" else None)
             await outsider.queue.put(observation("other-source", 99))
             await asyncio.wait_for(emitted.wait(), 1)
-            assert adapter.get_physical_context()["environment"]["temperature_c"] == 23
+            updated_context = adapter.get_physical_context()
+            assert updated_context["external_observations"] == []
+            assert updated_context["environment"]["temperature_c"] == 23
             assert len(application.query_measurements("temperature_c")["samples"]) == 1
             # The canonical ingress, not the serial parser alone, must stop
             # malformed observations before they can update state or history.

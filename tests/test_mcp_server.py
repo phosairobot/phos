@@ -161,8 +161,15 @@ def test_physical_tool_discovery_and_calls_distinguish_current_and_temporal_ques
     tools, current, assessment, history = asyncio.run(exercise())
     # Current room conditions use context; interrupted-evidence questions use
     # assessment; change-over-time questions combine assessment and history.
-    assert "currently perceives" in tools["phos_get_physical_context"].description
+    context_description = tools["phos_get_physical_context"].description
+    history_description = tools["phos_query_measurements"].description
+    assert "current semantic physical context" in context_description
+    assert "authorized external physical observations" in context_description
+    assert "distinct external sources" in context_description
+    assert "identity, availability, and freshness" in context_description
     assert "before interpreting changes over time" in tools["phos_get_physical_assessment"].description
+    assert "native physical measurement history" in history_description
+    assert "external observations are current-only" in history_description
     assert not current.is_error and not assessment.is_error and not history.is_error
     assert [call[0] for call in application.calls] == [
         "get_physical_context", "get_physical_assessment", "query_measurements",

@@ -453,6 +453,7 @@ def test_trusted_timestamp_order_and_conflicting_upstream_id():
         ):
             await clients[0].queue.put(msg("sensors/room", payload))
         await eventually(lambda: provider.diagnostics()["rejected"] == 2)
+        assert provider.diagnostics()["accepted"] == 1
         assert (
             len(received) == 1 and received[0]["clock_trust"] is ClockTrust.CONDITIONAL
         )
@@ -581,8 +582,11 @@ def test_bounded_payload_json_mappings_and_canonical_rejections():
         await clients[0].queue.put(msg("sensors/room", good))
         await clients[0].queue.put(msg("motion", b"ON"))
         await eventually(
-            lambda: len(received) == 2 and provider.diagnostics()["rejected"] >= 7
+            lambda: len(received) == 2 and provider.diagnostics()["rejected"] == 7
         )
+        # Six malformed/invalid payloads plus one canonical duplicate are
+        # rejected.  Duplicates do not reach the event bus as evidence.
+        assert provider.diagnostics()["accepted"] == 2
         assert (
             received[0].values["value"] == 23
             and received[1].values["value"] == "moving"

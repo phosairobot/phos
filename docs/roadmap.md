@@ -21,6 +21,13 @@ spatial context, or ESPHome Native API support. The recorded real ESPHome-over-
 MQTT check and focused automated broker coverage do not close the remaining
 provider lifecycle or physical-intelligence milestones.
 
+The MQTT lifecycle milestone is complete for its implemented scope: read-only
+broker ingestion, supported Discovery review, dynamic activation/revocation,
+bounded Topic Explorer, and distinct MCP external observations. Guided Manual
+Mapping remains open; it is not implied by Topic Explorer or the existing
+Discovery-candidate edit form. ESPHome Native API remains a separate future
+foundation rather than an extension automatically enabled by MQTT acceptance.
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,
