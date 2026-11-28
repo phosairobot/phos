@@ -31,6 +31,30 @@ class BehaviorManager:
             raise ValueError(f"A behavior named {behavior.name!r} is already registered.")
         self._behaviors.append(behavior)
 
+    async def activate_provider(self, behavior: Behavior) -> None:
+        """Attach a runtime-owned provider to this same lifecycle registry."""
+        self.add(behavior)
+        try:
+            await behavior.start()
+        except BaseException:
+            # Keep failed/cancelled starts owned until retirement confirms cleanup.
+            self._started.append(behavior)
+            raise
+        self._started.append(behavior)
+
+    async def retire_provider(self, behavior: Behavior) -> None:
+        """Stop before releasing ownership; failed cleanup remains retryable."""
+        await behavior.stop()
+        status = behavior.snapshot()
+        if status.error is not None and status.error.code == "provider_stop_failed":
+            raise RuntimeError("provider_stop_failed")
+        if behavior in self._started:
+            self._started.remove(behavior)
+        self._behaviors.remove(behavior)
+
+    def get(self, name):
+        return next((item for item in self._behaviors if item.name == name), None)
+
     async def start_all(self) -> None:
         if self._started:
             raise RuntimeError("Behaviors are already running.")

@@ -154,7 +154,7 @@ def test_existing_configuration_editor_round_trips_broker_objects(tmp_path):
     form = {
         "revision": editor.revision(before),
         "mqtt.enabled": "on",
-        "mqtt.brokers": json.dumps(before["mqtt"]["brokers"])[1:-1],
+        "mqtt.brokers": json.dumps(before["mqtt"]["brokers"]),
     }
     prepared = editor.prepare_form_update(form, area="mqtt")
     assert prepared.document["mqtt"] == before["mqtt"]
@@ -1220,6 +1220,42 @@ def test_approved_discovery_activates_and_suspends_on_change():
     asyncio.run(exercise())
 
 
+def test_live_discovery_approval_adds_subscription_without_provider_restart():
+    async def exercise():
+        topic = "homeassistant/sensor/room/temp/config"
+        payload = json.dumps({"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}).encode()
+        core, clients, seen = RobotCore(), [], []
+        provider = MqttPhysicalProvider(
+            core, broker(discovery={"enabled": True, "prefix": "homeassistant"}),
+            secrets_factory=lambda: None, base_dir=".",
+            client_factory=lambda _: clients.append(FakeClient()) or clients[-1],
+        )
+        register_physical_provider(core, provider)
+        core.events.subscribe(PHYSICAL_OBSERVATION, lambda event: seen.append(event.data["observation"]))
+        await core.start()
+        try:
+            await eventually(lambda: bool(clients and clients[0].subscriptions))
+            client = clients[0]
+            await client.queue.put(msg(topic, payload, retained=True))
+            await eventually(lambda: len(provider.discovery_candidates()) == 1)
+            candidate = provider.discovery_candidates()[0]
+            approval = {"candidate_id": candidate["candidate_id"], "revision": candidate["revision"],
+                        "config_topic": candidate["config_topic"], "component_id": candidate["component_id"],
+                        "display_name": None, "mapping": candidate["mapping"]}
+            # The application service calls the public method from its service
+            # thread; prove that it activates the existing provider, not a new
+            # runtime or broker connection.
+            assert await asyncio.to_thread(provider.activate_discovery_runtime, approval) == "active"
+            assert len(clients) == 1
+            assert provider.discovery_runtime_status(candidate["candidate_id"]) == "active"
+            await client.queue.put(msg("room/temp", b"23"))
+            await eventually(lambda: len(seen) == 1)
+        finally:
+            await core.stop()
+
+    asyncio.run(exercise())
+
+
 def test_shared_topic_revocation_waits_for_inflight_and_preserves_manual():
     from robot.mqtt_discovery import parse_discovery, candidate_revision
 
@@ -1619,12 +1655,13 @@ def test_sensitive_change_persists_invalidation_across_restart(tmp_path):
                 "provider_id": "mqtt-room",
                 "candidate_id": reviewed["candidate_id"],
                 "revision": reviewed["revision"],
+                "provider_token": reviewed["provider_token"],
                 "mapping": reviewed["mapping"],
             }
             result = await asyncio.to_thread(
                 restarted._application_service.mqtt_discovery_action, request
             )
-            assert result == {"status": "approved", "activation": "pending"}
+            assert result == {"status": "approved", "activation": "active"}
             assert (
                 not RuntimeConfig.from_file(path)
                 .to_dict()["mqtt"]["brokers"][0]["discovery_approvals"][0]

@@ -1048,11 +1048,12 @@ def test_disabled_mqtt_configuration_is_editable_and_persists(setup):
     page = client.get("/configuration/mqtt")
     text = page.get_data(as_text=True)
     assert page.status_code == 200
-    assert 'name="mqtt.enabled" type="checkbox"' in text
-    assert 'name="mqtt.brokers"' in text
+    assert 'type="checkbox" name="enabled"' in text
+    assert 'name="mqtt.brokers"' not in text
+    assert 'class="mqtt-broker-form"' in text
     assert "optional dependency is unavailable" in text
 
-    data = form(client, "mqtt")
+    data = {"csrf_token": csrf(page), "revision": re.search(r'name="revision" value="([^\"]+)"', text).group(1), "action": "toggle"}
     assert client.post("/configuration/mqtt", data=data).status_code == 302
     assert RuntimeConfig.from_file(path).mqtt_enabled is False
 
@@ -2861,3 +2862,19 @@ def test_mqtt_discovery_review_controls_persist_and_revoke(tmp_path):
     data["action"] = "reject"
     assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
     assert runtime._application_service.mqtt_discovery_candidates()[0]["rejected"]
+
+
+def test_mqtt_discovery_null_mapping_uses_structured_controls_and_disables_approval(setup):
+    _, path, _ = setup
+    class Candidates:
+        def mqtt_discovery_candidates(self):
+            return [{'candidate_id': 'a' * 32, 'provider_id': 'room', 'config_topic': 'homeassistant/sensor/a/config',
+                     'metadata': {}, 'mapping': None, 'diagnostic': 'ambiguous_semantics',
+                     'revision': 'r', 'edit': None, 'approval': None, 'rejected': False}]
+    app = create_app(path, application_service=Candidates())
+    page = authorize(app).get('/configuration/mqtt_discovery').get_data(as_text=True)
+    assert 'MQTT mapping (JSON)' not in page
+    assert 'Incomplete or partially supported' in page
+    assert 'name="topic"' in page and 'name="quantity"' in page
+    assert 'value="approve" disabled' in page
+    assert 'Broker connection' in page and 'Device availability' in page

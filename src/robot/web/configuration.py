@@ -57,13 +57,16 @@ class ConfigurationService:
                             value = value == "on"
                         elif item["kind"] == "number":
                             value = json.loads(value)
+                        elif item["kind"] == "structured":
+                            value = json.loads(value)
                         elif item["kind"] == "array":
                             value = ([part.strip() for part in value.split(",") if part.strip()]
                                      if route == "expression.local.labels" else json.loads("[" + value + "]"))
                         elif item["nullable"] and not value.strip():
                             value = None
                     except (ValueError, TypeError):
-                        raise ConfigurationError(f"{route}: enter a valid number or comma-separated list.") from None
+                        message = "enter a structured JSON collection." if item["kind"] == "structured" else "enter a valid number or comma-separated list."
+                        raise ConfigurationError(f"{route}: {message}") from None
                     keys, target = route.split("."), edited
                     for key in keys[:-1]:
                         target = target[key]
@@ -153,7 +156,7 @@ HELP = {
     "expression.smoothing": "Requires repeated confident observations. Keep neutral disabled until calibrated.",
     "voice.stt": "Local / Vosk is the offline default. Cartesia Ink is opt-in, uses the existing Cartesia credential, and requires restart after saving. PHOS VAD still determines utterance boundaries; batch transcription only is used.",
     "logging": "Blank file means console only. Paths are relative to the configuration file. Enable diagnostics temporarily.",
-    "mqtt": "MQTT is optional and remains configurable when disabled or when its optional client dependency is unavailable. Brokers is a JSON list: each broker holds its stable ID, address, authentication references, TLS, connection/reconnection policy, manual source mappings, availability and freshness settings. Credentials remain external and are referenced by name only. Save changes, then Restart PHOS to apply them.",
+    "mqtt": "MQTT remains editable when disabled or unavailable. Use the dedicated broker forms in Connectivity. Broker changes apply dynamically; security boundary changes require discovery reapproval.",
 }
 
 # Presentation labels and short field guidance supplement the canonical schema;
@@ -178,10 +181,10 @@ def editor_sections(document, prefix=""):
                 nested[key] = value
                 continue
             field_name = f"{route}.{key}"
-            kind = ("checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
+            kind = ("structured" if field_name == "mqtt.brokers" else "checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
                     else "array" if isinstance(value, list) else "text")
             direct.append({"name": field_name, "label": FIELD_LABELS.get(field_name, key.replace("_", " ").capitalize()),
-                           "kind": kind, "value": ((", ".join(map(str, value)) if field_name == "expression.local.labels" else json.dumps(value, ensure_ascii=False)[1:-1]) if isinstance(value, list) else value),
+                           "kind": kind, "value": (json.dumps(value, ensure_ascii=False) if kind == "structured" else (", ".join(map(str, value)) if field_name == "expression.local.labels" else json.dumps(value, ensure_ascii=False)[1:-1]) if isinstance(value, list) else value),
                            "nullable": value is None or field_name in {"expression.local.model_path", "object_awareness.model_path", "vision.detector.cascade_path", "logging.file", "expression.aws.region", "tts.local.model_path", "tts.elevenlabs.voice_id", "tts.cartesia.voice_id"},
                            "choices": CHOICES.get(field_name), "help": FIELD_HELP.get(field_name)})
         sections.append({"name": route, "title": route.replace(".", " / ").replace("_", " ").title(),

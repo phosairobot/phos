@@ -408,6 +408,10 @@ class PhysicalProviderBehavior(Behavior):
             self._record(observation, "provider_identity_mismatch", "rejected")
             return IngressResult(False, "provider_identity_mismatch")
         async with self._delivery_lock:
+            # A callback may have queued behind another delivery before its
+            # provider was retired. Recheck at the actual acceptance boundary.
+            if not self._active:
+                return IngressResult(False, "inactive")
             try:
                 observation = validate_observation(observation)
             except (ValueError, TypeError, OverflowError):
@@ -472,7 +476,12 @@ class PhysicalProviderBehavior(Behavior):
     async def stop(self) -> None:
         self._active = False
         try:
-            await asyncio.wait_for(self.provider.stop(), _LIFECYCLE_TIMEOUT_SECONDS)
+            async def close_and_drain():
+                await self.provider.stop()
+                async with self._delivery_lock:
+                    pass
+            await asyncio.wait_for(close_and_drain(), _LIFECYCLE_TIMEOUT_SECONDS)
+            self._error = None
         except asyncio.CancelledError:
             raise
         except Exception:

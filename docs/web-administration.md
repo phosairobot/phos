@@ -9,8 +9,16 @@ saved provider configuration (including multiple brokers, authentication
 references, TLS, reconnection policies, manual mappings, availability and
 freshness) plus runtime diagnostics; it remains available when MQTT is disabled
 or its optional dependency is absent. **MQTT Discovery** is the sole web page
-for reviewing candidates, edits, approval, rejection and revocation. Approval
-and broker/discovery configuration changes require a controlled PHOS restart.
+for reviewing candidates, edits, approval, rejection and revocation. Approved
+sources activate dynamically when their current announcement and subscriptions
+are validated; unavailable brokers remain pending and retry after reconnect.
+Broker-level changes apply dynamically through the shared lifecycle service,
+replacing only affected connections. Security boundary changes invalidate
+discovery approvals and require explicit review again. Saved/applied settings
+are reported separately from actual broker connectivity.
+The MQTT page uses dedicated broker forms with Advanced Settings and write-only
+credentials; see [broker administration](mqtt.md#broker-administration) for
+supported fields, persistence and Test Connection behavior.
 Network listener settings remain under **Settings → Network**.
 
 Current controller-backed sensor status uses `sensors.ens160` and `sensors.aht21`. The Sensors page distinguishes ENS160 validity/warm-up, AQI-UBA (1–5), compensation and per-measurement usability from AHT21 controller-provenance temperature/humidity. No direct-Pi ENS160/AHT21 configuration path exists.

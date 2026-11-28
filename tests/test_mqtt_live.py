@@ -582,3 +582,82 @@ def test_real_broker_loss_reports_reconnection_failure():
             await core.stop()
 
     asyncio.run(exercise())
+
+
+def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
+    """Real broker, captured announcement, structured Web approval and live ingress."""
+    import re
+    from robot.config import ConfigRepository, RuntimeConfig
+    from robot.lifecycle import LifecycleService
+    from robot.runtime import build_runtime
+    from robot.ui import MemoryEyeDisplay
+    from robot.web.app import create_app
+    from tests.test_web import authorize, FormParser
+
+    async def exercise():
+        server = broker_module.Broker({'listeners': {'default': {'type': 'tcp', 'bind': '127.0.0.1:0'}},
+                                       'sys_interval': 0, 'auth': {'allow-anonymous': True}})
+        await server.start()
+        port = server._servers['default'].instance.sockets[0].getsockname()[1]
+        config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(broker(port=port, sources=[],
+            discovery={'enabled': True, 'prefix': 'homeassistant'}),), startup_ready_sound_enabled=False)
+        path = tmp_path / 'phos.yaml'; config.save(path)
+        config = RuntimeConfig.from_file(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        runtime._application_service.attach_lifecycle(LifecycleService(ConfigRepository(path), config))
+        app = create_app(path, application_service=runtime._application_service); app.testing = True
+        observed = []
+        runtime.core.events.subscribe(PHYSICAL_OBSERVATION, lambda event: observed.append(event.data['observation']))
+        topic = 'homeassistant/sensor/phos-esp32-test/phos_test_temperature/config'
+        payload = Path('tests/fixtures/mqtt/esphome_temperature.json').read_bytes()
+        await runtime.start()
+        try:
+            browser = await asyncio.to_thread(authorize, app)
+            provider = runtime._mqtt_providers[0]
+            await eventually(lambda: provider.snapshot().available)
+            native_before = runtime._application_service.get_physical_context()['environment']['temperature_c']
+            async with aiomqtt.Client('127.0.0.1', port=port) as publisher:
+                await publisher.publish(topic, payload, retain=True)
+                await eventually(lambda: len(provider.discovery_candidates()) == 1)
+                candidate = provider.discovery_candidates()[0]
+                assert candidate['mapping'] is not None and candidate['diagnostic'] is None
+                page = await asyncio.to_thread(browser.get, '/configuration/mqtt_discovery')
+                html = page.get_data(as_text=True)
+                assert 'PHOS Test Temperature' in html and 'phos-lab/esp32/temperature' in html
+                assert 'value="approve" disabled' not in html and 'MQTT mapping (JSON)' not in html
+                markup = re.search(r'<form method="post"[^>]*data-discovery-form>.*?</form>', html, re.DOTALL)
+                assert markup
+                parser = FormParser(); parser.feed(markup.group(0))
+                form = dict(parser.values, action='approve')
+                response = await asyncio.to_thread(browser.post, '/configuration/mqtt-discovery/review', data=form, follow_redirects=True)
+                assert response.status_code == 200 and 'Discovery source approved' in response.get_data(as_text=True)
+                await eventually(lambda: provider.discovery_runtime_status(candidate['candidate_id']) == 'active')
+                assert runtime._mqtt_providers == (provider,)
+                saved = RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals']
+                assert len(saved) == 1 and saved[0]['mapping'] == candidate['mapping']
+                await publisher.publish('phos-esp32-test/status', 'online')
+                await publisher.publish('phos-lab/esp32/temperature', '21.0')
+                await eventually(lambda: any(o.source_id.endswith(candidate['candidate_id']) and o.values.get('value') == 21.0 for o in observed))
+                reading = next(o for o in observed if o.source_id.endswith(candidate['candidate_id']) and o.values.get('value') == 21.0)
+                assert reading.values == {'quantity': 'temperature_c', 'value': 21.0, 'unit': 'c'}
+                assert reading.device_id == '246f28829d70' and reading.entity_id == 'ESPsensorphos_test_temperature'
+                assert runtime._application_service.get_physical_context()['environment']['temperature_c'] == native_before
+                # An explicitly confirmed edit follows the same saved revision
+                # into approval and reconciles only this existing provider.
+                form['action'] = 'save_approve'
+                form['topic'] = 'phos-lab/esp32/temperature-adjusted'
+                edited = await asyncio.to_thread(browser.post, '/configuration/mqtt-discovery/review', data=form,
+                                                 headers={'Accept': 'application/json'})
+                assert edited.status_code == 200, edited.get_data(as_text=True)
+                saved = RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals'][0]
+                assert saved['revision'] == candidate['revision']
+                assert saved['mapping']['topic'] == form['topic']
+                await eventually(lambda: provider.discovery_runtime_status(candidate['candidate_id']) == 'active')
+                await publisher.publish('phos-esp32-test/status', 'online')
+                await publisher.publish(form['topic'], '22.0')
+                await eventually(lambda: any(o.source_id.endswith(candidate['candidate_id']) and o.values.get('value') == 22.0 for o in observed))
+                assert runtime._mqtt_providers == (provider,)
+        finally:
+            await runtime.stop()
+            await server.shutdown()
+    asyncio.run(exercise())

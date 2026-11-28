@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+from contextlib import nullcontext
 from datetime import datetime, timezone
 import logging
 from pathlib import Path
@@ -57,7 +58,7 @@ HARDWARE_CONTROLLER_RELOADABLE = frozenset({
     "hardware_controller.reconnect.delay_seconds", "hardware_controller.heartbeat.interval_seconds",
     "hardware_controller.heartbeat.timeout_seconds",
 })
-RELOADABLE = frozenset({"logging.level", "display.iris_color", "display.eye_shape", "display.base_visual_source", "display.environment_overlays_enabled", *PREVIEW_RELOADABLE, *IMU_MOTION_RELOADABLE,
+RELOADABLE = frozenset({"mqtt.enabled", "mqtt.brokers", "logging.level", "display.iris_color", "display.eye_shape", "display.base_visual_source", "display.environment_overlays_enabled", *PREVIEW_RELOADABLE, *IMU_MOTION_RELOADABLE,
                         "display.backgrounds.enabled", "display.backgrounds.idle", "display.backgrounds.listening",
                         "display.backgrounds.thinking", "display.backgrounds.speaking", "display.backgrounds.sleeping",
                         "display.backgrounds.error", "display.eye_safe_layer.enabled", "display.eye_safe_layer.mode", "display.state_effects.enabled", "display.state_effects.preset", "display.state_effects.palette", "display.state_effects.reduce_motion", *IMU_BEHAVIOR_RELOADABLE, *LED_RING_RELOADABLE, *ENVIRONMENTAL_BEHAVIOR_RELOADABLE, *HARDWARE_CONTROLLER_RELOADABLE})
@@ -102,6 +103,7 @@ class LifecycleService:
         self._apply_led_ring = None
         self._apply_environmental_behavior = None
         self._apply_hardware_controller = None
+        self._apply_mqtt = None
         self._apply_backgrounds = None
         self._apply_eye_safe_layer = None
         self._apply_state_effects = None
@@ -155,6 +157,39 @@ class LifecycleService:
     def register_environmental_behavior_applier(self, applier):
         with self._lock:
             self._apply_environmental_behavior = applier
+
+    def register_mqtt_applier(self, applier):
+        with self._lock: self._apply_mqtt = applier
+
+    def _record_mqtt_application(self, candidate, result):
+        self.active["mqtt"] = deepcopy(result["active"])
+        from robot.mqtt_config import preserve_mqtt_authorization
+        document = candidate.to_dict()
+        fenced = preserve_mqtt_authorization(document["mqtt"], document["mqtt"],
+            reviewed=True, runtime=result.get("fenced", result["active"])["brokers"])
+        if fenced != document["mqtt"]:
+            # A discovery invalidation may race the initial save. The runtime
+            # carries a stricter fence across cutover; make it durable before
+            # acknowledging success, without undoing the in-memory denial.
+            document["mqtt"] = fenced
+            try:
+                self.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self.path.parent))
+            except (ConfigurationError, OSError):
+                return {**result, "ok": False, "error": "MQTT is fenced safely but authorization persistence failed; retry Apply MQTT."}
+        return result
+
+    def apply_mqtt_settings(self, candidate):
+        """Persist canonical desired MQTT settings before runtime reconciliation."""
+        with self._lock:
+            self.config_repository.save(candidate)
+            if self._apply_mqtt is None:
+                return {"ok": False, "saved": True, "error": "MQTT runtime is unavailable; retry Apply MQTT when PHOS is running."}
+            try:
+                result = self._apply_mqtt(candidate)
+            except Exception:
+                return {"ok": False, "saved": True, "error": "MQTT configuration was saved but application failed; retry Apply MQTT."}
+            result = self._record_mqtt_application(candidate, result)
+            return {**result, "saved": True}
 
     def register_hardware_controller_applier(self, applier):
         with self._lock: self._apply_hardware_controller = applier
@@ -434,6 +469,13 @@ class LifecycleService:
             return {"ok": True, **self._snapshot(saved), "applied": applied}
 
     def execute(self, operation):
+        with self._lock:
+            guard = (getattr(self._application_service, "_mqtt_review_lock", None)
+                     if operation == "reload" else None)
+            with guard if guard is not None else nullcontext():
+                return self._execute_serialized(operation)
+
+    def _execute_serialized(self, operation):
         """Fixed allowlist; no command/path/config payload is accepted from adapters."""
         with self._lock:
             if isinstance(operation, dict):
@@ -594,6 +636,30 @@ class LifecycleService:
                                 "error": "Hardware controller settings could not be applied. The saved configuration was retained; retry reload shortly."}
                     self.active["hardware_controller"] = deepcopy(saved["hardware_controller"])
                     applied.extend(controller_paths)
+                if self.active["mqtt"] != saved["mqtt"]:
+                    from robot.mqtt_config import preserve_mqtt_authorization
+                    running = (self._application_service.mqtt_authorization_settings()
+                               if self._application_service is not None else ())
+                    mqtt = preserve_mqtt_authorization(self.active["mqtt"], saved["mqtt"],
+                                                       reviewed=True, runtime=running)
+                    if mqtt != saved["mqtt"]:
+                        saved["mqtt"] = mqtt
+                        config = RuntimeConfig.from_dict(saved, base_dir=self.path.parent)
+                        self.config_repository.save(config)
+                    if self._apply_mqtt is None:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "MQTT runtime is unavailable; retry Apply MQTT."}
+                    try:
+                        mqtt_result = self._apply_mqtt(config)
+                    except Exception:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "MQTT configuration application failed; retry Apply MQTT."}
+                    mqtt_result = self._record_mqtt_application(config, mqtt_result)
+                    if not mqtt_result["ok"]:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "Some MQTT provider changes failed; retry Apply MQTT."}
+                    saved = self.config_repository.load().to_dict()
+                    applied.extend(["mqtt.enabled", "mqtt.brokers"])
                 if self.active["logging"]["level"] != saved["logging"]["level"]:
                     self._set_log_level(saved["logging"]["level"])
                     self.active["logging"]["level"] = saved["logging"]["level"]
@@ -652,6 +718,10 @@ class LifecycleService:
             "application.set_overlay": lambda: self._application_service.set_overlay(payload),
             "application.clear_overlay": lambda: self._application_service.clear_overlay(),
             "application.config": lambda: self._application_service.config(),
+            "application.mqtt_explorer": lambda: self._application_service.mqtt_explorer(payload),
+            "application.configure_mqtt": lambda: self._application_service.configure_mqtt(payload),
+            "application.mqtt_test_connection": lambda: self._application_service.mqtt_test_connection(payload),
+            "application.mqtt_diagnostics": lambda: self._application_service.mqtt_diagnostics(),
             "application.mqtt_discovery_candidates": lambda: self._application_service.mqtt_discovery_candidates(),
             "application.mqtt_discovery_action": lambda: self._application_service.mqtt_discovery_action(payload),
             "application.update_config": lambda: self._application_service.update_config(payload),

@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import os
 import subprocess
 import shutil
@@ -120,6 +121,11 @@ class PhosRuntime:
         self._agent_visual_state = agent_visual_state
         self._tts_provider, self._audio_output = tts_provider, audio_output
         self._object_awareness = object_awareness
+        self._mqtt_reconcile_lock = asyncio.Lock()
+        self._mqtt_providers = ()
+        self._mqtt_generation = 1
+        self._mqtt_applying = False
+        self._mqtt_errors = {}
         self._object_awareness_lock = asyncio.Lock()
         self._object_awareness_tasks = set()
         self._stt_enabled = bool(config.voice_enabled) if config else bool(voice_session)
@@ -342,6 +348,106 @@ class PhosRuntime:
         if active is not None:
             settings = replace(settings, led_count=active.led_ring_led_count, gpio_pin=active.led_ring_gpio_pin)
         self._led_ring_controller.configure(settings)
+
+    def _bind_mqtt_invalidation(self, provider):
+        provider.set_invalidation_handler(lambda provider_id, candidate_id, revision:
+            self._application_service.invalidate_mqtt_approval(
+                provider_id, candidate_id, revision, provider=provider))
+
+    async def _reconcile_mqtt(self, config):
+        """Reconcile only MQTT instances in Core's existing behavior registry."""
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.mqtt_config import mqtt_settings_equal, preserve_mqtt_authorization
+        from robot.physical import PhysicalProviderBehavior, ClockTrustPolicy
+        from robot.secrets import SecretsService
+
+        desired = config.to_dict()["mqtt"]
+        async with self._mqtt_reconcile_lock:
+            if self._stopping or not self._started:
+                raise RuntimeError("runtime_stopping")
+            self._mqtt_applying = True
+            self._mqtt_errors = {}
+            wanted = {b["id"]: b for b in desired["brokers"]} if desired["enabled"] else {}
+            try:
+                for provider in tuple(self._mqtt_providers):
+                    error = provider.snapshot().error
+                    unavailable = error is not None and not error.retryable
+                    if (mqtt_settings_equal(provider.configuration, wanted.get(provider.provider_id))
+                            and not provider.retired and not unavailable):
+                        continue
+                    broker = wanted.get(provider.provider_id)
+                    if broker is not None:
+                        fenced = preserve_mqtt_authorization({"brokers": [broker]},
+                            {"brokers": [broker]}, reviewed=True,
+                            runtime=[provider.retirement_configuration()])["brokers"][0]
+                        broker.clear()
+                        broker.update(fenced)
+                    provider.retire()
+                    behavior = self.core.behaviors.get("physical-provider:" + provider.provider_id)
+                    try:
+                        await self.core.behaviors.retire_provider(behavior)
+                    except Exception:
+                        self._mqtt_errors[provider.provider_id] = "provider_stop_failed"
+                        continue
+                    self._mqtt_providers = tuple(p for p in self._mqtt_providers if p is not provider)
+                for broker_id, broker in wanted.items():
+                    if self._stopping:
+                        self._mqtt_errors[broker_id] = "runtime_stopping"
+                        continue
+                    if any(p.provider_id == broker_id for p in self._mqtt_providers):
+                        continue
+                    self._mqtt_generation += 1
+                    provider = MqttPhysicalProvider(self.core, broker,
+                        secrets_factory=lambda: (self._secrets_service or SecretsService(
+                            config.resolve_path(Path(".")) / ".phos-secrets")),
+                        base_dir=config.resolve_path(Path(".")), generation=self._mqtt_generation,
+                        require_review_token=True)
+                    self._bind_mqtt_invalidation(provider)
+                    behavior = PhysicalProviderBehavior(self.core, provider,
+                        clock_policy=ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
+                                                      broker.get("max_clock_skew_seconds", 300)))
+                    # Publish ownership before start: invalidation callbacks must
+                    # be able to prove which live instance owns their approval.
+                    self._mqtt_providers = (*self._mqtt_providers, provider)
+                    try:
+                        await self.core.behaviors.activate_provider(behavior)
+                        if behavior.snapshot().error and behavior.snapshot().error.code == "provider_start_failed":
+                            raise RuntimeError("provider_start_failed")
+                    except BaseException as error:
+                        provider.retire()
+                        try:
+                            if self.core.behaviors.get(behavior.name) is behavior:
+                                await self.core.behaviors.retire_provider(behavior)
+                            self._mqtt_providers = tuple(p for p in self._mqtt_providers if p is not provider)
+                        except Exception:
+                            pass  # Retain ownership for cleanup retry/shutdown.
+                        self._mqtt_errors[broker_id] = "provider_start_failed"
+                        if isinstance(error, asyncio.CancelledError):
+                            raise
+                ok = not self._mqtt_errors
+                active = deepcopy(desired) if ok else {
+                    "enabled": bool(self._mqtt_providers),
+                    "brokers": [p.configuration for p in self._mqtt_providers]}
+                return {"ok": ok, "active": active, "fenced": desired, "errors": dict(self._mqtt_errors)}
+            finally:
+                self._mqtt_applying = False
+
+    def apply_mqtt(self, config):
+        """Lifecycle-thread handoff; connection success is reported separately."""
+        if self._loop is None or not self._started or self._stopping:
+            raise RuntimeError("runtime_unavailable")
+        try:
+            caller_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            caller_loop = None
+        if caller_loop is self._loop:
+            raise RuntimeError("MQTT changes must use the lifecycle thread")
+        future = asyncio.run_coroutine_threadsafe(self._reconcile_mqtt(config), self._loop)
+        try:
+            return future.result(timeout=25)
+        except BaseException:
+            future.cancel()
+            raise
 
     def apply_hardware_controller(self, config: RuntimeConfig) -> None:
         """Hand validated connection changes to the one running controller service."""
@@ -965,6 +1071,11 @@ class PhosRuntime:
 
     async def stop(self) -> None:
         self._stopping = True
+        # Wait for the current MQTT registry mutation before Core drains tasks
+        # and behaviors. New reconciliations observe _stopping and are rejected.
+        async with self._mqtt_reconcile_lock:
+            for provider in self._mqtt_providers:
+                provider.retire()
         freshness_task = self._sensor_freshness_task
         if freshness_task is not None and not freshness_task.done():
             freshness_task.cancel()
@@ -1422,7 +1533,7 @@ def build_runtime(
     from robot.services.application import PhosApplicationService
     runtime._application_service = PhosApplicationService(runtime)
     for mqtt_provider in mqtt_providers:
-        mqtt_provider.set_invalidation_handler(runtime._application_service.invalidate_mqtt_approval)
+        runtime._bind_mqtt_invalidation(mqtt_provider)
     # Retain the private interaction attribute while callers migrate to the
     # canonical runtime-owned service.
     runtime._interaction_application_service = runtime._application_service

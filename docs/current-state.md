@@ -499,7 +499,7 @@ fixed status/reload/restart policy. The web worker uses a local process channel;
 it cannot submit commands or paths. Reload validates the entire saved file and
 applies logging level, iris appearance and camera preview through their application-service
 boundaries, preserving AWS SDK log suppression. Other changed fields are listed
-as restart-required, except supported Voice & Speech provider/output changes
+as restart-required, except MQTT broker reconciliation and supported Voice & Speech provider/output changes
 which use the live activation and persistence path described above. Authenticated restart requires CSRF and
 one-use explicit confirmation, then graceful runtime shutdown and exit 75.
 `deploy/phos.service` performs process replacement under the desktop user with
@@ -772,3 +772,14 @@ The earlier `FaceState` LED consumer remains implemented and disabled by
 the current robot. The WS2812B ring connects to the ESP32; enable
 `hardware_controller` and require session LED capability for semantic output.
 See [controller setup](hardware-controller.md#ws2812b-ring-connection).
+
+
+## Dynamic MQTT broker administration
+
+Connectivity → MQTT now applies global enable/disable and broker, credential,
+TLS, connection and discovery changes through the existing application/lifecycle
+boundary, without a PHOS restart. Unchanged provider connections remain intact.
+Desired configuration is persisted before reconciliation; connection errors and
+partial application remain visible separately. Discovery trust does not transfer
+across broker security boundaries, and retired ingress is fenced. Details and
+remaining real-broker verification are documented in [MQTT](mqtt.md#broker-administration).

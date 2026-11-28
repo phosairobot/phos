@@ -62,10 +62,12 @@ _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _REF = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]*)+\Z")
 
 
-def _error() -> None:
+def _error(field=None, guidance=None) -> None:
     # Do not echo user input: it may contain a misplaced credential.
     from robot.config import ConfigurationError
 
+    if field:
+        raise ConfigurationError(f"mqtt: invalid broker or source configuration; mqtt.brokers.{field}: {guidance}")
     raise ConfigurationError("mqtt: invalid broker or source configuration")
 
 
@@ -102,7 +104,9 @@ def _host(value):
         ipaddress.ip_address(value)
         return True
     except ValueError:
-        return re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.-]*", value) is not None
+        labels = value.removesuffix(".").split(".")
+        return all(re.fullmatch(r"[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?", label)
+                   for label in labels)
 
 
 def validate_mqtt_settings(enabled, brokers):
@@ -128,15 +132,17 @@ def validate_mqtt_settings(enabled, brokers):
             or provider_id == "native-controller"
             or provider_id in identities
         ):
-            _error()
+            _error("id", "use a unique identifier (1–64 letters, digits, underscore, dot or hyphen); native-controller is reserved.")
         identities.add(provider_id)
-        if not _host(broker["host"]) or not _text(broker["client_id"], maximum=128):
-            _error()
+        if not _host(broker["host"]):
+            _error("host", "enter a DNS hostname, IPv4 address or unbracketed IPv6 address.")
+        if not _text(broker["client_id"], maximum=128):
+            _error("client_id", "enter a client identifier of 1–128 characters.")
         if type(broker["port"]) is not int or not 1 <= broker["port"] <= 65535:
-            _error()
+            _error("port", "enter an integer from 1 to 65535.")
         connection = (broker["host"].lower(), broker["port"], broker["client_id"])
         if connection in client_connections:
-            _error()
+            _error("client_id", "use a distinct client identifier for each connection to the same host and port.")
         client_connections.add(connection)
         for field in ("username_ref", "password_ref"):
             value = broker[field]
@@ -145,9 +151,9 @@ def validate_mqtt_settings(enabled, brokers):
                 or not _REF.fullmatch(value)
                 or len(value) > 128
             ):
-                _error()
+                _error(field, "enter a dot-separated secret reference or leave blank.")
         if broker["password_ref"] and not broker["username_ref"]:
-            _error()
+            _error("username_ref", "configure a username when using a password.")
         tls = broker["tls"]
         if (
             not isinstance(tls, dict)
@@ -156,9 +162,9 @@ def validate_mqtt_settings(enabled, brokers):
         ):
             _error()
         if tls["ca_file"] is not None and not _text(tls["ca_file"], maximum=512):
-            _error()
+            _error("tls.ca_file", "enter a CA file path of at most 512 characters or leave blank.")
         if not tls["enabled"] and tls["ca_file"] is not None:
-            _error()
+            _error("tls.enabled", "enable TLS when specifying a CA file.")
         if (
             not isinstance(broker["protocol"], str)
             or broker["protocol"] not in {"3.1.1", "5"}
@@ -172,7 +178,7 @@ def validate_mqtt_settings(enabled, brokers):
             if not _number(broker[key], 0.1, 3600):
                 _error()
         if broker["retry_initial_seconds"] > broker["retry_max_seconds"]:
-            _error()
+            _error("retry_max_seconds", "must be at least the initial reconnect delay.")
         domains = broker.get("trusted_clock_domains", [])
         if (
             not isinstance(domains, list)
@@ -194,7 +200,7 @@ def validate_mqtt_settings(enabled, brokers):
             or discovery["prefix"].startswith("$")
             or any(not part for part in discovery["prefix"].split("/"))
         ):
-            _error()
+            _error("discovery.prefix", "use nonempty topic segments without wildcards or a leading dollar sign.")
         sources = broker["sources"]
         approvals = broker.get("discovery_approvals", [])
         if not isinstance(approvals, list) or len(approvals) > 64:
@@ -243,7 +249,7 @@ def validate_mqtt_settings(enabled, brokers):
             or len(sources) > 64
             or (not sources and not discovery["enabled"])
         ):
-            _error()
+            _error("discovery.enabled", "enable discovery for brokers without manual sensor mappings.")
         source_ids = set()
         for source in sources:
             if (
@@ -369,3 +375,54 @@ def validate_mqtt_settings(enabled, brokers):
                     _error()
             elif mapping is not None:
                 _error()
+
+
+def preserve_mqtt_authorization(previous, desired, *, reviewed=False, runtime=()):
+    """Detach desired settings and fence discovery trust across broker changes.
+
+    Only the explicit discovery review operation can grant a new approval.
+    Connection and clock-policy changes require that review again. Manual
+    mappings remain explicit administrator-owned configuration.
+    """
+    from copy import deepcopy
+
+    desired = dict(deepcopy(desired), brokers=[deepcopy(b) for b in desired["brokers"]])
+    old = {broker['id']: broker for broker in previous['brokers']}
+    # Failed invalidation persistence must not be bypassed by a later benign
+    # replacement. Carry the running provider's stricter fence into this save.
+    invalidated = {(broker['id'], approval['candidate_id'], approval['revision'])
+                   for broker in runtime for approval in broker.get('discovery_approvals', [])
+                   if approval.get('invalidated')}
+    keys = ('id', 'host', 'port', 'client_id', 'username_ref', 'password_ref',
+            'protocol', 'tls', 'trusted_clock_domains', 'max_clock_skew_seconds')
+    for broker in desired['brokers']:
+        prior = old.get(broker['id'])
+        defaults = {"trusted_clock_domains": [], "max_clock_skew_seconds": 300}
+        same_boundary = prior is not None and all(
+            prior.get(key, defaults.get(key)) == broker.get(key, defaults.get(key))
+            for key in keys)
+        if same_boundary:
+            same_boundary = (prior.get('discovery', {}).get('prefix', 'homeassistant') ==
+                             broker.get('discovery', {}).get('prefix', 'homeassistant'))
+        approved = {a['candidate_id']: a for a in prior.get('discovery_approvals', [])} if prior else {}
+        for approval in broker.get('discovery_approvals', []):
+            key = (broker['id'], approval['candidate_id'], approval['revision'])
+            if (not same_boundary or key in invalidated
+                    or (not reviewed and approved.get(approval['candidate_id']) != approval)):
+                approval['invalidated'] = True
+    return desired
+
+
+def mqtt_settings_equal(left, right):
+    """Compare effective broker settings, independent of approval list order."""
+    if left is None or right is None:
+        return False
+    def normalized(settings):
+        result = dict(settings)
+        result.setdefault("trusted_clock_domains", [])
+        result.setdefault("max_clock_skew_seconds", 300)
+        result.setdefault("discovery", {"enabled": False, "prefix": "homeassistant"})
+        result["discovery_approvals"] = sorted(settings.get("discovery_approvals", []),
+                                                key=lambda approval: approval["candidate_id"])
+        return result
+    return normalized(left) == normalized(right)

@@ -547,3 +547,282 @@ if (ttsProvider) {
   if (!dashboard._phosFreshnessTimer) dashboard._phosFreshnessTimer = window.setInterval(renderFreshness, 1000);
   snapshot({refreshCapabilities: true}).then(connect); setConnection("reconnecting");
 })();
+
+
+// Progressive enhancement: without JavaScript every canonical control remains available.
+(() => {
+  document.querySelectorAll('[data-discovery-form]').forEach((form) => {
+    const quantity = form.querySelector('[name="quantity"]');
+    const format = form.querySelector('[name="format"]');
+    const render = () => {
+      const binary = ['presence', 'occupancy', 'motion', 'contact', 'proximity'].includes(quantity.value);
+      form.querySelectorAll('[data-discovery-binary]').forEach((item) => { item.hidden = !binary; });
+      form.querySelectorAll('[data-discovery-json]').forEach((item) => { item.hidden = format.value !== 'json'; });
+    };
+    quantity.addEventListener('change', render);
+    format.addEventListener('change', render);
+    render();
+  });
+})();
+
+
+(() => {
+  const root = document.querySelector('[data-mqtt-explorer]');
+  if (!root) return;
+  const form = root.querySelector('[data-explorer-form]');
+  const list = root.querySelector('[data-explorer-topics]');
+  const status = root.querySelector('[data-explorer-status]');
+  let topics = [], timer;
+  const show = () => {
+    const item = topics.find((x) => x.topic === list.value);
+    for (const [field, value] of Object.entries({time: item?.received_at, retained: item ? (item.retained ? 'Yes' : 'No') : null,
+      format: item?.format, fields: item?.fields?.join(', ')})) {
+      root.querySelector(`[data-explorer-${field}]`).textContent = value || '—';
+    }
+    root.querySelector('[data-explorer-payload]').value = item?.preview || '';
+  };
+  const render = (data) => {
+    status.textContent = data.error || `Inspection: ${(data.state || 'unavailable').replaceAll('_', ' ')}${data.dropped ? `; ${data.dropped} messages omitted by limits` : ''}`;
+    const selected = list.value;
+    topics = data.topics || [];
+    list.replaceChildren(new Option(topics.length ? 'Select a topic' : 'No topics observed yet', ''));
+    topics.forEach((item) => list.add(new Option(item.topic, item.topic)));
+    if (topics.some((item) => item.topic === selected)) list.value = selected;
+    else if (topics.length === 1) list.value = topics[0].topic;
+    show();
+    clearTimeout(timer);
+    if (['connecting', 'listening'].includes(data.state)) timer = setTimeout(poll, 1500);
+  };
+  const poll = async () => {
+    try {
+      const response = await fetch(root.dataset.endpoint, {credentials: 'same-origin'});
+      if (!response.ok) throw Error('Session status is unavailable.');
+      render(await response.json());
+    } catch (_) { status.textContent = 'Session status is unavailable. Refresh to retry.'; }
+  };
+  list.addEventListener('change', show);
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const data = new FormData(form);
+    data.set('action', event.submitter?.value || 'start');
+    try {
+      const response = await fetch(root.dataset.endpoint, {method: 'POST', body: data, credentials: 'same-origin'});
+      const result = await response.json();
+      if (!response.ok) throw Error(result.error || 'Inspection failed.');
+      render(result);
+    } catch (error) { status.textContent = error.message || 'Inspection failed.'; }
+  });
+  poll();
+})();
+
+// Discovery action tooltips live at document level so a horizontally scrolling
+// table can never clip them.  The wrapper remains focusable for disabled
+// buttons, whose native focus/hover behaviour is intentionally suppressed.
+(() => {
+  const tooltip = document.createElement('div');
+  tooltip.className = 'phos-tooltip'; tooltip.id = 'phos-discovery-tooltip';
+  tooltip.setAttribute('role', 'tooltip'); tooltip.hidden = true;
+  document.body.append(tooltip);
+  let current;
+  const show = (target) => {
+    const message = target.dataset.tooltip;
+    if (!message) return;
+    current = target; tooltip.textContent = message; tooltip.hidden = false;
+    const box = target.getBoundingClientRect();
+    tooltip.style.left = `${Math.max(8, Math.min(window.innerWidth - tooltip.offsetWidth - 8, box.left + box.width / 2 - tooltip.offsetWidth / 2))}px`;
+    tooltip.style.top = `${Math.max(8, box.top - tooltip.offsetHeight - 8)}px`;
+    target.setAttribute('aria-describedby', tooltip.id);
+  };
+  const hide = (target) => { if (current === target) { tooltip.hidden = true; current = null; } target.removeAttribute('aria-describedby'); };
+  document.querySelectorAll('[data-tooltip]').forEach((target) => {
+    target.addEventListener('mouseenter', () => show(target)); target.addEventListener('mouseleave', () => hide(target));
+    target.addEventListener('focus', () => show(target)); target.addEventListener('blur', () => hide(target));
+    if (target.matches('[data-discovery-tooltip]')) target.tabIndex = target.querySelector('button')?.disabled ? 0 : -1;
+  });
+  window.addEventListener('scroll', () => { if (current) show(current); }, true);
+})();
+
+// Keep editable discovery forms intact while refreshing runtime-only state.
+(() => {
+  const root = document.querySelector('[data-discovery-table]');
+  if (!root) return;
+  const rows = [...root.querySelectorAll('[data-discovery-row]')];
+  const search = root.querySelector('[data-discovery-search]');
+  const filter = root.querySelector('[data-discovery-filter]');
+  const counts = root.querySelector('[data-discovery-count]');
+  const noMatch = root.querySelector('[data-discovery-no-match]');
+  const stable = (value) => {
+    if (Array.isArray(value)) return value.map(stable);
+    if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])]));
+    return value;
+  };
+  const serialized = (form) => JSON.stringify([...new FormData(form).entries()].filter(([key]) => !['csrf_token', 'action'].includes(key)));
+  const pairs = rows.map((row) => {
+    const details = document.getElementById(row.querySelector('[data-discovery-expand]').getAttribute('aria-controls'));
+    const form = details.querySelector('[data-discovery-form]');
+    return {row, details, form, baseline: serialized(form), stale: false, busy: false};
+  });
+  const controls = (item) => {
+    const dirty = serialized(item.form) !== item.baseline;
+    const allowed = !item.busy && !item.stale;
+    item.row.querySelector('[data-discovery-approval]').textContent = item.row.dataset.approvalLabel + (dirty ? ' — unsaved changes' : '');
+    const form = item.form;
+    const quantity = form.elements.quantity.value;
+    const format = form.elements.format.value;
+    const binary = ['presence', 'occupancy', 'motion', 'contact', 'proximity'].includes(quantity);
+    const value = (name) => form.elements[name]?.value.trim() || '';
+    const expected = value('expected_interval_seconds');
+    const freshness = value('stale_after_seconds');
+    const option = form.elements.quantity.selectedOptions[0];
+    const units = (option?.dataset.units || '').split(',');
+    const states = (option?.dataset.states || '').split(',');
+    const topicValid = (name) => !!value(name) && !/[+#\x00-\x1f]/.test(value(name)) && value(name).length <= 256;
+    const availability = value('availability_topic');
+    const valid = form.checkValidity() && topicValid('topic') && (format !== 'json' || !!value('field')) &&
+      (binary ? ['json', 'mapped'].includes(format) && !value('unit') && !!value('payload_one') && !!value('payload_two') && value('payload_one') !== value('payload_two') &&
+        states.includes(value('state_one')) && states.includes(value('state_two')) : ['json', 'scalar'].includes(format) && units.includes(value('unit'))) &&
+      (!expected || Number(expected) < Number(freshness)) &&
+      (!availability || (topicValid('availability_topic') && availability !== value('topic') && !!value('available_payload') && !!value('unavailable_payload') && value('available_payload') !== value('unavailable_payload')));
+    const setAction = (action, disabled, enabledMessage, disabledMessage) => {
+      const button = item.row.querySelector(`[data-discovery-action="${action}"]`);
+      button.disabled = disabled;
+      const tooltipAnchor = button.closest('[data-discovery-tooltip]');
+      tooltipAnchor.dataset.tooltip = disabled ? disabledMessage : enabledMessage;
+      tooltipAnchor.tabIndex = disabled ? 0 : -1;
+    };
+    setAction('edit', !allowed || !dirty || !valid, 'Save changes', item.busy ? 'Save unavailable while an operation is in progress.' : item.stale ? 'Save unavailable because this candidate changed.' : !dirty ? 'Save unavailable because there are no changes.' : 'Save unavailable until the mapping is valid.');
+    setAction('approve', !allowed || !valid || (!dirty && (item.row.dataset.approved === 'true' || item.row.dataset.mapping !== 'true')), 'Approve sensor', item.busy ? 'Approval unavailable while an operation is in progress.' : item.stale ? 'Approval unavailable because this candidate changed.' : !valid ? 'Approval unavailable until the mapping is valid.' : item.row.dataset.approved === 'true' ? 'Approval unavailable because this sensor is already approved.' : 'Approval unavailable because this candidate has no supported mapping.');
+    setAction('reject', !allowed || item.row.dataset.rejected === 'true' || item.row.dataset.hasApproval === 'true', 'Reject candidate', item.busy ? 'Rejection unavailable while an operation is in progress.' : item.stale ? 'Rejection unavailable because this candidate changed.' : item.row.dataset.hasApproval === 'true' ? 'Rejection unavailable while this sensor is approved.' : 'Rejection unavailable because this candidate is already rejected.');
+    setAction('revoke', item.busy || item.row.dataset.hasApproval !== 'true', 'Revoke approval', item.busy ? 'Revocation unavailable while an operation is in progress.' : 'Revocation unavailable because this sensor is not approved.');
+  };
+  const applyFilter = () => {
+    let visible = 0;
+    const term = search.value.trim().toLocaleLowerCase();
+    pairs.forEach((item) => {
+      const approval = item.row.dataset.approvalLabel.toLocaleLowerCase();
+      const activation = item.row.querySelector('[data-discovery-activation]').textContent.trim().toLocaleLowerCase();
+      const matchesStatus = !filter.value || approval === filter.value || activation === filter.value ||
+        (filter.value === 'pending activation' && activation === 'approved, pending activation');
+      const show = item.row.dataset.search.includes(term) && matchesStatus;
+      item.row.hidden = !show;
+      item.details.hidden = !show || item.row.querySelector('[data-discovery-expand]').getAttribute('aria-expanded') !== 'true';
+      if (show) visible++;
+    });
+    counts.textContent = `${visible} of ${pairs.length} sensor(s)`;
+    noMatch.hidden = !pairs.length || visible > 0;
+  };
+  const update = (item, candidate) => {
+    if (!candidate) {
+      item.stale = true;
+      item.form.querySelector('[data-discovery-message]').textContent = 'Candidate is no longer available. Reload before reviewing.';
+      item.row.querySelector('[data-discovery-row-message]').textContent = 'Candidate is no longer available. Reload before reviewing.';
+      controls(item); return;
+    }
+    if (candidate.revision !== item.row.dataset.revision || (candidate.provider_token || '') !== (item.form.elements.provider_token.value || '')) {
+      item.stale = true;
+      item.form.querySelector('[data-discovery-message]').textContent = 'Candidate changed. Reload before reviewing; unsaved edits are preserved here.';
+      item.row.querySelector('[data-discovery-row-message]').textContent = 'Candidate changed. Reload before reviewing.';
+      controls(item); return;
+    }
+    const mapping = candidate.edit?.mapping || candidate.mapping;
+    const approval = candidate.approval;
+    const authorized = !!approval && !approval.invalidated && approval.revision === candidate.revision &&
+      JSON.stringify(stable(approval.mapping)) === JSON.stringify(stable(mapping));
+    const state = candidate.runtime_status || 'pending_review';
+    const approvalLabel = authorized ? 'Approved' : approval ? 'Reapproval required' : candidate.rejected ? 'Rejected' : !mapping ? 'Unsupported' : 'Pending approval';
+    const activationLabel = approval && (approval.invalidated || state === 'reapproval_required') ? 'Reapproval required' :
+      authorized && ['pending_activation', 'pending_review'].includes(state) ? 'Approved, pending activation' : state.replaceAll('_', ' ');
+    item.row.dataset.approved = String(authorized);
+    item.row.dataset.hasApproval = String(!!approval);
+    item.row.dataset.rejected = String(!!candidate.rejected);
+    item.row.dataset.mapping = String(!!mapping);
+    item.row.dataset.approvalLabel = approvalLabel;
+    item.row.querySelector('[data-discovery-activation]').textContent = activationLabel;
+    item.row.querySelector('[data-discovery-availability]').textContent = candidate.runtime_info?.availability || 'unknown';
+    if (serialized(item.form) === item.baseline) item.row.querySelector('[data-discovery-quantity]').textContent = (mapping?.quantity || 'Unknown').replaceAll('_', ' ');
+    controls(item);
+  };
+  pairs.forEach((item) => {
+    const expand = item.row.querySelector('[data-discovery-expand]');
+    const toggle = () => {
+      const open = expand.getAttribute('aria-expanded') !== 'true';
+      expand.setAttribute('aria-expanded', String(open));
+      expand.querySelector('span').textContent = open ? '▾' : '▸';
+      expand.dataset.tooltip = open ? 'Collapse details' : 'Expand details';
+      expand.setAttribute('aria-label', `${open ? 'Collapse' : 'Expand'} details for ${item.row.querySelector('strong').textContent}`);
+      item.details.hidden = !open;
+    };
+    expand.addEventListener('click', toggle);
+    item.row.addEventListener('click', (event) => { if (!event.target.closest('button, a, input, select')) toggle(); });
+    item.form.addEventListener('input', () => controls(item));
+    item.form.addEventListener('change', () => controls(item));
+    item.form.addEventListener('submit', async (event) => {
+      event.preventDefault();
+      if (item.busy) return;
+      let action = event.submitter?.value;
+      const dirty = serialized(item.form) !== item.baseline;
+      if (action === 'approve' && dirty) {
+        if (!window.confirm('Save these mapping changes and approve the saved mapping?')) return;
+        action = 'save_approve';
+      }
+      if (action === 'revoke' && !window.confirm('Revoke this source approval and stop its runtime mapping?')) return;
+      if (action === 'reject' && !window.confirm('Reject this discovery candidate?')) return;
+      const data = new FormData(item.form); data.set('action', action);
+      item.busy = true; controls(item);
+      const message = item.form.querySelector('[data-discovery-message]');
+      const rowMessage = item.row.querySelector('[data-discovery-row-message]');
+      rowMessage.textContent = '';
+      message.textContent = 'Applying…';
+      try {
+        const response = await fetch(item.form.getAttribute('action'), {method: 'POST', body: data, credentials: 'same-origin', headers: {'Accept': 'application/json'}});
+        const contentType = response.headers.get('content-type') || '';
+        let result;
+        if (contentType.includes('application/json')) result = await response.json();
+        if (!response.ok) {
+          const error = result?.error;
+          const detail = typeof error === 'string' ? error : error?.message;
+          if (response.status === 401) throw Error('Your administrator session expired. Sign in again, then retry.');
+          if (response.status === 403) throw Error(detail || 'This action is not authorized.');
+          if (response.status === 400) throw Error(detail || 'The form session expired or could not be verified. Reload and retry.');
+          throw Error(detail || (contentType.includes('text/html') ? 'The server returned an unexpected page. Reload and retry.' : 'The operation failed.'));
+        }
+        if (!result) throw Error('The server returned an unexpected response. Reload and retry.');
+        if (action === 'edit' || action === 'save_approve') item.baseline = serialized(item.form);
+        update(item, result.candidate);
+        message.textContent = action === 'edit' ? 'Changes saved for review; not approved.' : `Source ${result.result.status}${result.result.activation === 'pending' ? '; activation is pending' : ''}.`;
+      } catch (error) {
+        message.textContent = error.message || 'Operation failed. Check the connection and retry.';
+        rowMessage.textContent = message.textContent;
+      }
+      finally { item.busy = false; controls(item); applyFilter(); }
+    });
+    controls(item);
+  });
+  search.addEventListener('input', applyFilter);
+  filter.addEventListener('change', applyFilter);
+  applyFilter();
+  const refresh = async () => {
+    try {
+      const response = await fetch(root.dataset.statusUrl, {credentials: 'same-origin'});
+      if (!response.ok) return;
+      const data = await response.json();
+      pairs.forEach((item) => update(item, (data.candidates || []).find((c) => c.provider_id === item.row.dataset.provider && c.candidate_id === item.row.dataset.candidate)));
+      applyFilter();
+    } catch (_) { /* Keep the existing view and edits on a temporary failure. */ }
+  };
+  if (pairs.length) window.setInterval(refresh, 5000);
+})();
+
+// MQTT forms use canonical server-side validation; this is transient feedback.
+(() => {
+  const status = document.querySelector("[data-mqtt-apply-status]");
+  if (!status) return;
+  document.querySelectorAll("[data-mqtt-configuration]").forEach((form) => {
+    form.addEventListener("submit", (event) => {
+      status.hidden = false;
+      status.textContent = event.submitter?.value === "test"
+        ? "Testing saved broker connection…" : "Applying configuration…";
+      form.setAttribute("aria-busy", "true");
+    });
+  });
+})();

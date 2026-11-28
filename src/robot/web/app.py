@@ -146,6 +146,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         }
         return handlers[operation]()
     csrf = CSRFProtect(app)
+
+    def wants_json_response():
+        """Recognize fetch clients on protected form routes as well as /api."""
+        return request.path.startswith("/api/") or request.accept_mimetypes.best == "application/json"
     if application_service is not None:
         from robot.web.api import create_api
         from robot.web.openapi import load_spec
@@ -187,12 +191,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 # An unrelated browser request must not erase a login form
                 # token (for example a favicon or another unauthenticated tab).
                 session.pop("sid", None)
-                if request.path.startswith("/api/"):
+                if wants_json_response():
                     return jsonify({"error": {"code": "unauthorized", "message": "Authentication required.",
                                                "details": {}}}), 401
                 return redirect(url_for("login"))
             if passwords.must_change and request.endpoint not in {"password", "logout"}:
-                if request.path.startswith("/api/"):
+                if wants_json_response():
                     return jsonify({"error": {"code": "forbidden", "message": "Complete the required password change first.",
                                                "details": {}}}), 403
                 return redirect(url_for("password"))
@@ -628,26 +632,100 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         """Runtime is navigation only; start with its focused Vision page."""
         return redirect(url_for("runtime_configuration", section="vision"))
 
+    @app.route("/api/admin/mqtt/explorer", methods=["GET", "POST"])
+    def mqtt_topic_explorer():
+        if application_service is None:
+            return jsonify({"error": "Topic Explorer requires the running PHOS application."}), 503
+        if request.method == "POST":
+            action = request.form.get("action", "")
+            if action not in {"start", "stop"}:
+                abort(400)
+            payload = {"action": action, "broker_id": request.form.get("broker_id", ""),
+                       "filter": request.form.get("filter", ""),
+                       "confirm_broad": request.form.get("confirm_broad") == "on"}
+        else:
+            payload = {"action": "status"}
+        try:
+            return jsonify(application_service.mqtt_explorer(payload))
+        except ApplicationError as error:
+            return jsonify({"error": error.message}), error.status
+        except Exception:
+            return jsonify({"error": "Topic Explorer is unavailable."}), 503
+
     @app.post("/configuration/mqtt-discovery/review")
     @app.post("/configuration/integrations/discovery")
     def mqtt_discovery_review():
         import json
+        wants_json = wants_json_response()
         if application_service is None:
+            if wants_json:
+                return jsonify({"error": {"code": "service_unavailable", "message": "MQTT discovery requires the running PHOS application.", "details": {}}}), 503
             abort(503)
         try:
-            operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision")}
-            if operation["action"] in {"edit", "approve"}:
-                mapping = json.loads(request.form.get("mapping", ""))
-                if operation["action"] == "edit":
+            operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision", "provider_token")}
+            requested_action = operation["action"]
+            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke"}:
+                raise ApplicationError("invalid_request", "Invalid discovery action.")
+            if requested_action in {"edit", "approve", "save_approve"}:
+                if "mapping" in request.form:
+                    mapping = json.loads(request.form.get("mapping", ""))
+                else:
+                    from robot.web.discovery_form import mapping_from_form
+                    candidates = application_service.mqtt_discovery_candidates()
+                    candidate = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                    if candidate is None or candidate["revision"] != operation["revision"]:
+                        raise ApplicationError("stale_review", "Candidate changed. Reload before reviewing.", status=409)
+                    mapping = mapping_from_form(request.form, candidate)
+                if requested_action in {"edit", "save_approve"}:
+                    operation["action"] = "edit"
                     operation["edit"] = {"mapping": mapping, "display_name": request.form.get("display_name") or None}
                 else:
                     operation["mapping"] = mapping
+            if operation["provider_token"] and requested_action in {"edit", "save_approve"}:
+                candidates = application_service.mqtt_discovery_candidates()
+                current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                if (current is None or current["revision"] != operation["revision"] or
+                        current.get("provider_token", "") != operation["provider_token"]):
+                    raise ApplicationError("stale_review", "Broker or candidate changed. Reload before reviewing.", status=409)
             result = application_service.mqtt_discovery_action(operation)
+            if requested_action == "save_approve":
+                # The existing edit operation validates and commits an in-memory
+                # proposal under the candidate revision lock. Re-read it before
+                # approval; the approval transaction independently rechecks the
+                # exact revision and mapping under the same provider lock.
+                candidates = application_service.mqtt_discovery_candidates()
+                saved = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                if (saved is None or saved["revision"] != operation["revision"] or
+                        saved.get("provider_token", "") != operation["provider_token"] or
+                        not saved.get("edit") or saved["edit"]["mapping"] != mapping):
+                    raise ApplicationError("stale_review", "Mapping was saved but the candidate changed. Review it again before approval.", status=409)
+                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token")}
+                approval.update(action="approve", revision=saved["revision"], mapping=mapping)
+                try:
+                    result = application_service.mqtt_discovery_action(approval)
+                except ApplicationError as error:
+                    raise ApplicationError(error.code, "Changes were saved for review, but approval failed: " + error.message,
+                                           status=error.status) from error
+            if wants_json:
+                candidates = application_service.mqtt_discovery_candidates()
+                current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                return jsonify({"result": result, "candidate": current})
             flash("Discovery source " + result["status"] + ("; activation is pending." if result.get("activation") == "pending" else "."))
         except ApplicationError as error:
+            if wants_json:
+                return jsonify({"error": error.message}), error.status
             flash(error.message, "error")
-        except ValueError:
-            flash("The mapping must be a valid JSON object.", "error")
+        except (ValueError, TypeError, KeyError):
+            message = "Mapping is incomplete or invalid. Check the required fields and numeric values."
+            if wants_json:
+                return jsonify({"error": message}), 400
+            flash(message, "error")
+        except Exception:
+            logger.exception("MQTT discovery review failed")
+            message = "Discovery action failed before it could be confirmed. Check MQTT status and retry."
+            if wants_json:
+                return jsonify({"error": {"code": "discovery_failed", "message": message, "details": {}}}), 503
+            flash(message, "error")
         return redirect(url_for("configuration", area="mqtt_discovery"))
 
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
@@ -682,6 +760,50 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 if not auth.valid(session.get("sid")) or passwords.must_change:
                     return redirect(url_for("login"))
                 try:
+                    if area == "mqtt":
+                        if request.form.get("action") == "test":
+                            if application_service is None:
+                                raise ApplicationError("service_unavailable", "Connection testing requires the running PHOS application service.", status=503)
+                            result = application_service.mqtt_test_connection({"provider_id": request.form.get("original_id")})
+                            messages = {"connected": "Connection successful (MQTT handshake). Sensor availability is separate.",
+                                "connection_refused": "Connection refused.", "timeout": "Connection timeout.",
+                                "authentication_failed": "Authentication failure. Check stored credentials.",
+                                "tls_verification_failed": "TLS verification failure. Check CA and broker hostname.",
+                                "invalid_configuration": "Invalid configuration or missing credential.",
+                                "dependency_unavailable": "Optional MQTT dependency unavailable.",
+                                "connection_failed": "Connection failed. Check broker address and network."}
+                            flash(messages.get(result.get("status"), "Connection test unavailable."))
+                            return redirect(url_for("configuration", area=area))
+                        from robot.web.mqtt import prepare
+                        with config.lock:
+                            candidate, writes = prepare(config, request.form)
+                            written, dispatched = [], False
+                            try:
+                                for ref, value in writes:
+                                    web_secrets.set_mqtt_secret(ref, value)
+                                    written.append(ref)
+                                if application_service is not None:
+                                    dispatched = True
+                                    result = application_service.configure_mqtt({
+                                        "mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")})
+                                else:
+                                    config.repository.save(candidate)
+                                    result = {"saved": True, "applied": False}
+                            except Exception as exc:
+                                # A timed-out IPC operation may already have
+                                # persisted these references. Retain slots when
+                                # acceptance is uncertain; never break a save.
+                                rejected = isinstance(exc, ApplicationError) and exc.code in {
+                                    "stale_configuration", "invalid_configuration", "persistence_failed", "invalid_request"}
+                                if not dispatched or rejected:
+                                    for ref in written:
+                                        web_secrets.remove_mqtt_secret(ref)
+                                raise
+                        if result.get("applied"):
+                            flash("MQTT configuration applied. Broker connection and sensor availability are reported separately below.")
+                        else:
+                            flash(result.get("error") or "MQTT configuration saved; runtime application is pending or failed. Check status and retry Apply MQTT. No PHOS restart is required.")
+                        return redirect(url_for("configuration", area=area))
                     if area == "backgrounds" and application_service is not None:
                         assets = {item["name"] for item in application_service.background_assets()}
                         assignments = {}
@@ -779,6 +901,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     error, status = str(exc), 400
                 except ApplicationError as exc:
                     error, status = exc.message, exc.status
+                except SecretsError:
+                    error, status = "MQTT credentials could not be saved.", 503
                 except OSError:
                     error, status = "Configuration could not be saved or applied. Check that PHOS is running and local filesystem permissions.", 503
                 except Exception:
@@ -794,7 +918,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         # Sensors are a read-only status view just like System / Status.  The
         # lifecycle status service owns the cross-process, provider-neutral
         # runtime snapshot; the web worker must not reach into sensor adapters.
-        runtime_state = lifecycle.execute("status") if area in {"status", "sensors", "diagnostics", "voice"} and lifecycle is not None else None
+        runtime_state = lifecycle.execute("status") if area in {"status", "sensors", "diagnostics", "voice", "mqtt"} and lifecycle is not None else None
         mcp_status = None
         if area == "mcp" and application_service is not None:
             try:
@@ -853,6 +977,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         related_area, error_group = error_domain(document, error) if error else (None, None)
         related_page = DOMAINS.get(related_area) if related_area is not None else None
         from robot.iris_colors import IrisColorResolver
+        from robot.physical import MEASUREMENT_UNITS
+        from robot.mqtt_config import _ENUMS
+        discovery_units = {key: sorted({unit, *({'f'} if unit == 'c' else {'pa'} if unit == 'hpa' else {'cm'} if unit == 'm' else set())})
+                           for key, unit in MEASUREMENT_UNITS.items()}
+        from robot.web.mqtt import new_broker, broker_view
         return render_template("configuration.html", sections=domain_sections(document, area),
                                area=area, page=DOMAINS[area], related_area=related_area,
                                related_page=related_page,
@@ -871,7 +1000,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
                                mqtt_candidates=mqtt_candidates,
+                               discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
+                               discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
+                               mqtt_new_broker=new_broker(), mqtt_broker_view=broker_view,
                                iris_resolver=IrisColorResolver), status
 
     @app.post("/controller/diagnostics/clear")
@@ -961,14 +1093,17 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
     def csrf_error(error):
         # Framework-generated reasons contain no submitted credentials/tokens.
         app.logger.warning("Administration CSRF rejection: %s", error.description)
-        return render_template("error.html", error=(
-            "Login or form session expired or could not be verified. "
-            "Reload the page, allow cookies for this address, and try again."
-        )), 400
+        message = ("Login or form session expired or could not be verified. "
+                   "Reload the page, allow cookies for this address, and try again.")
+        if wants_json_response():
+            return jsonify({"error": {"code": "csrf_failed", "message": message, "details": {}}}), 400
+        return render_template("error.html", error=message), 400
 
     @app.errorhandler(400)
     @app.errorhandler(413)
     def bad_request(error):
+        if wants_json_response():
+            return jsonify({"error": {"code": "bad_request", "message": "Request rejected. Reload the page and try again.", "details": {}}}), error.code
         return render_template("error.html", error="Request rejected. Reload the page and try again."), error.code
 
     return app

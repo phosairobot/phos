@@ -1,0 +1,18 @@
+{
+  "sug_dsp_prc": 1,
+  "unit_of_meas": "°C",
+  "stat_cla": "measurement",
+  "name": "PHOS Test Temperature",
+  "dev_cla": "temperature",
+  "stat_t": "phos-lab/esp32/temperature",
+  "avty_t": "phos-esp32-test/status",
+  "uniq_id": "ESPsensorphos_test_temperature",
+  "dev": {
+    "ids": "246f28829d70",
+    "name": "phos-esp32-test",
+    "sw": "2026.10.2 (config hash 0x6ed78dd1)",
+    "mdl": "esp32dev",
+    "mf": "Espressif",
+    "cns": [["mac", "246f28829d70"]]
+  }
+}

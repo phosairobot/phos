@@ -217,6 +217,9 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
                         if not result.get("ok"):
                             logger.warning("PHOS APPEARANCE: startup reconciliation pending reason=%s", result.get("error"))
                 register_started(mark_started_and_reconcile)
+            mqtt_applier = getattr(runtime, "apply_mqtt", None)
+            if callable(mqtt_applier):
+                lifecycle.register_mqtt_applier(mqtt_applier)
             lifecycle.register_appearance_applier(runtime.apply_appearance)
             backgrounds_applier = getattr(runtime, "apply_backgrounds", None)
             if backgrounds_applier is not None:

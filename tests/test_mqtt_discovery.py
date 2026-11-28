@@ -234,3 +234,49 @@ def test_synthetic_ecosystem_discovery_subset(topic, payload, quantity, field):
     assert candidate.diagnostic is None
     assert candidate.mapping["quantity"] == quantity
     assert candidate.mapping.get("field") == field
+
+
+def test_captured_esphome_temperature_discovery_mapping():
+    from pathlib import Path
+    payload = Path('tests/fixtures/mqtt/esphome_temperature.json').read_bytes()
+    topic = 'homeassistant/sensor/phos-esp32-test/phos_test_temperature/config'
+    candidate = parse_discovery('mqtt-room', 'homeassistant', topic, payload)[0]
+    assert candidate.diagnostic is None
+    assert candidate.metadata == {'name': 'PHOS Test Temperature', 'device_name': 'phos-esp32-test', 'identifiers': '246f28829d70',
+                                  'manufacturer': 'Espressif', 'model': 'esp32dev',
+                                  'device_class': 'temperature', 'state_class': 'measurement'}
+    assert candidate.mapping == {
+        'id': 'discovery-' + candidate.candidate_id, 'topic': 'phos-lab/esp32/temperature',
+        'quantity': 'temperature_c', 'unit': 'c', 'format': 'scalar',
+        'stale_after_seconds': 120, 'device_id': '246f28829d70',
+        'entity_id': 'ESPsensorphos_test_temperature',
+        'availability_topic': 'phos-esp32-test/status',
+        'available_payload': 'online', 'unavailable_payload': 'offline'}
+    assert 'expected_interval_seconds' not in candidate.mapping
+    assert 'timestamp_field' not in candidate.mapping
+
+
+def test_display_precision_does_not_affect_authorization_but_operational_fields_do():
+    from pathlib import Path
+    from robot.mqtt_discovery import candidate_revision
+    data = json.loads(Path('tests/fixtures/mqtt/esphome_temperature.json').read_text())
+    topic = 'homeassistant/sensor/phos-esp32-test/phos_test_temperature/config'
+    original = parse(data, topic=topic)[0]
+    assert candidate_revision(original) == candidate_revision(parse({**data, 'sug_dsp_prc': 2}, topic=topic)[0])
+    assert candidate_revision(original) != candidate_revision(parse({**data, 'stat_t': 'other/state'}, topic=topic)[0])
+    for field in ('availability_template', 'expire_after', 'unknown_operation'):
+        result = parse({**data, field: 'unexpected'}, topic=topic)[0]
+        assert result.mapping is None and result.diagnostic == 'unsupported_feature'
+    assert parse({**data, 'sug_dsp_prc': '1'}, topic=topic)[0].diagnostic == 'invalid_metadata'
+    with pytest.raises(DiscoveryError, match='ambiguous_alias'):
+        parse({**data, 'suggested_display_precision': 1}, topic=topic)
+
+
+def test_device_display_name_does_not_change_revision():
+    from robot.mqtt_discovery import candidate_revision
+    data = {"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C",
+            "dev": {"ids": "device-id", "name": "Kitchen"}}
+    first = parse(data)[0]
+    renamed = parse({**data, "dev": {"ids": "device-id", "name": "Bedroom"}})[0]
+    assert first.metadata["device_name"] == "Kitchen"
+    assert candidate_revision(first) == candidate_revision(renamed)

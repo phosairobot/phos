@@ -426,3 +426,25 @@ subsequent optional provider. Distributed source
 configuration, spatial/fusion logic, source-aware history and public contract
 extensions remain separate milestones. Reject a second provider/sensor manager,
 third event bus, universal actuation API or required network/cloud dependency.
+
+
+## ADR-028 — Dynamic MQTT configuration within the existing provider lifecycle
+
+**Status:** Accepted for the requested MQTT broker administration capability.
+
+The parent application service serializes canonical MQTT saves with discovery
+reviews, checks editor revisions and persists validated desired settings before
+runtime reconciliation. A registered lifecycle applier hands work to the runtime
+event loop. Extend the existing Core behavior registry with provider activation
+and retirement; do not add another provider manager or a general hot reload
+framework. Equivalent brokers retain their connections. Only affected instances
+are fenced, stopped and replaced, with advancing replacement generations.
+
+Configuration application and broker connectivity are distinct. Partial cleanup
+or activation failure remains visible and retryable without interrupting native
+operation or unrelated brokers. Shutdown serializes with registry mutations.
+Persistently invalidate discovery approvals when endpoint, security identity,
+TLS, discovery namespace or clock trust changes. A new broker cannot import
+another broker's approvals. Only explicit review against a current announcement
+can authorize those mappings again. Retired callbacks cannot deliver queued
+observations or write invalidations into a replacement's configuration.

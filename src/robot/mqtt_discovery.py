@@ -38,6 +38,7 @@ _BINARY = {
     "opening": ("contact", "open", "closed"),
 }
 _ALIASES = {
+    "sug_dsp_prc": "suggested_display_precision",
     "stat_t": "state_topic",
     "dev_cla": "device_class",
     "stat_cla": "state_class",
@@ -56,6 +57,7 @@ _ALIASES = {
 _TEMPLATE = re.compile(r"\{\{\s*value_json((?:\.[A-Za-z_][A-Za-z0-9_]*){1,4})\s*\}\}\Z")
 _SUPPORTED_KEYS = {
     "state_topic",
+    "suggested_display_precision",
     "device_class",
     "state_class",
     "unit_of_measurement",
@@ -189,6 +191,14 @@ def _candidate(provider_id, topic, component_id, platform, raw, shared):
         ):
             if field in data:
                 raise DiscoveryError("unsupported_feature")
+        # Presentation precision does not affect measurement interpretation or
+        # source authorization; reject malformed values rather than accepting
+        # arbitrary unknown configuration as harmless metadata.
+        if "suggested_display_precision" in data and (
+            type(data["suggested_display_precision"]) is not int
+            or not 0 <= data["suggested_display_precision"] <= 255
+        ):
+            raise DiscoveryError("invalid_metadata")
         unique = data.get("unique_id")
         if unique is not None and not _text(unique):
             raise DiscoveryError("invalid_identity")
@@ -200,6 +210,11 @@ def _candidate(provider_id, topic, component_id, platform, raw, shared):
         device = data.get("device", {})
         if not isinstance(device, dict):
             raise DiscoveryError("invalid_metadata")
+        # A display-only device name helps administrators find a sensor; it
+        # does not grant identity or participate in the authorization revision.
+        device_name = device.get("name")
+        if _text(device_name):
+            meta["device_name"] = device_name
         for key, alias in (
             ("identifiers", "ids"),
             ("manufacturer", "mf"),

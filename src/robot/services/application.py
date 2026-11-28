@@ -201,6 +201,10 @@ class RemoteApplicationService:
     def health(self): return self._call("health")
     def capabilities(self): return self._call("capabilities")
     def config(self): return self._call("config")
+    def mqtt_explorer(self, value): return self._call("mqtt_explorer", value)
+    def configure_mqtt(self, value): return self._call("configure_mqtt", value)
+    def mqtt_test_connection(self, value): return self._call("mqtt_test_connection", value)
+    def mqtt_diagnostics(self): return self._call("mqtt_diagnostics")
     def mqtt_discovery_candidates(self): return self._call("mqtt_discovery_candidates")
     def mqtt_discovery_action(self, value): return self._call("mqtt_discovery_action", value)
     def update_config(self, value): return self._call("update_config", value)
@@ -315,11 +319,13 @@ class RemoteApplicationService:
 class PhosApplicationService:
     """Small provider-neutral command boundary for a running PHOS instance."""
 
-    def invalidate_mqtt_approval(self, provider_id, candidate_id, revision):
+    def invalidate_mqtt_approval(self, provider_id, candidate_id, revision, *, provider=None):
         """Persist a known discovery revision change through canonical configuration."""
         if self._lifecycle is None:
             raise RuntimeError("configuration_unavailable")
         with self._mqtt_review_lock:
+            if provider is not None and (provider.retired or provider not in self._runtime._mqtt_providers):
+                return
             document = self._lifecycle.config_repository.load().to_dict()
             broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
             if broker is None:
@@ -357,10 +363,124 @@ class PhosApplicationService:
                     candidates[-1]["runtime_info"] = provider.discovery_runtime_info(candidate_id) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
         return candidates
 
+    def mqtt_explorer(self, request):
+        """Admin-only adapter calls this through the lifecycle channel, never MCP."""
+        from robot.hardware.mqtt_explorer import TopicExplorer, validate_filter
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.secrets import SecretsService
+        if self._lifecycle is None or not isinstance(request, dict):
+            raise ApplicationError("service_unavailable", "Topic Explorer is unavailable.", status=503)
+        action = request.get("action")
+        if action not in {"start", "stop", "status"}:
+            raise ApplicationError("invalid_request", "Invalid Topic Explorer operation.")
+        loop = self._runtime._loop
+        if loop is None or self._runtime._stopping or not self._runtime._started:
+            raise ApplicationError("service_unavailable", "PHOS runtime is unavailable.", status=503)
+        async def operation():
+            explorer = getattr(self._runtime, "_mqtt_explorer", None)
+            if explorer is None:
+                base_dir = self._lifecycle.path.parent
+                def provider_factory(settings):
+                    return MqttPhysicalProvider(self._core, settings,
+                        secrets_factory=lambda: (getattr(self._runtime, "_secrets_service", None) or SecretsService(base_dir / ".phos-secrets")),
+                        base_dir=base_dir)
+                explorer = TopicExplorer(self._core, provider_factory)
+                self._runtime._mqtt_explorer = explorer
+            if action == "stop":
+                return await explorer.stop()
+            if action == "status":
+                return explorer.status()
+            return await explorer.start(broker, request.get("filter"), request.get("confirm_broad") is True)
+        try:
+            if action == "start":
+                validate_filter(request.get("filter"), request.get("confirm_broad") is True)
+                document = self._lifecycle.config_repository.load().to_dict()
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == request.get("broker_id")), None)
+                if broker is None:
+                    raise ApplicationError("invalid_broker", "Choose a configured MQTT broker.")
+            return asyncio.run_coroutine_threadsafe(operation(), loop).result(timeout=8)
+        except ValueError as error:
+            raise ApplicationError("invalid_inspection", str(error)) from error
+
+    def mqtt_authorization_settings(self):
+        """Snapshot runtime-only invalidation fences, including failed writes."""
+        return [provider.configuration for provider in getattr(self._runtime, "_mqtt_providers", ())]
+
+    def configure_mqtt(self, request):
+        """Serialize broker saves/reviews in the parent, with optimistic revision."""
+        import hashlib
+        import json
+        from robot.mqtt_config import preserve_mqtt_authorization
+        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"mqtt", "revision"}:
+            raise ApplicationError("invalid_request", "MQTT configuration and revision are required.")
+        # Lifecycle dispatch already takes this lock; direct service callers use
+        # the same order. Discovery review never waits for the lifecycle lock.
+        with self._lifecycle._lock, self._mqtt_review_lock:
+            previous = self._lifecycle.config_repository.load().to_dict()
+            revision = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+            if request["revision"] != revision:
+                raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+            document = dict(previous, mqtt=request["mqtt"])
+            try:
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                document["mqtt"] = preserve_mqtt_authorization(previous["mqtt"], candidate.to_dict()["mqtt"],
+                    runtime=self.mqtt_authorization_settings())
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                result = self._lifecycle.apply_mqtt_settings(candidate)
+            except ConfigurationError as error:
+                raise ApplicationError("invalid_configuration", "MQTT configuration is invalid.") from error
+            except OSError as error:
+                raise ApplicationError("persistence_failed", "MQTT configuration could not be saved.", status=503) from error
+            return {"saved": result.get("saved", False), "applied": result.get("ok", False),
+                    "error": result.get("error"), "errors": result.get("errors", {})}
+
+    def mqtt_test_connection(self, request):
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.secrets import SecretsService
+        try:
+            config = self._lifecycle.config_repository.load()
+            broker = next((b for b in config.to_dict()["mqtt"]["brokers"]
+                           if b["id"] == request.get("provider_id")), None)
+            if broker is None:
+                return {"status": "invalid_configuration"}
+            provider = MqttPhysicalProvider(
+                self._core, broker,
+                secrets_factory=lambda: (getattr(self._runtime, "_secrets_service", None) or SecretsService(
+                    self._lifecycle.config_repository.active_path.parent / ".phos-secrets")),
+                base_dir=self._lifecycle.config_repository.active_path.parent)
+            return asyncio.run(provider.test_connection())
+        except (ConfigurationError, OSError):
+            return {"status": "invalid_configuration"}
+
     def mqtt_diagnostics(self):
         """Expose provider-owned diagnostics through the application boundary."""
-        return [self._plain(provider.diagnostics()) | {"provider_id": provider.provider_id}
-                for provider in getattr(self._runtime, "_mqtt_providers", ())]
+        from robot.mqtt_config import mqtt_settings_equal
+        saved = self._lifecycle.config_repository.load().to_dict()["mqtt"] if self._lifecycle else {
+            "enabled": True, "brokers": [p.configuration for p in getattr(self._runtime, "_mqtt_providers", ())]}
+        providers = {p.provider_id: p for p in getattr(self._runtime, "_mqtt_providers", ())}
+        desired = {b["id"]: b for b in saved["brokers"]}
+        rows = []
+        for broker_id in sorted(set(providers) | set(desired)):
+            provider = providers.get(broker_id)
+            row = self._plain(provider.diagnostics()) if provider else {}
+            configured = provider is not None and not provider.retired and mqtt_settings_equal(provider.configuration, desired.get(broker_id))
+            errors = getattr(self._runtime, "_mqtt_errors", {})
+            if getattr(self._runtime, "_mqtt_applying", False):
+                state = "applying_configuration"
+            elif broker_id in errors or (saved["enabled"] and not configured):
+                state = "configuration_failed"
+            elif not saved["enabled"]:
+                state = "disabled"
+            elif row.get("last_error") in {"missing_dependency", "missing_credential"}:
+                state = "configuration_failed"
+            else:
+                state = row.get("connection", "disconnected")
+                if row.get("reconnection_attempts") and state in {"connecting", "disconnected"}:
+                    state = "reconnecting"
+            rows.append({**row, "provider_id": broker_id, "state": state,
+                         "configuration_applied": configured if saved["enabled"] else provider is None,
+                         "configuration_error": errors.get(broker_id)})
+        return rows
 
     def mqtt_discovery_action(self, request):
         """Review and persist MQTT discovery mappings; activation is separate."""
@@ -389,7 +509,7 @@ class PhosApplicationService:
                 try:
                     provider.revoke_discovery_runtime(candidate_id)
                 except Exception as error:
-                    raise ApplicationError("deactivation_pending", "Approval was removed but runtime deactivation is not confirmed; restart PHOS.", status=503) from error
+                    raise ApplicationError("deactivation_pending", "Approval was removed; broker subscription reconciliation is pending. Check MQTT status and retry Apply MQTT.", status=503) from error
             return {"status": "revoked", "activation": "inactive"}
         providers = [p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id]
         if not providers:
@@ -397,6 +517,11 @@ class PhosApplicationService:
         provider = providers[0]
         try:
             with self._mqtt_review_lock:
+                if provider.retired or provider not in self._runtime._mqtt_providers:
+                    raise ApplicationError("stale_review", "Broker changed. Reload discovery before reviewing.", status=409)
+                if action == "approve" and (provider.requires_review_token or request.get("provider_token")):
+                    if request.get("provider_token") != provider.review_token:
+                        raise ApplicationError("stale_review", "Broker changed. Reload discovery before approving.", status=409)
                 if action == "reject":
                     provider.reject_discovery_candidate(candidate_id, revision)
                     return {"status": "rejected"}
@@ -434,7 +559,8 @@ class PhosApplicationService:
                                 raise ApplicationError("mapping_conflict", "A manual mapping already uses this source.", status=409)
                         if previous == approval:
                             state = provider.discovery_runtime_status(candidate_id)
-                            return {"status": "approved", "activation": "active" if state == "active" else "pending"}
+                            return {"status": "approved", "activation": "active" if state == "active" else "pending",
+                                    "_approval": approval}
                         approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
                         approvals.append(approval)
                     try:
@@ -442,14 +568,17 @@ class PhosApplicationService:
                         self._lifecycle.config_repository.save(config)
                     except (ConfigurationError, OSError) as error:
                         raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
-                    return {"status": "revoked" if action == "revoke" else "approved", "activation": "pending" if action == "approve" else "inactive", "_changed": True}
+                    return {"status": "revoked" if action == "revoke" else "approved", "activation": "pending" if action == "approve" else "inactive", "_changed": True, "_approval": approval if action == "approve" else None}
                 result = provider.review_discovery_candidate(candidate_id, revision, persist)
-            if result.pop("_changed", False) and result.get("status") == "approved":
+            changed = result.pop("_changed", False)
+            approval = result.pop("_approval", None)
+            if result.get("status") == "approved" and approval is not None:
                 try:
-                    provider.revoke_discovery_runtime(candidate_id)
-                    provider.mark_discovery_pending(candidate_id)
+                    runtime_status = provider.activate_discovery_runtime(approval)
+                    result["activation"] = "active" if runtime_status == "active" else "pending"
                 except Exception as error:
-                    raise ApplicationError("deactivation_pending", "Approval was saved but prior runtime deactivation is not confirmed; restart PHOS.", status=503) from error
+                    if changed:
+                        raise ApplicationError("activation_pending", "Approval was saved but runtime activation is pending.", status=503) from error
             return result
         except ValueError as error:
             if str(error) in {"stale_revision", "candidate_not_found"}:
@@ -1635,16 +1764,25 @@ class PhosApplicationService:
             raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
         if not isinstance(patch, dict):
             raise ApplicationError("invalid_configuration", "Configuration update must be a JSON object.")
-        document = self._lifecycle.config_repository.load().to_dict()
-        _merge(document, patch)
-        try:
-            self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
-        except (ConfigurationError, OSError) as error:
-            raise ApplicationError("invalid_configuration", "Configuration update was rejected.", {"reason": str(error)}) from error
-        result = self._lifecycle.execute("reload")
-        if not result.get("ok"):
-            raise ApplicationError("runtime_unavailable", result.get("error", "Configuration was saved but could not be applied."), status=503)
-        return {"saved": document, "applied": result.get("applied", []), "pending": result.get("restart_required", [])}
+        with self._lifecycle._lock, self._mqtt_review_lock:
+            document = self._lifecycle.config_repository.load().to_dict()
+            from copy import deepcopy
+            previous_mqtt = deepcopy(document["mqtt"])
+            _merge(document, patch)
+            try:
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                if "mqtt" in patch:
+                    from robot.mqtt_config import preserve_mqtt_authorization
+                    document["mqtt"] = preserve_mqtt_authorization(previous_mqtt, document["mqtt"],
+                        runtime=self.mqtt_authorization_settings())
+                    candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                self._lifecycle.config_repository.save(candidate)
+            except (ConfigurationError, OSError) as error:
+                raise ApplicationError("invalid_configuration", "Configuration update was rejected.", {"reason": str(error)}) from error
+            result = self._lifecycle.execute("reload")
+            if not result.get("ok"):
+                raise ApplicationError("runtime_unavailable", result.get("error", "Configuration was saved but could not be applied."), status=503)
+            return {"saved": document, "applied": result.get("applied", []), "pending": result.get("restart_required", [])}
 
     def configure_runtime(self, candidate: RuntimeConfig) -> dict:
         """Apply Runtime-page changes through the lifecycle reconfiguration boundary."""

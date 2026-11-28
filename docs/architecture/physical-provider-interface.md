@@ -1,6 +1,6 @@
 # Physical provider interface and lifecycle
 
-Status: native provider foundation implemented. MQTT and ESPHome remain deferred.
+Status: native and optional MQTT providers implemented. ESPHome Native API remains deferred.
 This extends the [audited architecture](physical-intelligence-vision.md), rather
 than replacing existing sensor providers or runtime lifecycle ownership.
 
@@ -25,7 +25,9 @@ schema and is not serialized into existing public responses.
 
 `register_physical_provider(core, provider)` adds one `PhysicalProviderBehavior`
 to the existing Core behavior registry using `physical-provider:<provider_id>`.
-That registry enforces uniqueness and prohibits registration after startup;
+That registry enforces uniqueness. Static registration remains a startup-only
+operation; runtime MQTT reconciliation uses its narrow activate/retire operations
+to attach and remove individual provider behaviors after startup;
 there is no second provider/sensor manager. Multiple differently identified
 instances run concurrently. Lifecycle failures become bounded safe status codes,
 with cleanup after partial activation. Startup and shutdown use an internal
@@ -100,8 +102,9 @@ reader readiness and serial open, reconnect generations, availability recovery,
 legacy controller status shape and task cleanup. Physical serial/display
 validation remains separate. Non-cooperative OS calls cannot be force-killed
 inside Python; a stuck driver may exceed cancellation deadlines and requires
-deployment-supervisor handling. No MQTT/ESPHome SDK, network discovery, source
-registry, world store or new agent-facing operation is implemented.
+deployment-supervisor handling. The optional [MQTT adapter](../mqtt.md) extends this same lifecycle and ingress;
+no ESPHome Native API, source registry, world store or new agent-facing operation
+is introduced.
 
 ## Remaining design requirements
 
