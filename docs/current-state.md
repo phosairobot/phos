@@ -835,4 +835,23 @@ legacy integer-only aggregate; and a native-context test omitted the intentional
 `external_observations` response member. The implementation now uses the
 ingress result code, restores exact integers only at the ENS160 compatibility
 boundary, and verifies the complete native-plus-empty-external MCP shape. The
-maintainer must still run the complete suite once to record final closure.
+maintainer completed the final full regression run successfully: **1765 passed,
+0 failed, 1 skipped, and 31 warnings in 748.51 seconds**.
+
+### Final MQTT baseline and next-step readiness
+
+MQTT milestones **04J**, **04J.1**, and **04J.2** are complete. The MQTT
+subsystem is accepted for its implemented read-only scope, based on its focused
+broker/lifecycle coverage, the final complete automated regression result above,
+and the maintainer-reported Mosquitto/ESPHome hardware acceptance. Guided Manual
+Mapping (**04L.3**) remains an open, non-blocking backlog item. **05A — ESPHome
+Native API Foundation** is ready to start as the next separately scoped
+milestone; this does not make it part of the MQTT implementation.
+
+The accepted baseline was recorded at Git revision
+`0f8fc0fa246a4bbf1ba411cb5356c61fc10c2bef`
+(`0f8fc0f resolve MQTT and native sensor regressions and finalize MQTT
+acceptance`), using Python 3.11.6, pytest 9.1.1, aiomqtt 2.5.1, amqtt 0.12.2,
+MCP 2.3.0, Pydantic 2.14.0, and PyYAML 6.0.3. The 31 non-failing warnings,
+including dependency deprecation warnings, are future technical-maintenance
+work; they do not change runtime behavior or release versions.

@@ -28,6 +28,27 @@ Mapping remains open; it is not implied by Topic Explorer or the existing
 Discovery-candidate edit form. ESPHome Native API remains a separate future
 foundation rather than an extension automatically enabled by MQTT acceptance.
 
+### MQTT acceptance closure — 04J complete
+
+- [x] **04J — MQTT Lifecycle Integration Verification and Final Acceptance**:
+  accepted for the implemented read-only MQTT scope, including focused automated
+  broker/lifecycle coverage and maintainer-reported Mosquitto/ESPHome hardware
+  acceptance.
+- [x] **04J.1 — MCP Regression Closure**: current native and authorized
+  external context, temporal assessment, and native-only history contracts are
+  explicitly differentiated.
+- [x] **04J.2 — Final Regression Closure**: maintainer full regression result:
+  1765 passed, 0 failed, 1 skipped, 31 warnings, in 748.51 seconds.
+- [ ] **04L.3 — Guided Manual Mapping**: non-blocking backlog item; not
+  implemented by Topic Explorer or Discovery-candidate editing.
+- [ ] **05A — ESPHome Native API Foundation**: ready to start as a separate
+  milestone; it is not implicitly enabled by MQTT acceptance.
+
+Baseline traceability for the accepted MQTT scope: Git
+`0f8fc0fa246a4bbf1ba411cb5356c61fc10c2bef`; Python 3.11.6; pytest 9.1.1;
+aiomqtt 2.5.1; amqtt 0.12.2; MCP 2.3.0. The recorded dependency deprecation
+warnings are future technical-maintenance work and do not block 05A.
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,
