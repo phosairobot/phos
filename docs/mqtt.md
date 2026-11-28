@@ -42,6 +42,17 @@ mapping still matches the current edit. Repeated approvals are idempotent.
 Approvals can be revoked from the same page, including after restart when a
 candidate is temporarily absent. Rejections and edits are process-local.
 
+An administrator may delete an unapproved candidate from the same row after a
+confirmation. Deletion clears PHOS's local candidate, reviewed edit, and local
+rejection state; it does not publish to MQTT, delete a retained announcement,
+or change any manual mapping. An approved candidate must be revoked first, so
+the existing persistence, observation fencing, and selective subscription
+reconciliation complete before the row can be deleted. If the broker still
+retains or republishes the configuration announcement, PHOS can discover the
+candidate again. To remove it at the source, use an authorized external MQTT
+administration client to publish an empty retained payload to that exact
+Discovery configuration topic; PHOS never performs that broker-side operation.
+
 New approvals activate dynamically in the running provider. PHOS validates the
 current discovery announcement and exact approved revision, then adds state and
 availability subscriptions to its existing broker connection. Missing discovery

@@ -27,7 +27,7 @@ class ReviewService:
         self.fail = False
         self.change_revision = False
 
-    def mqtt_discovery_candidates(self): return [deepcopy(self.candidate)]
+    def mqtt_discovery_candidates(self): return [deepcopy(self.candidate)] if self.candidate is not None else []
 
     def mqtt_discovery_action(self, operation):
         self.actions.append(deepcopy(operation))
@@ -48,6 +48,11 @@ class ReviewService:
             self.candidate['approval'] = None
             self.candidate['runtime_status'] = 'revoked'
             return {'status': 'revoked', 'activation': 'inactive'}
+        if operation['action'] == 'delete':
+            if self.candidate['approval']:
+                raise ApplicationError('candidate_approved', 'Revoke approval before deleting this candidate.', status=409)
+            self.candidate = None
+            return {'status': 'deleted', 'activation': 'inactive'}
         self.candidate['rejected'] = True
         return {'status': 'rejected'}
 
@@ -70,9 +75,9 @@ def test_table_renders_status_controls_and_no_global_save(ui):
     assert 'Kitchen' in text and 'device' in text and 'Pending approval' in text
     assert 'data-discovery-activation' in text and 'data-discovery-availability' in text
     assert 'Save MQTT Discovery' not in text and 'Save edit' not in text and 'Approve saved mapping' not in text
-    for label in ('Approve Kitchen', 'Reject Kitchen', 'Save changes for Kitchen', 'Revoke Kitchen'):
+    for label in ('Approve Kitchen', 'Reject Kitchen', 'Save changes for Kitchen', 'Revoke Kitchen', 'Delete Kitchen'):
         assert f'aria-label="{label}"' in text
-    assert text.count('data-discovery-tooltip') == 4
+    assert text.count('data-discovery-tooltip') == 5
     assert 'data-tooltip="Expand details"' in text
     assert 'data-tooltip="Revoke approval"' in text
     assert re.search(r'data-discovery-action="revoke"[^>]*disabled', text)
@@ -94,7 +99,7 @@ def test_candidate_action_url_uses_form_attribute_despite_action_controls(ui):
     # `action` name. That named-property collision makes form.action a
     # RadioNodeList in browsers, so the controller must read the attribute.
     assert page.count('name="action" value="') >= 4
-    for action in ('approve', 'reject', 'edit', 'revoke'):
+    for action in ('approve', 'reject', 'edit', 'revoke', 'delete'):
         assert f'form="discovery-form-1" class="agent-icon-action" name="action" value="{action}"' in page
     script = (Path(__file__).parents[1] / 'src/robot/web/static/admin.js').read_text(encoding='utf-8')
     assert "fetch(item.form.getAttribute('action')," in script
@@ -105,6 +110,19 @@ def test_candidate_action_url_uses_form_attribute_despite_action_controls(ui):
         'revision': service.candidate['revision'], 'provider_token': service.candidate['provider_token']})
     assert response.status_code == 200 and response.mimetype == 'application/json'
     assert response.get_json()['result']['status'] == 'revoked'
+
+
+def test_delete_pending_candidate_is_local_and_requires_csrf(ui):
+    app, client, service, _ = ui
+    page = client.get('/configuration/mqtt_discovery')
+    token = csrf(page)
+    response = client.post('/configuration/mqtt-discovery/review', headers={'Accept': 'application/json'}, data={
+        'csrf_token': token, 'action': 'delete', 'provider_id': service.candidate['provider_id'],
+        'candidate_id': service.candidate['candidate_id'], 'revision': service.candidate['revision'],
+        'provider_token': service.candidate['provider_token']})
+    assert response.status_code == 200 and response.get_json()['result']['status'] == 'deleted'
+    assert service.candidate is None
+    assert 'Delete removes this local candidate only' in page.get_data(as_text=True)
 
 
 def test_save_then_approve_uses_successfully_saved_exact_revision(ui):
@@ -183,12 +201,20 @@ def test_real_review_service_save_approve_and_revocation(tmp_path):
     assert response.status_code == 200
     approval = RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals'][0]
     assert approval['revision'] == candidate['revision'] and approval['mapping']['topic'] == 'room/new'
+    data['action'] = 'delete'
+    blocked = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
+    assert blocked.status_code == 409 and 'Revoke approval before deleting' in blocked.get_json()['error']
     data['action'] = 'revoke'
     response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
     assert response.status_code == 200 and response.mimetype == 'application/json'
     assert response.get_json()['result'] == {'status': 'revoked', 'activation': 'inactive'}
     assert response.get_json()['candidate']['runtime_status'] == 'revoked'
     assert not RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals']
+    data['action'] = 'delete'
+    response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
+    assert response.status_code == 200 and response.get_json()['result']['status'] == 'deleted'
+    assert response.get_json()['candidate'] is None
+    assert not provider.discovery_candidates()
     provider._discovery_message(topic, json.dumps({'stat_t': 'room/changed', 'dev_cla': 'temperature', 'unit_of_meas': '°C'}).encode())
     data['action'] = 'save_approve'
     response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})

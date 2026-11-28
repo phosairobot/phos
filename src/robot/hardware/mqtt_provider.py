@@ -578,8 +578,50 @@ class MqttPhysicalProvider:
 
         return self.review_discovery_candidate(candidate_id, revision, apply)
 
+    def delete_discovery_candidate(self, candidate_id, revision):
+        """Forget an unapproved candidate locally; never publish to MQTT.
+
+        A retained configuration announcement remains broker-owned and can be
+        collected again on a later delivery. Approved candidates must use the
+        established revocation path first so persistence, ingress fencing, and
+        subscription reconciliation remain authoritative.
+        """
+        def apply(_candidate, _current):
+            if candidate_id in self._approvals:
+                raise ValueError("candidate_approved")
+            self._candidates.pop(candidate_id, None)
+            self._candidate_edits.pop(candidate_id, None)
+            self._candidate_rejections.discard(candidate_id)
+            self._runtime_status.pop(candidate_id, None)
+
+        return self.review_discovery_candidate(candidate_id, revision, apply)
+
     def _discovery_message(self, topic, payload):
         from robot.mqtt_discovery import DiscoveryError, parse_discovery
+
+        # An empty retained configuration payload is MQTT's deletion signal.
+        # It must reach reconciliation even though it is not a parseable
+        # announcement: otherwise an approved source can lose its row while
+        # retaining runtime authorization and subscriptions.
+        if payload == b"":
+            with self._discovery_lock:
+                removed = {
+                    key for key, value in self._candidates.items()
+                    if value.config_topic == topic
+                }
+                self._candidates = {
+                    key: value for key, value in self._candidates.items()
+                    if value.config_topic != topic
+                }
+                for key in removed:
+                    self._candidate_edits.pop(key, None)
+                    self._candidate_rejections.discard(key)
+                    if key not in self._approvals:
+                        self._runtime_status.pop(key, None)
+                return {
+                    cid for cid, approval in self._approvals.items()
+                    if approval["config_topic"] == topic
+                }
 
         try:
             candidates = parse_discovery(
@@ -605,27 +647,6 @@ class MqttPhysicalProvider:
                         self._runtime_status.pop(key, None)
             return set()
         with self._discovery_lock:
-            if payload == b"":
-                removed = {
-                    key
-                    for key, value in self._candidates.items()
-                    if value.config_topic == topic
-                }
-                self._candidates = {
-                    key: value
-                    for key, value in self._candidates.items()
-                    if value.config_topic != topic
-                }
-                for key in removed:
-                    self._candidate_edits.pop(key, None)
-                    self._candidate_rejections.discard(key)
-                    if key not in self._approvals:
-                        self._runtime_status.pop(key, None)
-                return {
-                    cid
-                    for cid, approval in self._approvals.items()
-                    if approval["config_topic"] == topic
-                }
             withdrawn = set()
             for candidate in candidates:
                 if candidate.diagnostic == "component_removed":

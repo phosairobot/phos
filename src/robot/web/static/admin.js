@@ -694,6 +694,7 @@ if (ttsProvider) {
     setAction('approve', !allowed || !valid || (!dirty && (item.row.dataset.approved === 'true' || item.row.dataset.mapping !== 'true')), 'Approve sensor', item.busy ? 'Approval unavailable while an operation is in progress.' : item.stale ? 'Approval unavailable because this candidate changed.' : !valid ? 'Approval unavailable until the mapping is valid.' : item.row.dataset.approved === 'true' ? 'Approval unavailable because this sensor is already approved.' : 'Approval unavailable because this candidate has no supported mapping.');
     setAction('reject', !allowed || item.row.dataset.rejected === 'true' || item.row.dataset.hasApproval === 'true', 'Reject candidate', item.busy ? 'Rejection unavailable while an operation is in progress.' : item.stale ? 'Rejection unavailable because this candidate changed.' : item.row.dataset.hasApproval === 'true' ? 'Rejection unavailable while this sensor is approved.' : 'Rejection unavailable because this candidate is already rejected.');
     setAction('revoke', item.busy || item.row.dataset.hasApproval !== 'true', 'Revoke approval', item.busy ? 'Revocation unavailable while an operation is in progress.' : 'Revocation unavailable because this sensor is not approved.');
+    setAction('delete', item.busy || item.row.dataset.hasApproval === 'true', 'Delete candidate', item.busy ? 'Deletion unavailable while an operation is in progress.' : 'Revoke approval before deleting this candidate.');
   };
   const applyFilter = () => {
     let visible = 0;
@@ -767,6 +768,7 @@ if (ttsProvider) {
       }
       if (action === 'revoke' && !window.confirm('Revoke this source approval and stop its runtime mapping?')) return;
       if (action === 'reject' && !window.confirm('Reject this discovery candidate?')) return;
+      if (action === 'delete' && !window.confirm('Delete this local discovery candidate? This does not remove its announcement from the MQTT broker; a retained announcement can reappear.')) return;
       const data = new FormData(item.form); data.set('action', action);
       item.busy = true; controls(item);
       const message = item.form.querySelector('[data-discovery-message]');
@@ -788,7 +790,10 @@ if (ttsProvider) {
         }
         if (!result) throw Error('The server returned an unexpected response. Reload and retry.');
         if (action === 'edit' || action === 'save_approve') item.baseline = serialized(item.form);
-        update(item, result.candidate);
+        if (action === 'delete') {
+          item.details.remove(); item.row.remove();
+          pairs.splice(pairs.indexOf(item), 1);
+        } else update(item, result.candidate);
         message.textContent = action === 'edit' ? 'Changes saved for review; not approved.' : `Source ${result.result.status}${result.result.activation === 'pending' ? '; activation is pending' : ''}.`;
       } catch (error) {
         message.textContent = error.message || 'Operation failed. Check the connection and retry.';

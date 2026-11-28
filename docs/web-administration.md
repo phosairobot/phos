@@ -17,6 +17,14 @@ approval, lifecycle, and security behavior is maintained in the canonical
 [MQTT observations guide](mqtt.md); the [ESPHome over MQTT guide](esphome-mqtt.md)
 is a concrete temperature-sensor walkthrough.
 
+An obsolete unapproved Discovery candidate can be deleted from its row after
+confirmation. This is local candidate management, not broker administration:
+PHOS does not publish an empty retained configuration payload, and a retained
+announcement may cause the candidate to reappear. Revoke an approved source
+first; then delete its row. Use an external, authorized MQTT administration
+client to remove the retained broker announcement if that is the intended
+device-retirement operation.
+
 ## Connectivity configuration
 
 **Connectivity** groups physical-provider configuration without changing its

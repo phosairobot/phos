@@ -335,6 +335,13 @@ class PhosApplicationService:
             approval = next((a for a in broker.get("discovery_approvals", []) if a["candidate_id"] == candidate_id), None)
             if approval is None or approval["revision"] != revision or approval.get("invalidated"):
                 return
+            # The provider has already fenced this source before requesting
+            # durable invalidation. Remove its latest value immediately so a
+            # delayed event or a persistence retry cannot expose it through
+            # the external-observation read model.
+            self._external_observations.revoke(
+                provider_id, f"{provider_id}/discovery-{candidate_id}"
+            )
             approval["invalidated"] = True
             config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
             self._lifecycle.config_repository.save(config)
@@ -491,7 +498,7 @@ class PhosApplicationService:
             raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
         action, provider_id, candidate_id = (request.get(k) for k in ("action", "provider_id", "candidate_id"))
         revision = request.get("revision")
-        if action not in {"edit", "approve", "reject", "revoke"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
+        if action not in {"edit", "approve", "reject", "revoke", "delete"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
             raise ApplicationError("invalid_request", "Invalid discovery request.")
         if action == "revoke":
             with self._mqtt_review_lock:
@@ -528,6 +535,9 @@ class PhosApplicationService:
                 if action == "reject":
                     provider.reject_discovery_candidate(candidate_id, revision)
                     return {"status": "rejected"}
+                if action == "delete":
+                    provider.delete_discovery_candidate(candidate_id, revision)
+                    return {"status": "deleted", "activation": "inactive"}
                 if action == "edit":
                     edit = request.get("edit")
                     if not isinstance(edit, dict) or set(edit) != {"mapping", "display_name"} or not isinstance(edit["mapping"], dict):
@@ -586,6 +596,8 @@ class PhosApplicationService:
         except ValueError as error:
             if str(error) in {"stale_revision", "candidate_not_found"}:
                 raise ApplicationError(str(error), "Candidate changed or is unavailable.", status=409) from error
+            if str(error) == "candidate_approved":
+                raise ApplicationError("candidate_approved", "Revoke approval before deleting this candidate.", status=409) from error
             raise
 
     def _validate_discovery_mapping(self, provider_id, mapping, candidate_id):

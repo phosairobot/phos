@@ -664,7 +664,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         try:
             operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision", "provider_token")}
             requested_action = operation["action"]
-            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke"}:
+            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete"}:
                 raise ApplicationError("invalid_request", "Invalid discovery action.")
             if requested_action in {"edit", "approve", "save_approve"}:
                 if "mapping" in request.form:
