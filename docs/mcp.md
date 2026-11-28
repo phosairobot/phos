@@ -653,6 +653,17 @@ includes current `robot`, `presence`, and `attention` sections. The current
 context establishes whether a reading is currently available or stale; history
 does not turn an unavailable sensor into a current one.
 
+`external_observations` is a backward-compatible list of current measurements
+from authorized external physical sources. Each item has `source_id`,
+`provider` (`id` and protocol-neutral `type`), optional `device_id`, `entity_id`,
+`display_name`, and `zone`, plus `quantity`, `value`, `unit`, `status`,
+`available`, `fresh`, `age_seconds`, `received_at`, optional `observed_at`,
+`provenance`, and `authorization`. MQTT topics, credentials, and raw packets
+are never returned. A stale or unavailable item has `value: null`; an unapproved,
+revoked, removed, or retired source is omitted. These are distinct external
+sources, not automatically equivalent devices or independent physical evidence;
+PHOS performs no fusion, averaging, room assignment, or distributed history.
+
 Use `phos_get_physical_assessment` before treating retained measurements as
 continuous evidence, especially after an interruption. It reports current
 source availability/freshness, historical-window evidence validity, and—when a

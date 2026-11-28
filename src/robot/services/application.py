@@ -49,6 +49,7 @@ from robot.config import ConfigurationError, RuntimeConfig
 from robot.lifecycle import changed_fields
 from robot.admin_access import RecoveryState
 from robot.services.physical_context import SemanticPhysicalContextService
+from robot.services.external_physical import ExternalPhysicalObservationService
 from robot.services.physical_assessment import PhysicalContextAssessmentService
 from robot.services.semantic_events import SemanticEvent, SemanticEventPublisher, SemanticSubscription
 from robot.services.temporal_history import TemporalHistoryService
@@ -58,6 +59,7 @@ from robot.ui.state import FaceExpression
 from robot.ui.skins import (SkinRepository, appearance_snapshot, apply_appearance_snapshot,
                             appearance_semantically_matches, available_appearance_snapshot,
                             validate_appearance_snapshot)
+from robot.physical import PHYSICAL_OBSERVATION, PhysicalObservation
 
 logger = logging.getLogger(__name__)
 
@@ -504,6 +506,7 @@ class PhosApplicationService:
                     self._lifecycle.config_repository.save(config)
                 except (ConfigurationError, OSError) as error:
                     raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
+            self._external_observations.revoke(provider_id, f"{provider_id}/discovery-{candidate_id}")
             provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id), None)
             if provider is not None:
                 try:
@@ -604,6 +607,7 @@ class PhosApplicationService:
         self._mcp_manager = None
         self._admin_recovery = RecoveryState(clock=clock)
         self._physical_context = SemanticPhysicalContextService()
+        self._external_observations = ExternalPhysicalObservationService(clock=clock)
         self._semantic_events = SemanticEventPublisher()
         history = getattr(runtime, "_temporal_history", None)
         if history is None:
@@ -619,6 +623,7 @@ class PhosApplicationService:
         self._lock = RLock()
         self._mqtt_review_lock = RLock()
         self._unsubscribers = [
+            self._core.events.subscribe(PHYSICAL_OBSERVATION, self._on_physical_observation),
             self._core.events.subscribe(STATE_CHANGED, lambda event: self._emit("robot_state_changed", event.data)),
             self._core.events.subscribe(STATE_CHANGED, self._on_robot_state_changed),
             self._core.events.subscribe(PRESENCE_CHANGED, lambda event: self._emit("presence_changed", event.data)),
@@ -676,7 +681,12 @@ class PhosApplicationService:
 
     def get_physical_assessment(self) -> dict:
         """Read-only temporal evidence assessment; does not poll or retain data."""
-        return self._physical_assessment.assess(self.sensors())
+        assessment = self._physical_assessment.assess(self.sensors())
+        assessment["external_observations"] = {
+            "sources": self._external_observations.document(self._external_source_state),
+            "evidence_limitations": "Current external observations are distinct sources, not retained history or independent physical evidence.",
+        }
+        return assessment
 
     def subscribe(self, listener: Callable[[dict], None]) -> Callable[[], None]:
         with self._lock:
@@ -876,9 +886,28 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
+        external = self._external_observations.document(self._external_source_state)
+        logger.debug("PHOS MCP physical context external_observations=%d", len(external))
         return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
                                             presence=self.presence(), attention=self.attention(),
-                                            observed_expression=self.observed_expression()).document()
+                                            observed_expression=self.observed_expression(),
+                                            external_observations=external).document()
+
+    def _on_physical_observation(self, event: Event) -> None:
+        observation = event.data.get("observation")
+        if not isinstance(observation, PhysicalObservation):
+            return
+        # Native snapshots remain their established context fields.
+        if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
+            logger.debug("PHOS external observation event provider=%s source=%s status=%s",
+                         observation.provider_id, observation.source_id, observation.status.value)
+            self._external_observations.accept(observation)
+
+    def _external_source_state(self, observation: PhysicalObservation) -> dict | None:
+        for provider in getattr(self._runtime, "_mqtt_providers", ()):
+            if provider.provider_id == observation.provider_id:
+                return provider.external_observation_state(observation.source_id)
+        return None
 
     def touch(self) -> dict:
         reader = getattr(self._runtime, "touch_status", None)

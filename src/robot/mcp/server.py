@@ -28,7 +28,7 @@ MCP_TOOL_NAMES = frozenset({
     "phos_wake", "phos_signal_user", "phos_query_measurements", "phos_list_physical_transitions", "phos_get_visible_objects", "phos_set_state", "phos_get_physical_assessment",
 })
 MCP_RESOURCE_URIS = frozenset({"phos://status", "phos://physical-context", "phos://physical-context/assessment", "phos://environment", "phos://vision/snapshot"})
-PHYSICAL_CONTEXT_TOOL_DESCRIPTION = "Get PHOS's current semantic physical context, including available environmental, air-quality, motion, presence, and attention information. Use this tool to answer questions about what PHOS currently perceives. This tool does not establish historical continuity, measurement trends, or sufficient temporal evidence for longitudinal analysis. For evidence quality, use phos_get_physical_assessment."
+PHYSICAL_CONTEXT_TOOL_DESCRIPTION = "Get PHOS's current semantic physical context, including available native environmental, air-quality, motion, presence, attention, and authorized external physical observations. External observations are independent sources; use their identity, availability, and freshness fields rather than assuming they are equivalent evidence. This tool does not establish historical continuity, measurement trends, or sufficient temporal evidence for longitudinal analysis. For evidence quality, use phos_get_physical_assessment."
 PHYSICAL_ASSESSMENT_TOOL_DESCRIPTION = "Assess the temporal quality of PHOS's retained physical measurements, including source availability, freshness, sample coverage, observed discontinuities, and post-recovery evidence. Use this tool before interpreting changes over time or determining whether measurements collected after a sensor interruption are suitable for analysis. This tool does not return a current environmental reading as its primary purpose, calculate rising/falling/stable trends, or guarantee physical sensor accuracy. For current perceived conditions, use phos_get_physical_context."
 _SNAPSHOT_TOOL_MIN_INTERVAL_SECONDS = 1.0
 _SNAPSHOT_TOOL_MAX_IDENTITIES = 64
@@ -197,6 +197,7 @@ class McpSemanticAdapter:
             self._record_accepted_activity()
             raise McpToolError(_application_error_message(error)) from None
         except Exception:
+            logger.exception("PHOS MCP tool failed operation=%s", operation)
             raise McpToolError("internal_error: PHOS could not complete the requested operation.") from None
         self._record_accepted_activity()
         return result

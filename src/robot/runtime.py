@@ -1494,6 +1494,7 @@ def build_runtime(
                        object_awareness=object_awareness)
     runtime._temporal_history = temporal_history
     runtime._mqtt_providers = tuple(mqtt_providers)
+    runtime._native_provider_id = native_provider.provider_id
     native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
 
     def accept_physical_observation(event: Event) -> None:

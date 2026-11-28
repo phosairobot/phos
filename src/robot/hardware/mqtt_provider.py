@@ -26,6 +26,7 @@ from robot.physical import (
 
 _MAX_PAYLOAD = 4096
 _MAX_QUEUE = 128
+logger = logging.getLogger(__name__)
 
 
 class _CleanReconnect(Exception):
@@ -137,6 +138,26 @@ class MqttPhysicalProvider:
     @property
     def retired(self):
         return self._retired
+
+    def external_observation_state(self, source_id):
+        """Read-only authorization/freshness state for semantic consumers."""
+        if self._retired or not isinstance(source_id, str):
+            logger.debug("PHOS external source excluded provider=%s source=%s reason=retired_or_invalid", self.provider_id, source_id)
+            return None
+        prefix = self.provider_id + "/"
+        if not source_id.startswith(prefix):
+            logger.debug("PHOS external source excluded provider=%s source=%s reason=provider_mismatch", self.provider_id, source_id)
+            return None
+        source = self._sources.get(source_id[len(prefix):])
+        if source is None:
+            logger.debug("PHOS external source excluded provider=%s source=%s reason=source_missing active_sources=%s",
+                         self.provider_id, source_id, tuple(self._sources))
+            return None
+        mapping = source["mapping"]
+        display_name = next((a.get("display_name") for a in self._approvals.values()
+                             if a.get("mapping", {}).get("id") == mapping.get("id")), None)
+        return {"authorized": True, "provider_type": "mqtt", "availability": source["availability"],
+                "stale_after_seconds": mapping.get("stale_after_seconds"), "display_name": display_name}
 
     @property
     def configuration(self):
@@ -922,9 +943,13 @@ class MqttPhysicalProvider:
                 continue
             if retained:
                 self._retained += 1
+                logger.debug("PHOS MQTT observation rejected provider=%s source=%s reason=retained_measurement",
+                             self.provider_id, mapping["id"])
                 continue
             if source["availability"] == "offline":
                 self._rejected += 1
+                logger.debug("PHOS MQTT observation rejected provider=%s source=%s reason=offline",
+                             self.provider_id, mapping["id"])
                 continue
             try:
                 if mapping["format"] == "json":
@@ -986,8 +1011,12 @@ class MqttPhysicalProvider:
                 if result.accepted:
                     self._accepted += 1
                     source["last"], source["availability"] = self._clock(), "online"
+                    logger.debug("PHOS MQTT observation accepted provider=%s source=%s quantity=%s",
+                                 self.provider_id, mapping["id"], quantity)
                 else:
                     self._rejected += 1
+                    logger.debug("PHOS MQTT observation rejected provider=%s source=%s reason=%s",
+                                 self.provider_id, mapping["id"], result.reason)
             except (KeyError, ValueError, TypeError, OverflowError, RecursionError):
                 self._rejected += 1
 

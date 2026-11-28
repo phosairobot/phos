@@ -593,6 +593,8 @@ def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
     from robot.ui import MemoryEyeDisplay
     from robot.web.app import create_app
     from tests.test_web import authorize, FormParser
+    from robot.mcp.server import create_mcp_server
+    from robot.services import AgentAccess, AgentApplicationService, AgentProfile
 
     async def exercise():
         server = broker_module.Broker({'listeners': {'default': {'type': 'tcp', 'bind': '127.0.0.1:0'}},
@@ -614,6 +616,7 @@ def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
         try:
             browser = await asyncio.to_thread(authorize, app)
             provider = runtime._mqtt_providers[0]
+            mcp = create_mcp_server(AgentApplicationService(runtime._application_service, AgentAccess.for_profile(AgentProfile.STANDARD)))
             await eventually(lambda: provider.snapshot().available)
             native_before = runtime._application_service.get_physical_context()['environment']['temperature_c']
             async with aiomqtt.Client('127.0.0.1', port=port) as publisher:
@@ -621,6 +624,7 @@ def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
                 await eventually(lambda: len(provider.discovery_candidates()) == 1)
                 candidate = provider.discovery_candidates()[0]
                 assert candidate['mapping'] is not None and candidate['diagnostic'] is None
+                assert (await mcp.call_tool('phos_get_physical_context', {})).structured_content['external_observations'] == []
                 page = await asyncio.to_thread(browser.get, '/configuration/mqtt_discovery')
                 html = page.get_data(as_text=True)
                 assert 'PHOS Test Temperature' in html and 'phos-lab/esp32/temperature' in html
@@ -641,7 +645,26 @@ def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
                 reading = next(o for o in observed if o.source_id.endswith(candidate['candidate_id']) and o.values.get('value') == 21.0)
                 assert reading.values == {'quantity': 'temperature_c', 'value': 21.0, 'unit': 'c'}
                 assert reading.device_id == '246f28829d70' and reading.entity_id == 'ESPsensorphos_test_temperature'
+                direct_context = runtime._application_service.get_physical_context()
+                mcp_result = await mcp.call_tool('phos_get_physical_context', {})
+                external = mcp_result.structured_content['external_observations']
+                assert direct_context['external_observations'], 'accepted observation was not retained by the runtime service'
+                assert any(item['value'] == 21.0 and item['device_id'] == '246f28829d70' and item['entity_id'] == 'ESPsensorphos_test_temperature' for item in external), external
                 assert runtime._application_service.get_physical_context()['environment']['temperature_c'] == native_before
+                form['action'] = 'revoke'
+                revoked = await asyncio.to_thread(browser.post, '/configuration/mqtt-discovery/review', data=form,
+                                                   headers={'Accept': 'application/json'})
+                assert revoked.status_code == 200
+                await eventually(lambda: provider.discovery_runtime_status(candidate['candidate_id']) == 'revoked')
+                assert (await mcp.call_tool('phos_get_physical_context', {})).structured_content['external_observations'] == []
+                form['action'] = 'approve'
+                reapproved = await asyncio.to_thread(browser.post, '/configuration/mqtt-discovery/review', data=form,
+                                                      headers={'Accept': 'application/json'})
+                assert reapproved.status_code == 200
+                await eventually(lambda: provider.discovery_runtime_status(candidate['candidate_id']) == 'active')
+                # Reapproval is a new authorization lifecycle: it cannot reveal
+                # the prior 21.0 sample until a new accepted measurement arrives.
+                assert (await mcp.call_tool('phos_get_physical_context', {})).structured_content['external_observations'] == []
                 # An explicitly confirmed edit follows the same saved revision
                 # into approval and reconciles only this existing provider.
                 form['action'] = 'save_approve'
