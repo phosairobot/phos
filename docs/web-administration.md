@@ -1,5 +1,22 @@
 # PHOS web administration user manual
 
+## Navigation
+
+The sidebar groups the current administration surfaces as Dashboard, Status,
+Sensors, Controls, Appearance, Connectivity, Settings, and Agents. Connectivity
+contains Native Controller, MQTT, and MQTT Discovery (which also contains Topic
+Explorer). Settings contains General/Network and the focused runtime/advanced
+settings pages exposed by the current build. Navigation is role-independent;
+individual operations remain protected by the administrator session and CSRF
+checks.
+
+For MQTT, use **Connectivity → MQTT** to configure brokers, test the saved
+connection, and apply live changes. Use **Connectivity → MQTT Discovery** to
+review candidates and run the isolated Topic Explorer. Detailed mapping,
+approval, lifecycle, and security behavior is maintained in the canonical
+[MQTT observations guide](mqtt.md); the [ESPHome over MQTT guide](esphome-mqtt.md)
+is a concrete temperature-sensor walkthrough.
+
 ## Connectivity configuration
 
 **Connectivity** groups physical-provider configuration without changing its

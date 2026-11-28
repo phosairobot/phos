@@ -102,6 +102,8 @@ nav:
           - MCP agent integration: mcp-overview.md
           - Connect your first MCP client: developer-quickstart.md
           - REST API: remote-api.md
+          - MQTT observations: mqtt.md
+          - ESPHome over MQTT: esphome-mqtt.md
           - Web Admin overview: web-admin-overview.md
           - Web Admin manual: web-administration.md
       - Skins:
@@ -133,6 +135,7 @@ nav:
           - API contract notes: api.md
           - Hardware controller protocol: hardware-controller.md
           - MQTT observations: mqtt.md
+          - ESPHome over MQTT: esphome-mqtt.md
           - Display & expressions: visual-system.md
           - Vision pipeline: vision.md
           - Vision model evaluation: vision-model-evaluation.md

@@ -1,10 +1,8 @@
 # PHOS 1.9.0 release candidate
 
-The checked-out commit is tagged `1.9.0` and contains the Physical Context and
-Object Awareness work described here. However, its authoritative package source
-(`robot.__version__`), packaging metadata, Web Admin display, and release test
-currently report `1.8.0`. This page is a release-candidate record, not evidence
-that the package-version discrepancy has been resolved.
+This release-candidate record describes the Physical Context and Object
+Awareness work. `robot.__version__` now reports `1.9.0`; the current checkout
+is untagged, so this page is not evidence of a new publication or release tag.
 
 ## Added
 

@@ -100,13 +100,34 @@ documentation for their respective formats.
 
 Each live source observation goes through the existing physical provider
 validation and Core event bus. Its provider, source, optional device/entity and
-zone identities remain distinct. Existing runtime consumers deliberately bind
-only native observations: **MQTT readings do not appear in existing physical
-context, history, assessment, REST or MCP responses.** They do not change PHOS
-motion, behavior, eyes, speech or signals. Internal consumers may subscribe to
-validated Core events. No second measurement store is introduced.
+zone identities remain distinct. Accepted, authorized MQTT measurements are
+exposed as `external_observations` by `phos_get_physical_context` and as a
+separate source list in physical assessment. They do **not** overwrite native
+environment, air-quality, or motion fields; they do not enter native temporal
+history; and they do not change PHOS motion, behavior, eyes, speech, or signals.
+The read model is bounded, RAM-only, and protocol-neutral. It stores only the
+latest accepted measurement per source, calculates freshness when MCP is read,
+and omits a revoked, removed, retired, or no-longer-authorized source. An active
+subscription is not proof that a measurement has passed validation. See
+[MCP physical context](mcp.md#physical-context-intelligence-v01-agent-composition-contract).
 Provider `capabilities` describe configured mapping quantities, not proof that
 the broker, a device or sensor is currently available.
+
+### External-observation lifecycle
+
+Discovery approval persists the reviewed mapping and authorizes a source; it
+does not manufacture a reading. A subsequent eligible, non-retained measurement
+must reach canonical ingress before it appears in MCP. Source availability and
+measurement freshness are independent: an offline source is presented as
+unavailable, while an otherwise available source becomes stale after its own
+configured `stale_after_seconds` limit. Reapproval starts a new authorization
+lifecycle and cannot reveal a retained value from the previous approval.
+
+The `external_observations` array can therefore be empty while a broker is
+connected: the source may be unapproved, inactive, unavailable, stale, awaiting
+a new eligible measurement, or rejected at canonical ingress. Use the MQTT
+diagnostics and the debug sequence documented below to find the first missing
+stage; do not infer a current condition from a retained broker packet.
 
 ## Broker and security
 
@@ -389,3 +410,36 @@ messages to observation ingress or MCP. Samples stay in bounded process
 memory and are erased when the session stops, expires or disconnects; they are
 not logged or persisted. Stop closes the diagnostic connection without touching
 production subscriptions. Runtime shutdown also cancels the diagnostic task.
+
+## Troubleshooting external observations
+
+Start with **Connectivity → MQTT**: verify the optional MQTT dependency, broker
+address, TLS and authentication settings, and a unique client ID. A duplicate
+client ID, denied topic ACL, unavailable secret, certificate failure, or broker
+network failure can prevent connection without affecting native sensors. Then
+check **MQTT Discovery**: an announcement may be absent or unsupported, and a
+candidate must be reviewed and approved before it can subscribe to measurements.
+
+For an approved source that is absent from MCP, distinguish the following:
+
+1. The source is active but has not received a new eligible measurement.
+2. The device is offline, or its availability topic marks it unavailable.
+3. The only received state is retained; retained measurements are withheld.
+4. The value was malformed, mismatched its mapping, or failed canonical ingress.
+5. The source became stale, was revoked, removed, suspended, or replaced.
+
+At DEBUG level, the relevant bounded diagnostics appear in this logical order:
+
+```text
+PHOS MQTT observation accepted
+PHOS external observation event
+PHOS external observation stored
+PHOS external observation context stored=… exposed=…
+PHOS MCP physical context external_observations=…
+```
+
+Find the first absent stage rather than treating an empty array as proof that
+the broker is disconnected. The exact acceptance/event ordering can vary with
+the runtime scheduler. Do not log credentials or arbitrary payloads. Use an
+authenticated MCP Inspector or another permitted MCP client to read
+`phos_get_physical_context`, then return logging to INFO after diagnosis.

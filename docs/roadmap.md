@@ -15,6 +15,12 @@ native adapter and awaited observation ingress. Optional MQTT ingress is
 implemented as described in [MQTT](mqtt.md). This does not complete the broader
 PI-1–PI-7 source-aware/spatial roadmap or implement ESPHome Native API.
 
+Current development also exposes bounded latest authorized external observations
+through MCP. This is not distributed history, source fusion, a source registry,
+spatial context, or ESPHome Native API support. The recorded real ESPHome-over-
+MQTT check and focused automated broker coverage do not close the remaining
+provider lifecycle or physical-intelligence milestones.
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,

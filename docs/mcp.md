@@ -664,6 +664,40 @@ revoked, removed, or retired source is omitted. These are distinct external
 sources, not automatically equivalent devices or independent physical evidence;
 PHOS performs no fusion, averaging, room assignment, or distributed history.
 
+Illustrative MQTT-backed temperature item (the source ID and timestamps are
+deployment-specific):
+
+```json
+{
+  "source_id": "mqtt-example/office-temperature",
+  "provider": {"id": "mqtt-example", "type": "mqtt"},
+  "device_id": "example-device",
+  "entity_id": "temperature",
+  "display_name": "Office Temperature",
+  "zone": null,
+  "quantity": "temperature_c",
+  "value": 22.0,
+  "unit": "c",
+  "status": "available",
+  "available": true,
+  "fresh": true,
+  "age_seconds": 12.5,
+  "received_at": "2026-11-28T12:00:00+00:00",
+  "observed_at": null,
+  "source_time_reliable": false,
+  "provenance": ["mqtt"],
+  "authorization": "authorized"
+}
+```
+
+Ask for “the temperature reported by the external office sensor”, “which
+physical observations are currently available”, or “show the source and
+freshness of temperature readings”. `phos_query_measurements` is not the tool
+for current external MQTT readings: it queries bounded native numeric history.
+An agent may compare native and external values, but PHOS does not establish
+that they describe the same physical place or fuse them. Any speech request
+remains a separate, permission-checked physical action.
+
 Use `phos_get_physical_assessment` before treating retained measurements as
 continuous evidence, especially after an interruption. It reports current
 source availability/freshness, historical-window evidence validity, and—when a

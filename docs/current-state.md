@@ -44,7 +44,9 @@ to enable the Pi-side serial connection and check advertised capabilities.
 
 ## Current source version
 
-`robot.__version__` and the release test report **`robot.__version__`**. 
+`robot.__version__` reports **1.9.0**. The current working commit is not tagged,
+so this development documentation does not by itself establish a newly published
+release.
 
 ## Transient Overlay System v1
 
@@ -783,3 +785,23 @@ Desired configuration is persisted before reconciliation; connection errors and
 partial application remain visible separately. Discovery trust does not transfer
 across broker security boundaries, and retired ingress is fenced. Details and
 remaining real-broker verification are documented in [MQTT](mqtt.md#broker-administration).
+
+## MQTT external observations through MCP
+
+The current development branch includes a bounded, thread-safe,
+protocol-independent latest-observation read model for accepted non-native
+`PhysicalObservation` events. `phos_get_physical_context` retains its native
+sections and adds `external_observations`; physical assessment reports the same
+sources as distinct current observations, not history or independent evidence.
+Authorization and availability are checked again at read time. Revoked,
+removed, suspended, or retired sources are excluded, and a reapproval cannot
+reveal the old authorization lifecycle’s value.
+
+Automated `aiomqtt`/`amqtt` coverage exercises Discovery approval, live ingress,
+freshness, offline state, revocation, and reapproval fencing. Separately, the
+maintainer reported a production check with a real ESPHome temperature sensor,
+real broker, approved active source, accepted canonical observation, stored
+external observation, and a fresh authorized MCP result. This is distinct from
+the automated broker suite and does not establish every MQTT lifecycle scenario.
+The earlier report of an empty external-observations array has no conclusively
+recorded root cause; it is not presented as resolved by this status note.

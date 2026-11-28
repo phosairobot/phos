@@ -195,9 +195,9 @@ cd ~/phos
 PYTHONPATH=src .venv/bin/python -m robot.main --config config/phos.yaml
 ```
 
-Check that the startup version matches `robot.__version__`  and that the logged configuration path is the file you
-edited. The checked-out commit is tagged `1.9.0`; do not treat that mismatch as
-resolved release metadata. Escape leaves fullscreen; Ctrl+C stops PHOS. Stop
+Check that the startup version matches `robot.__version__` and that the logged configuration path is the file you
+edited. A source version does not by itself establish a published release; check
+the repository's release/tag history when that distinction matters. Escape leaves fullscreen; Ctrl+C stops
 this process before installing/starting the production service below.
 
 When web is enabled, open `http://<PI-LAN-IP>:8080/`, enter `phos`, set a different
