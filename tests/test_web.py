@@ -590,6 +590,24 @@ def test_agents_template_uses_compact_table_and_responsive_cards():
     assert ".agents-table thead{display:none}" in stylesheet
 
 
+def test_admin_brand_tokens_align_with_the_documentation_theme():
+    stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
+
+    for token, value in {
+        "--admin-brand-navy": "#10172f",
+        "--admin-brand-blue": "#1976ff",
+        "--admin-brand-cyan": "#49e7ff",
+        "--admin-brand-violet": "#8b5cf6",
+        "--admin-text": "#eef6ff",
+        "--admin-text-muted": "#a9bbd2",
+    }.items():
+        assert f"{token}: {value};" in stylesheet
+
+    assert ".discovery-row:hover { background: rgb(var(--admin-brand-blue-rgb) / 17%);" in stylesheet
+    assert ".phos-tooltip" in stylesheet and "background: var(--admin-brand-surface)" in stylesheet
+    assert ":focus-visible" in stylesheet and "outline-color: var(--admin-focus)" in stylesheet
+
+
 def test_agents_overlays_use_dialogs_and_unclipped_exclusive_controller():
     root = Path(__file__).parents[1]
     template = (root / "src/robot/web/templates/agents.html").read_text()

@@ -169,3 +169,76 @@ input, select { border-color: #225c9e; background: #04162d; }.notice { border-co
 [data-discovery-form] [data-discovery-binary][hidden], [data-discovery-form] [data-discovery-json][hidden] { display: none; }
 .discovery-row-error { display: block; white-space: normal; color: #ffb5a7; max-width: 18rem; }
 @media (max-width: 680px) { .discovery-row-error { flex: 0 0 100%; max-width: none; } }
+
+/* PHOS brand alignment
+   These semantic values are deliberately shared with docs/assets/css/phos.css.
+   This final cascade changes colour only: the established administration
+   layout, responsive breakpoints, and status semantics remain intact. */
+:root {
+  --admin-brand-navy: #10172f;
+  --admin-brand-navy-light: #151d3a;
+  --admin-brand-navy-deep: #081329;
+  --admin-brand-surface: #0b1730;
+  --admin-brand-surface-soft: #101f3e;
+  --admin-brand-blue: #1976ff;
+  --admin-brand-blue-rgb: 25 118 255;
+  --admin-brand-blue-bright: #42a5ff;
+  --admin-brand-cyan: #49e7ff;
+  --admin-brand-cyan-rgb: 73 231 255;
+  --admin-brand-violet: #8b5cf6;
+  --admin-brand-violet-rgb: 139 92 246;
+  --admin-brand-violet-bright: #a855f7;
+  --admin-text: #eef6ff;
+  --admin-text-muted: #a9bbd2;
+  --admin-text-subtle: #dceeff;
+  --admin-border: rgb(var(--admin-brand-blue-rgb) / 42%);
+  --admin-border-strong: rgb(var(--admin-brand-cyan-rgb) / 58%);
+  --admin-focus: var(--admin-brand-cyan);
+  --admin-action-start: #0f64df;
+  --admin-action-end: var(--admin-brand-cyan);
+  --admin-success: #41cd7d;
+  --admin-warning: #f4ab3d;
+  --admin-danger: #ff6b6b;
+  --admin-danger-surface: #351b38;
+  --admin-shadow: rgb(4 9 21 / 55%);
+  background: var(--admin-brand-navy);
+  color: var(--admin-text);
+}
+
+body { background: radial-gradient(ellipse at 100% 100%, rgb(65 28 105 / 48%) 0%, rgb(48 25 82 / 22%) 30%, transparent 58%), radial-gradient(ellipse at 85% 10%, rgb(27 67 117 / 18%), transparent 48%), linear-gradient(115deg, var(--admin-brand-navy) 0%, #111a35 45%, #101a35 75%, #0c172e 100%); color: var(--admin-text); }
+.admin-shell { border-color: var(--admin-border); background: rgb(8 19 41 / 76%); }
+.sidebar { background: linear-gradient(180deg, rgb(16 23 47 / 96%), rgb(8 19 41 / 98%)); border-color: var(--admin-border); }
+.topbar { background: rgb(8 19 41 / 70%); border-color: var(--admin-border); }
+.brand, .topbar h1, .content > h2, .live-cards dd, .control-card h4, .domain-card strong { color: var(--admin-text); }
+.brand small, .nav-heading, .side-nav a, .nav-group summary, .content > h2 + p, .skin-panel > p, .dashboard-health p, .domain-card span, .agents-header p, .agents-summary, .agent-help, .agent-default-help, .appearance-mode-panel > p, .voice-section header p, .state-effects-options small, .agent-dialog span, small, footer { color: var(--admin-text-muted); }
+.brand-mark, .side-nav a i, .nav-group summary::after, .nav-group summary i, .nav-group-items a i, .eyebrow { color: var(--admin-brand-cyan); }
+.brand-mark { border-color: var(--admin-brand-cyan); box-shadow: 0 0 18px rgb(var(--admin-brand-blue-rgb) / 50%); }
+.side-nav a:hover, .nav-group summary:hover { background: rgb(var(--admin-brand-blue-rgb) / 25%); color: var(--admin-text); }
+.side-nav a[aria-current=page] { border-color: var(--admin-brand-blue-bright); background: linear-gradient(90deg, rgb(var(--admin-brand-blue-rgb) / 58%), rgb(var(--admin-brand-violet-rgb) / 38%)); box-shadow: inset 0 0 14px rgb(var(--admin-brand-blue-rgb) / 32%), 0 0 13px rgb(var(--admin-brand-violet-rgb) / 28%); }
+.nav-group.is-active { border-color: var(--admin-border); background: rgb(var(--admin-brand-blue-rgb) / 12%); }
+.sidebar-account, footer { border-color: var(--admin-border); }
+.sidebar-account a { color: var(--admin-text-subtle); }
+
+.status, fieldset, .account, .skin-panel, .skin-available, .skin-card, .phos-skin-card, .control-card, .live-cards dl, .domain-card, .agents-table-wrap, .agent-row, .voice-section, .live-controls, .state-effects-options label, .appearance-mode-option { border-color: var(--admin-border); background: linear-gradient(145deg, var(--admin-brand-surface-soft), var(--admin-brand-surface)); box-shadow: inset 0 1px rgb(var(--admin-brand-cyan-rgb) / 16%), 0 12px 28px var(--admin-shadow); }
+.live-dashboard { border-color: var(--admin-border-strong); box-shadow: 0 0 0 1px rgb(var(--admin-brand-blue-rgb) / 22%), 0 18px 38px var(--admin-shadow); }
+.section-heading, .agents-table th, .agents-table td, .agent-appearance { border-color: var(--admin-border); }
+.live-cards dt, .skin-metadata dt, .phos-skin-card-metadata dt, .control-current dt, .editor-metadata dt, .agents-table th, .agents-table td::before, .discovery-row td[data-label]::before { color: var(--admin-text-muted); }
+.connection { border-color: var(--admin-border); background: var(--admin-brand-surface); }
+.connection.connected, .status-pulse, .live-success, .control-feedback.success { color: var(--admin-success); border-color: var(--admin-success); }
+.connection.reconnecting, .skin-badge--in-use, .phos-skin-status-icon, .agent-badge-default, .agent-warning, .agent-badge-warning { color: var(--admin-warning); border-color: var(--admin-warning); }
+.connection.disconnected, .live-error, .control-feedback.error, .discovery-row-error, .agent-menu-danger, .agent-delete summary, .iris-color-controls small { color: var(--admin-danger); }
+
+input, select, .yaml-editor { background: var(--admin-brand-navy-deep); border-color: var(--admin-border); color: var(--admin-text); }
+input[type=checkbox] { accent-color: var(--admin-brand-cyan); }
+button, .live-controls button { background: linear-gradient(135deg, var(--admin-action-start), var(--admin-action-end)); border-color: var(--admin-brand-cyan); color: #fff; box-shadow: 0 0 15px rgb(var(--admin-brand-blue-rgb) / 30%); }
+button:hover, .live-controls button:hover { background: linear-gradient(135deg, var(--admin-brand-blue), var(--admin-brand-blue-bright)); }
+.secondary-action, .background-delete, .phos-skin-card-action--secondary, .sidebar-account button, .button-link { border-color: var(--admin-border) !important; color: var(--admin-text-subtle) !important; }
+.danger-action, .skin-delete-icon, .phos-skin-card-delete, .skin-delete .danger-action, .phos-skin-card-delete-confirm .danger-action { background: var(--admin-danger-surface) !important; border-color: var(--admin-danger) !important; color: var(--admin-text) !important; }
+.notice { border-color: var(--admin-border-strong); background: rgb(var(--admin-brand-blue-rgb) / 20%); }
+.error { border-color: var(--admin-danger); background: var(--admin-danger-surface); }
+
+.skin-badge, .phos-skin-card-badge, .agent-badge, .credential-state, .agent-icon-action, .agent-menu > summary, .agents-create > summary, .agent-actions > details > summary { border-color: var(--admin-border); color: var(--admin-text-subtle); background: rgb(var(--admin-brand-blue-rgb) / 28%); }
+.agent-menu-panel, .agents-create[open] > form, .agent-actions > details[open] > form, .agent-dialog, .phos-tooltip, .skin-delete-confirm, .phos-skin-card-delete-confirm { border-color: var(--admin-border); background: var(--admin-brand-surface); color: var(--admin-text); box-shadow: 0 .75rem 1.5rem var(--admin-shadow); }
+.voice-section--stt, .voice-section--tts, .voice-section--audio, .controller-message-scroll th, .discovery-details > td { background: var(--admin-brand-surface); }
+.discovery-row:hover { background: rgb(var(--admin-brand-blue-rgb) / 17%); }
+:focus-visible, .agent-icon-action:focus-visible, .agent-menu > summary:focus-visible, .agents-primary-action:focus-visible, .discovery-tooltip-anchor:focus-visible { outline-color: var(--admin-focus); }
