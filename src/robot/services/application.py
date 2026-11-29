@@ -916,7 +916,8 @@ class PhosApplicationService:
             self._external_observations.accept(observation)
 
     def _external_source_state(self, observation: PhysicalObservation) -> dict | None:
-        for provider in getattr(self._runtime, "_mqtt_providers", ()):
+        for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
+                         *getattr(self._runtime, "_esphome_providers", ())):
             if provider.provider_id == observation.provider_id:
                 return provider.external_observation_state(observation.source_id)
         return None

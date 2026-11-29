@@ -54,8 +54,8 @@ warnings are future technical-maintenance work and do not block 05A.
 - [x] Optional encrypted, read-only, explicitly configured Native API provider
   lifecycle, device identity, bounded entity inventory, state subscription
   infrastructure, reconnection, replacement fencing, and shutdown.
-- [ ] 05B semantic entity mapping, explicit authorization, freshness, and
-  canonical observation ingress.
+- [x] 05B semantic entity mapping, explicit authorization, conservative
+  initial-state withholding, freshness, and canonical observation ingress.
 - [ ] 05C Web Admin configuration and diagnostics workflow.
 - [ ] 05D hardware/operational acceptance and subsequent lifecycle work.
 

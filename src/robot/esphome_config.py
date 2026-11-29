@@ -6,10 +6,17 @@ import ipaddress
 import math
 import re
 
+from robot.physical import MEASUREMENT_UNITS
+
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _REF = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]+)+\Z")
 _KEYS = {"id", "display_name", "enabled", "host", "port", "encryption_key_ref",
-         "timeout_seconds", "retry_initial_seconds", "retry_max_seconds"}
+         "timeout_seconds", "retry_initial_seconds", "retry_max_seconds", "mappings"}
+_MAPPING_KEYS = {"id", "entity_key", "entity_type", "display_name", "quantity", "unit",
+                 "enabled", "stale_after_seconds", "value_map"}
+_BINARY = {"presence": {"present", "absent", "unknown"}, "occupancy": {"occupied", "unoccupied", "unknown"},
+           "motion": {"moving", "stationary", "unknown"}, "contact": {"open", "closed", "unknown"},
+           "proximity": {"near", "far", "unknown"}}
 
 
 def _error() -> None:
@@ -63,6 +70,32 @@ def validate_esphome_settings(enabled: object, devices: object) -> None:
                 _error()
         if device["retry_initial_seconds"] > device["retry_max_seconds"]:
             _error()
+        mappings = device["mappings"]
+        if not isinstance(mappings, list) or len(mappings) > 64:
+            _error()
+        mapping_ids, entity_keys = set(), set()
+        for mapping in mappings:
+            if not isinstance(mapping, dict) or set(mapping) != _MAPPING_KEYS:
+                _error()
+            if (not isinstance(mapping["id"], str) or not _ID.fullmatch(mapping["id"])
+                    or mapping["id"] in mapping_ids or type(mapping["entity_key"]) is not int
+                    or mapping["entity_key"] < 0 or mapping["entity_key"] in entity_keys):
+                _error()
+            mapping_ids.add(mapping["id"]); entity_keys.add(mapping["entity_key"])
+            if mapping["entity_type"] not in {"numeric_sensor", "binary_sensor"} or not _text(mapping["display_name"], 128):
+                _error()
+            if type(mapping["enabled"]) is not bool or type(mapping["stale_after_seconds"]) not in (int, float) or not 1 <= mapping["stale_after_seconds"] <= 86400:
+                _error()
+            quantity, unit = mapping["quantity"], mapping["unit"]
+            if mapping["entity_type"] == "numeric_sensor":
+                if quantity not in MEASUREMENT_UNITS or unit != MEASUREMENT_UNITS[quantity] or mapping["value_map"] is not None:
+                    _error()
+            else:
+                values = _BINARY.get(quantity)
+                if values is None or unit is not None or not isinstance(mapping["value_map"], dict) or not mapping["value_map"]:
+                    _error()
+                if any(not isinstance(key, str) or value not in values for key, value in mapping["value_map"].items()):
+                    _error()
 
 
 def esphome_settings_equal(left: dict | None, right: dict | None) -> bool:

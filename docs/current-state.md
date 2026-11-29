@@ -27,6 +27,14 @@ authorization, and source-aware public history remain deferred. The optional
 encrypted ESPHome Native API foundation is now implemented; see [ESPHome Native
 API](esphome-native-api.md).
 
+ESPHome Native API 05B adds explicit per-entity numeric/binary mappings. Only
+enabled mappings whose entity key and inventory type match can submit a
+canonical observation; they appear as authorized `external_observations` with
+`esphome-native-api` provenance. Subscription callbacks during the conservative
+post-connect initialization window are withheld because the protocol does not
+provide a capture timestamp distinguishing cached initial state from a new
+measurement. Native snapshots and history remain unchanged.
+
 ### Hardware baseline
 
 - Project: PHOS.

@@ -13,7 +13,21 @@ from robot.core import RobotCore
 def device(**changes):
     return {"id": "esphome-room", "display_name": "Room ESPHome", "enabled": True,
             "host": "192.0.2.10", "port": 6053, "encryption_key_ref": "esphome.room_key",
-            "timeout_seconds": 1, "retry_initial_seconds": .1, "retry_max_seconds": .2, **changes}
+            "timeout_seconds": 1, "retry_initial_seconds": .1, "retry_max_seconds": .2,
+            "mappings": [], **changes}
+
+
+def numeric_mapping(**changes):
+    return {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor",
+            "display_name": "Temperature", "quantity": "temperature_c", "unit": "c",
+            "enabled": True, "stale_after_seconds": 30, "value_map": None, **changes}
+
+
+def binary_mapping(**changes):
+    return {"id": "motion", "entity_key": 3, "entity_type": "binary_sensor",
+            "display_name": "Motion", "quantity": "motion", "unit": None,
+            "enabled": True, "stale_after_seconds": 30,
+            "value_map": {"true": "moving", "false": "stationary"}, **changes}
 
 
 async def eventually(condition):
@@ -107,5 +121,39 @@ def test_optional_dependency_failure_is_sanitized_and_isolated(monkeypatch):
         await core.start()
         await eventually(lambda: provider.diagnostics()["last_error"] == "missing_dependency")
         assert core.is_running and provider.snapshot().connection is PhysicalConnection.UNAVAILABLE
+        await core.stop()
+    asyncio.run(exercise())
+
+
+def test_authorized_numeric_and_binary_mappings_use_canonical_ingress_and_revocation():
+    SensorInfo = type("SensorInfo", (), {})
+    BinarySensorInfo = type("BinarySensorInfo", (), {})
+    def sensor(key):
+        item = SensorInfo(); item.key, item.object_id, item.name = key, "sensor", "Sensor"; return item
+    def binary(key):
+        item = BinarySensorInfo(); item.key, item.object_id, item.name = key, "motion", "Motion"; return item
+    class MappedClient(Client):
+        async def list_entities_services(self): return [sensor(1), binary(3)]
+    async def exercise():
+        core, seen, client = RobotCore(), [], MappedClient()
+        provider = ESPHomeNativeAPIProvider(core, device(mappings=[numeric_mapping(), binary_mapping()]),
+            secrets_factory=Secrets, client_factory=lambda *_args: client, initial_state_grace_seconds=0,
+            jitter=lambda _a, _b: 1)
+        register_physical_provider(core, provider)
+        core.events.subscribe(PHYSICAL_OBSERVATION, lambda event: seen.append(event.data["observation"]))
+        await core.start(); await eventually(lambda: provider.snapshot().available)
+        client.states(SimpleNamespace(key=1, state=21.0)); client.states(SimpleNamespace(key=3, state=True))
+        await eventually(lambda: len(seen) == 2)
+        assert [item.values["quantity"] for item in seen] == ["temperature_c", "motion"]
+        assert all(item.provenance == ("esphome-native-api",) for item in seen)
+        first_source = seen[0].source_id
+        assert provider.external_observation_state(first_source)["authorized"]
+        provider.set_mapping_enabled("temperature", False)
+        assert provider.external_observation_state(first_source) is None
+        client.states(SimpleNamespace(key=1, state=22.0)); await asyncio.sleep(.01)
+        assert len(seen) == 2 and provider.diagnostics()["unauthorized"] >= 1
+        provider.set_mapping_enabled("temperature", True)
+        client.states(SimpleNamespace(key=1, state=22.0)); await eventually(lambda: len(seen) == 3)
+        assert seen[-1].source_id != first_source
         await core.stop()
     asyncio.run(exercise())

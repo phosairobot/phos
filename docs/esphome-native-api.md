@@ -31,10 +31,24 @@ esphome:
       timeout_seconds: 10
       retry_initial_seconds: 1
       retry_max_seconds: 30
+      mappings:
+        - id: temperature
+          entity_key: 1
+          entity_type: numeric_sensor
+          display_name: Temperature
+          quantity: temperature_c
+          unit: c
+          enabled: true
+          stale_after_seconds: 60
+          value_map: null
 ```
 
-At most eight explicit devices are supported. Each has a unique PHOS provider
-ID and endpoint; connections require a Noise encryption-key reference. There is
+At most eight explicit devices and 64 mappings per device are supported. Each
+mapping has a stable PHOS ID, a Native API entity key and type, explicit
+authorization (`enabled`), and a freshness timeout. Numeric mappings support
+only canonical numeric quantities/units; binary mappings support only explicit
+presence, occupancy, motion, contact, or proximity values through `value_map`.
+Connections require a Noise encryption-key reference. There is
 no discovery, unencrypted fallback, Home Assistant dependency, or automatic
 authorization based on network presence.
 
