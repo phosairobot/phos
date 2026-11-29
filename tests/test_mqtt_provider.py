@@ -597,6 +597,26 @@ def test_bounded_payload_json_mappings_and_canonical_rejections():
     asyncio.run(exercise())
 
 
+def test_esphome_announcement_subscription_is_opt_in_and_fenced():
+    async def exercise():
+        core, clients, announcements = RobotCore(), [], []
+        settings = broker(sources=[], discovery={"enabled": False, "prefix": "homeassistant", "esphome_announcements": True})
+        provider = MqttPhysicalProvider(core, settings, secrets_factory=lambda: None, base_dir=Path("."),
+                                        client_factory=lambda _: clients.append(FakeClient()) or clients[-1])
+        provider.set_esphome_announcement_handler(lambda *item: announcements.append(item))
+        register_physical_provider(core, provider); await core.start()
+        await eventually(lambda: clients and ("esphome/discover/+", 1) in clients[0].subscriptions)
+        payload = b'{"host":"192.0.2.9","port":6053,"name":"Node"}'
+        await clients[0].queue.put(msg("esphome/discover/node", payload, retained=True))
+        await eventually(lambda: len(announcements) == 1)
+        provider.retire()
+        await clients[0].queue.put(msg("esphome/discover/node", payload))
+        await asyncio.sleep(.01)
+        assert len(announcements) == 1
+        await core.stop()
+    asyncio.run(exercise())
+
+
 def test_missing_dependency_does_not_fail_core(monkeypatch):
     import builtins
 

@@ -56,7 +56,17 @@ warnings are future technical-maintenance work and do not block 05A.
   infrastructure, reconnection, replacement fencing, and shutdown.
 - [x] 05B semantic entity mapping, explicit authorization, conservative
   initial-state withholding, freshness, and canonical observation ingress.
-- [ ] 05C Web Admin configuration and diagnostics workflow.
+- [x] 05C.1 Application Service and Persistence.
+- [x] 05C.2 Secure Credential Management.
+- [ ] 05C.3 Device Discovery and Candidate Registry.
+- [x] 05C.3B MQTT announcement discovery.
+- [x] 05C.3C mDNS discovery.
+- [x] 05C.3D candidate configuration workflow.
+- [x] 05C.4A.1 ESPHome onboarding verification.
+- [x] 05C.4A.2 configured device Web Admin binding.
+- [x] 05C.4A Device Management.
+- [ ] 05C.4 Web Admin Integration.
+- [ ] 05C.5 End-to-End Integration Verification.
 - [ ] 05D hardware/operational acceptance and subsequent lifecycle work.
 
 The 05A provider deliberately exposes no entity values through native context,

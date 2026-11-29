@@ -291,7 +291,7 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
         if 'appearance_activity' in locals():
             appearance_activity.close()
         if application_service is not None:
-            application_service.close()
+            await application_service.aclose()
         if lifecycle is not None:
             lifecycle.clear_application_ready()
         if watcher is not None:

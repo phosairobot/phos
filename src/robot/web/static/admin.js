@@ -831,3 +831,13 @@ if (ttsProvider) {
     });
   });
 })();
+
+// A diagnostic belongs to the exact reviewed endpoint and write-only key.
+(() => {
+  const form = document.querySelector("[data-esphome-onboarding]");
+  if (!form) return;
+  const result = form.nextElementSibling;
+  form.querySelectorAll("input[name='host'], input[name='port'], input[name='encryption_key']").forEach((input) => {
+    input.addEventListener("input", () => { if (result?.getAttribute("role") === "status") result.hidden = true; });
+  });
+})();

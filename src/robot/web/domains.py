@@ -30,6 +30,7 @@ DOMAINS = {
     "controller": {"title": "Native Controller", "description": "Native serial controller configuration, status and bounded diagnostics."},
     "mqtt": {"title": "MQTT", "description": "Optional MQTT observation provider configuration and runtime diagnostics."},
     "mqtt_discovery": {"title": "MQTT Discovery", "description": "Review, authorize and monitor MQTT discovery candidates."},
+    "esphome": {"title": "ESPHome", "description": "Discover and explicitly configure encrypted ESPHome Native API devices."},
     "mcp": {"title": "MCP", "description": "Local MCP listener settings and live runtime status."},
 }
 
@@ -72,6 +73,7 @@ GROUPS["behavior"] = [("behavior", "Eye behavior", ("behavior.",), None)]
 GROUPS["integrations"] = [*GROUPS["security"]]
 GROUPS["mqtt"] = [("mqtt", "MQTT observations", ("mqtt.",), None)]
 GROUPS["mqtt_discovery"] = []
+GROUPS["esphome"] = []
 GROUPS["backgrounds"] = []
 GROUPS["voice"] = [("stt", "Speech-to-text", ("voice.enabled", "voice.stt.provider"), None),
                     ("vosk", "Local / Vosk", ("voice.stt.model_path", "voice.stt.language"), "local"),
@@ -107,6 +109,7 @@ ERROR_DESTINATIONS = {
     "integrations": "integrations",
     "mqtt": "mqtt",
     "mqtt_discovery": "mqtt_discovery",
+    "esphome": "esphome",
 }
 
 

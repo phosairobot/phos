@@ -35,6 +35,44 @@ post-connect initialization window are withheld because the protocol does not
 provide a capture timestamp distinguishing cached initial state from a new
 measurement. Native snapshots and history remain unchanged.
 
+ESPHome 05C.1 adds revision-checked application-service operations for detached
+device, inventory, and mapping status; full secret-free device configuration;
+and mapping create, edit, approve, revoke, and removal actions. Configuration
+is validated and persisted before runtime reconciliation. A reconciliation
+failure is reported as not applied; encryption keys remain references only.
+
+ESPHome 05C.3B adds opt-in forwarding of `esphome/discover/+` MQTT metadata to
+the bounded transient candidate registry. The forwarding callback belongs to the
+live broker provider and is fenced on retirement; announcements remain untrusted
+metadata, not providers, mappings, or observations.
+
+ESPHome 05C.3C adds an administrator-started, bounded (maximum 30-second)
+`_esphomelib._tcp.local.` mDNS metadata scan. It is optional when
+`zeroconf.asyncio` is unavailable, has one fenced session at a time, and its
+browser resources are closed with the application service. Advertisements only
+update the same transient candidate registry; they never connect, configure,
+authorize, or expose a device.
+
+ESPHome 05C.3D adds detached candidate configuration proposals, bounded
+one-shot encrypted connection tests, and revision- and candidate-fenced
+configuration handoff. Tests retrieve only sanitized device metadata and a
+bounded entity inventory, then disconnect without subscribing to state. New
+devices are explicitly disabled and contain no authorized mappings.
+
+ESPHome 05C.4A.1 completes focused backend and route verification for candidate
+onboarding. Diagnostic state is session-bound and invalidated on a new proposal;
+hand-off tests cover secret-write, persistence, and runtime-application failures.
+Credentials are removed only when configuration did not become durable.
+
+ESPHome 05C.4A.2 binds configured-device edit, enable/disable, removal,
+diagnostic testing and write-only key replacement to the existing administrative
+operations. Browser and hardware interaction verification remain deferred.
+
+ESPHome 05C.2 validates write-only Base64 32-byte Noise keys before storage in
+the existing encrypted `SecretsService`. Credential status exposes only the
+reference and configured state. Rotation refreshes only the affected provider;
+deletion is explicit and refused for a reference shared by another device.
+
 ### Hardware baseline
 
 - Project: PHOS.

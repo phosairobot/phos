@@ -357,6 +357,9 @@ class PhosRuntime:
         provider.set_invalidation_handler(lambda provider_id, candidate_id, revision:
             self._application_service.invalidate_mqtt_approval(
                 provider_id, candidate_id, revision, provider=provider))
+        provider.set_esphome_announcement_handler(lambda broker_id, topic, payload, retained:
+            None if provider.retired or provider not in self._mqtt_providers else
+            self._application_service.ingest_esphome_mqtt_announcement(broker_id, topic, payload, retained))
 
     async def _reconcile_mqtt(self, config):
         """Reconcile only MQTT instances in Core's existing behavior registry."""
@@ -489,6 +492,17 @@ class PhosRuntime:
     def apply_esphome(self, config):
         if self._loop is None or not self._started or self._stopping: raise RuntimeError("runtime_unavailable")
         future = asyncio.run_coroutine_threadsafe(self._reconcile_esphome(config), self._loop)
+        try: return future.result(timeout=25)
+        except BaseException: future.cancel(); raise
+
+    def refresh_esphome_credentials(self, config, provider_ids):
+        async def refresh():
+            for provider in self._esphome_providers:
+                if provider.provider_id in provider_ids:
+                    provider.retire()
+            return await self._reconcile_esphome(config)
+        if self._loop is None or not self._started or self._stopping: raise RuntimeError("runtime_unavailable")
+        future = asyncio.run_coroutine_threadsafe(refresh(), self._loop)
         try: return future.result(timeout=25)
         except BaseException: future.cancel(); raise
 

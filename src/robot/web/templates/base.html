@@ -16,13 +16,14 @@
 <a href="{{ url_for('configuration') }}" {% if area is defined and area == 'general' %}aria-current="page"{% endif %}><i>⌂</i>Dashboard</a>
 <a href="{{ url_for('configuration', area='status') }}" {% if area is defined and area == 'status' %}aria-current="page"{% endif %}><i>◎</i>PHOS Status</a>
 <a href="{{ url_for('configuration', area='controls') }}" {% if area is defined and area == 'controls' %}aria-current="page"{% endif %}><i>⌁</i>Controls</a>
-{% set connectivity_active = area is defined and area in ('controller', 'mqtt', 'mqtt_discovery') %}
+{% set connectivity_active = area is defined and area in ('controller', 'mqtt', 'mqtt_discovery', 'esphome') %}
 <details class="nav-group{% if connectivity_active %} is-active{% endif %}"{% if connectivity_active %} open{% endif %}>
 <summary><i>⌁</i>Connectivity</summary>
 <div class="nav-group-items">
 <a href="{{ url_for('configuration', area='controller') }}" {% if area is defined and area == 'controller' %}aria-current="page"{% endif %}><i>⌁</i>Native Controller</a>
 <a href="{{ url_for('configuration', area='mqtt') }}" {% if area is defined and area == 'mqtt' %}aria-current="page"{% endif %}><i>◌</i>MQTT</a>
 <a href="{{ url_for('configuration', area='mqtt_discovery') }}" {% if area is defined and area == 'mqtt_discovery' %}aria-current="page"{% endif %}><i>◇</i>MQTT Discovery</a>
+<a href="{{ url_for('configuration', area='esphome') }}" {% if area is defined and area == 'esphome' %}aria-current="page"{% endif %}><i>◇</i>ESPHome</a>
 </div></details>
 <p class="nav-heading">Advanced</p>
 <a href="{{ url_for('configuration', area='sensors') }}" {% if area is defined and area == 'sensors' %}aria-current="page"{% endif %}><i>◫</i>Sensors</a>

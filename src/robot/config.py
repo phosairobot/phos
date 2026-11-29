@@ -789,6 +789,10 @@ class RuntimeConfig:
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
             document.setdefault("mqtt", {"enabled": False, "brokers": []})
+            if isinstance(document.get("mqtt"), dict):
+                for broker in document["mqtt"].get("brokers", ()):
+                    if isinstance(broker, dict) and isinstance(broker.get("discovery"), dict):
+                        broker["discovery"].setdefault("esphome_announcements", False)
             document.setdefault("esphome", {"enabled": False, "devices": []})
             appearance = document.setdefault("appearance", {"config_file": None})
             if isinstance(appearance, dict):

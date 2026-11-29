@@ -194,8 +194,9 @@ def validate_mqtt_settings(enabled, brokers):
         )
         if (
             not isinstance(discovery, dict)
-            or set(discovery) != {"enabled", "prefix"}
+            or set(discovery) - {"enabled", "prefix", "esphome_announcements"}
             or type(discovery["enabled"]) is not bool
+            or type(discovery.get("esphome_announcements", False)) is not bool
             or not _topic(discovery["prefix"])
             or discovery["prefix"].startswith("$")
             or any(not part for part in discovery["prefix"].split("/"))

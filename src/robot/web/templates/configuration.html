@@ -141,6 +141,8 @@ Your edits on this page have not been saved.</p>
 <p><a href="{{ url_for('system') }}">Open System actions and configuration diagnostics</a></p></section>
 {% elif area == 'mqtt' %}
 {% include 'mqtt_editor.html' %}
+{% elif area == 'esphome' %}
+{% include 'esphome_editor.html' %}
 {% elif area == 'status' %}
 <p class="notice">This operational overview contains semantic state and sensor health summaries. Detailed runtime diagnostics are available in Diagnostics; lifecycle actions have their own System Actions page.</p>
 {% else %}

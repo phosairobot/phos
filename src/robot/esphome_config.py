@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import math
 import re
+import base64
 
 from robot.physical import MEASUREMENT_UNITS
 
@@ -100,3 +101,15 @@ def validate_esphome_settings(enabled: object, devices: object) -> None:
 
 def esphome_settings_equal(left: dict | None, right: dict | None) -> bool:
     return left == right
+
+
+def validate_encryption_key(value: object) -> None:
+    """Validate the 32-byte Base64 Noise PSK without retaining or echoing it."""
+    if not isinstance(value, str) or not value or len(value) > 128:
+        _error()
+    try:
+        decoded = base64.b64decode(value.encode("ascii"), validate=True)
+    except (ValueError, UnicodeEncodeError):
+        _error()
+    if len(decoded) != 32:
+        _error()

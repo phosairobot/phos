@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 from threading import RLock
 import time
+import hashlib
+import hmac
 
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
@@ -728,6 +730,86 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             flash(message, "error")
         return redirect(url_for("configuration", area="mqtt_discovery"))
 
+    @app.post("/configuration/esphome/action")
+    def esphome_action():
+        if application_service is None:
+            abort(503)
+        action = request.form.get("action", "")
+        try:
+            if action == "manual":
+                application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
+                    "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
+            elif action in {"mdns_start", "mdns_stop", "dismiss"}:
+                payload = {"action": action, "candidate_id": request.form.get("candidate_id")}
+                application_service.esphome_discovery_action(payload)
+            elif action in {"device_enable", "device_disable", "device_remove", "device_edit"}:
+                payload = {"provider_id": request.form.get("provider_id", ""), "revision": request.form.get("revision", ""),
+                           "action": action.removeprefix("device_")}
+                if payload["action"] == "edit":
+                    payload["device"] = {"display_name": request.form.get("display_name", ""),
+                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0"))}
+                result = application_service.esphome_device_action(payload)
+                flash("Configuration saved." if result.get("applied") else "Configuration saved but runtime application is pending.",
+                      "success" if result.get("applied") else "error")
+            elif action == "device_test":
+                result = application_service.esphome_test_connection({"provider_id": request.form.get("provider_id", "")})
+                session["esphome_device_test"] = result
+                flash("Connection test " + ("succeeded." if result.get("ok") else "failed."), "success" if result.get("ok") else "error")
+            elif action == "replace_key":
+                application_service.set_esphome_credential({"provider_id": request.form.get("provider_id", ""),
+                    "revision": request.form.get("revision", ""), "value": request.form.get("encryption_key", "")})
+                flash("Encryption key replaced.")
+            elif action == "mapping_create":
+                mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
+                    "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
+                    "quantity": request.form.get("quantity", ""), "unit": request.form.get("unit") or None,
+                    "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")),
+                    "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
+                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping})
+                flash("Mapping saved for review. It is not authorized.")
+            elif action == "mapping_edit":
+                mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
+                    "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
+                    "quantity": request.form.get("quantity", ""), "unit": request.form.get("unit") or None,
+                    "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")), "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
+                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""), "mapping_id": mapping["id"], "action": "edit", "revision": request.form.get("revision", ""), "mapping": mapping})
+                flash("Mapping updated for review. Authorization was not restored.")
+            elif action == "proposal":
+                proposal = application_service.esphome_candidate_proposal({"candidate_id": request.form.get("candidate_id", "")})
+                session["esphome_proposal"] = proposal
+                session.pop("esphome_test", None); session.pop("esphome_test_context", None)
+            elif action in {"test", "save"}:
+                proposal = session.get("esphome_proposal")
+                if not isinstance(proposal, dict):
+                    raise ApplicationError("proposal_missing", "Review the candidate again before testing or saving.", status=409)
+                device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
+                key = request.form.get("encryption_key", "")
+                if action == "test":
+                    result = application_service.esphome_test_connection({"device": device, "encryption_key": key,
+                        "advertised_identity": proposal.get("advertised_identity")})
+                    session["esphome_test"] = result
+                    # One-way marker only: plaintext credentials never enter session state.
+                    context = device["host"] + ":" + str(device["port"]) + "\0" + key + "\0" + str(session.get("sid", ""))
+                    session["esphome_test_context"] = hmac.new(
+                        app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key,
+                        context.encode(), hashlib.sha256).hexdigest()
+                    session["esphome_proposal"] = dict(proposal, device=device)
+                    flash("Connection test " + ("succeeded." if result.get("ok") else "failed."), "success" if result.get("ok") else "error")
+                else:
+                    result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
+                        "candidate_last_seen": proposal["candidate_last_seen"], "device": device, "encryption_key": key,
+                        "revision": request.form.get("revision", "")})
+                    session.pop("esphome_proposal", None); session.pop("esphome_test", None); session.pop("esphome_test_context", None)
+                    flash("ESPHome device was saved disabled with no authorized entities.")
+            else:
+                raise ApplicationError("invalid_action", "ESPHome action is unsupported.")
+            flash("ESPHome action completed.")
+        except (ApplicationError, ValueError) as error:
+            flash(getattr(error, "message", "ESPHome request is invalid."), "error")
+        return redirect(url_for("configuration", area="esphome"))
+
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
     def runtime_configuration(section):
         area = f"runtime_{section.replace('-', '_')}"
@@ -942,6 +1024,20 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 controller_status = {"state": "unavailable"}
         admin_network = None
         mqtt_candidates, mqtt_diagnostics = [], []
+        esphome_devices, esphome_candidates = {"enabled": False, "devices": []}, {"session": {"state": "idle"}, "candidates": []}
+        esphome_mapping_options = {"numeric": {}, "binary": {}}
+        if area == "esphome" and application_service is not None:
+            try:
+                esphome_devices, esphome_candidates = application_service.esphome_devices(), application_service.esphome_candidates()
+                esphome_mapping_options = application_service.esphome_mapping_options()
+            except (ApplicationError, AttributeError):
+                pass
+        esphome_summary = {"configured": len(esphome_devices.get("devices", ())),
+                            "connected": sum(1 for item in esphome_devices.get("devices", ())
+                                             if (item.get("diagnostics") or {}).get("connection") == "connected"),
+                            "candidates": len(esphome_candidates.get("candidates", ())),
+                            "authorized": sum(1 for item in esphome_devices.get("devices", ())
+                                              for mapping in item.get("mappings", ()) if mapping.get("enabled"))}
         if area == "mqtt_discovery" and application_service is not None:
             try:
                 mqtt_candidates = application_service.mqtt_discovery_candidates()
@@ -1003,6 +1099,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
+                               esphome_devices=esphome_devices, esphome_candidates=esphome_candidates,
+                               esphome_summary=esphome_summary,
+                               esphome_mapping_options=esphome_mapping_options,
+                               esphome_proposal=session.get("esphome_proposal"), esphome_test=session.get("esphome_test"),
+                               esphome_device_test=session.pop("esphome_device_test", None),
+                               esphome_quantities=sorted(MEASUREMENT_UNITS), esphome_units=MEASUREMENT_UNITS,
                                mqtt_new_broker=new_broker(), mqtt_broker_view=broker_view,
                                iris_resolver=IrisColorResolver), status
 

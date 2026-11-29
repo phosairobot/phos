@@ -1,4 +1,5 @@
 import asyncio
+import base64
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -6,6 +7,7 @@ import pytest
 
 from robot.config import ConfigurationError, RuntimeConfig, load_document
 from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+from robot.esphome_config import validate_encryption_key
 from robot.physical import PHYSICAL_OBSERVATION, PhysicalConnection, register_physical_provider
 from robot.core import RobotCore
 
@@ -64,6 +66,38 @@ def test_config_defaults_and_validation():
         invalid = load_document(); invalid["esphome"] = {"enabled": True, "devices": [device(**change)]}
         with pytest.raises(ConfigurationError, match="esphome: invalid"):
             RuntimeConfig.from_dict(invalid, base_dir=Path("."), check_paths=False)
+
+
+def test_noise_encryption_key_validation_is_strict_and_non_echoing():
+    validate_encryption_key(base64.b64encode(b"x" * 32).decode())
+    for value in ("", "not base64", base64.b64encode(b"x" * 31).decode(), "x" * 129):
+        with pytest.raises(ConfigurationError, match="esphome: invalid") as error:
+            validate_encryption_key(value)
+        if value:
+            assert value not in str(error.value)
+
+
+def test_one_shot_encrypted_diagnostic_returns_sanitized_inventory_and_closes():
+    async def exercise():
+        client = Client()
+        key = base64.b64encode(b"x" * 32).decode()
+        result = await ESPHomeNativeAPIProvider.test_connection(
+            device(), key, client_factory=lambda _settings, supplied: client if supplied == key else None)
+        assert result["ok"] and result["device"]["mac_address"] == "aa:bb"
+        assert result["inventory"][0]["object_id"] == "temperature"
+        assert client.disconnected and client.states is None
+    asyncio.run(exercise())
+
+
+def test_one_shot_diagnostic_timeout_and_failure_are_sanitized():
+    class Slow(Client):
+        async def connect(self, *, login):
+            await asyncio.sleep(.2)
+    async def exercise():
+        key = base64.b64encode(b"x" * 32).decode()
+        result = await ESPHomeNativeAPIProvider.test_connection(device(), key, client_factory=lambda *_: Slow(), timeout_seconds=.1)
+        assert result == {"ok": False, "error": "timeout"}
+    asyncio.run(exercise())
 
 
 def test_encrypted_inventory_subscription_and_no_observations():

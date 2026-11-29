@@ -49,10 +49,48 @@ authorization (`enabled`), and a freshness timeout. Numeric mappings support
 only canonical numeric quantities/units; binary mappings support only explicit
 presence, occupancy, motion, contact, or proximity values through `value_map`.
 Connections require a Noise encryption-key reference. There is
-no discovery, unencrypted fallback, Home Assistant dependency, or automatic
-authorization based on network presence.
+no unencrypted fallback, Home Assistant dependency, or automatic authorization
+based on network presence.
 
 ## Lifecycle and inventory
+
+Configured MQTT brokers can optionally enable `mqtt.discovery.esphome_announcements`.
+That adds only the bounded `esphome/discover/+` subscription and forwards valid
+announcement metadata into the transient ESPHome candidate registry with broker
+provenance. Retained announcements are metadata only; they never connect,
+authorize, configure, or create a physical observation.
+
+An administrator can also start a single bounded mDNS scan for
+`_esphomelib._tcp.local.` through the application lifecycle transport. The scan
+uses the optional `zeroconf.asyncio` dependency when present, stops after at
+most 30 seconds (or earlier on request), and reports an unavailable dependency
+with a sanitized status. mDNS and MQTT records share the same bounded candidate
+registry and are correlated only by a supplied stable device identity; hostname
+or address alone never joins records across discovery transports. This metadata
+does not alter configured endpoints or establish Native API connections.
+
+## Candidate handoff and diagnostics
+
+Administrative clients can request a detached proposal for a current candidate.
+It contains the candidate and advertised identity, provenance, a generated provider
+ID and managed secret reference, plus a disabled device configuration with no
+mappings. The administrator must review the endpoint and provide a write-only
+Noise key. A proposal neither stores a secret nor opens a connection.
+
+The explicit connection test makes one bounded encrypted Native API connection,
+retrieves sanitized device information and at most 256 entity descriptions, then
+disconnects. It does not subscribe to state or create observations. A configured
+device may use its existing secret reference; a proposal or manual endpoint uses
+the supplied transient key. The reported identity is protocol-reported metadata,
+not cryptographic hardware attestation; advertised and authenticated identities
+are returned separately and disagreements are explicit.
+
+Configuration handoff requires an unchanged candidate `last_seen` value and the
+normal configuration revision. It writes a dedicated key then persists through
+the existing configuration/reconciliation path, with the device disabled and no
+authorized mappings. Failed persistence or reconciliation is reported as failed;
+PHOS makes a best-effort removal of the newly-created dedicated secret, after
+which the administrator can correct the failure and retry.
 
 Each device is registered through the existing physical-provider lifecycle and
 connects independently. The provider authenticates an encrypted Native API

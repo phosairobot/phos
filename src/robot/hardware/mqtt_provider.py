@@ -103,6 +103,7 @@ class MqttPhysicalProvider:
             if approval.get("invalidated")
         }
         self._invalidation_handler = None
+        self._esphome_announcement_handler = None
         self._invalidation_failures = set()
         self._invalidation_retry_after = {}
         self._runtime_status = {
@@ -291,6 +292,9 @@ class MqttPhysicalProvider:
     def set_invalidation_handler(self, handler):
         self._invalidation_handler = handler
 
+    def set_esphome_announcement_handler(self, handler):
+        self._esphome_announcement_handler = handler
+
     def discovery_runtime_info(self, candidate_id):
         source = self._sources.get("discovery-" + candidate_id)
         freshness = "unknown"
@@ -457,6 +461,8 @@ class MqttPhysicalProvider:
                 for component in ("sensor", "binary_sensor", "device")
                 for suffix in ("+", "+/+")
             )
+        if self._discovery.get("esphome_announcements", False):
+            desired.add("esphome/discover/+")
         current = set(self._active_topics)
         for topic in sorted(desired - current):
             result = await client.subscribe(topic, qos=self._settings["qos"])
@@ -785,6 +791,8 @@ class MqttPhysicalProvider:
                         for component in ("sensor", "binary_sensor", "device"):
                             topics.add(f"{prefix}/{component}/+/config")
                             topics.add(f"{prefix}/{component}/+/+/config")
+                    if self._discovery.get("esphome_announcements", False):
+                        topics.add("esphome/discover/+")
                     for topic in sorted(topics):
                         result = await client.subscribe(
                             topic, qos=self._settings["qos"]
@@ -920,6 +928,14 @@ class MqttPhysicalProvider:
             message.payload,
             bool(message.retain),
         )
+        if (self._discovery.get("esphome_announcements", False)
+                and topic.startswith("esphome/discover/") and topic.count("/") == 2):
+            if self._esphome_announcement_handler is not None:
+                try:
+                    self._esphome_announcement_handler(self.provider_id, topic, payload, retained)
+                except Exception:
+                    logger.debug("ESPHome MQTT announcement rejected provider=%s", self.provider_id)
+            return
         discovery_prefix = self._discovery["prefix"] + "/"
         discovery_tail = (
             topic[len(discovery_prefix) :].split("/")

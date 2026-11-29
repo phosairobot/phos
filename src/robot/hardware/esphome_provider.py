@@ -13,6 +13,7 @@ from robot.physical import (ObservationKind, ObservationStatus, PhysicalConnecti
                             PhysicalObservation, PhysicalProviderError, PhysicalProviderStatus)
 
 _MAX_ENTITIES = 256
+_DIAGNOSTIC_TIMEOUT = 10
 logger = logging.getLogger(__name__)
 
 
@@ -114,6 +115,41 @@ class ESPHomeNativeAPIProvider:
     def _device_entry(self, info):
         names = ("name", "friendly_name", "mac_address", "model", "manufacturer")
         return {name: value for name in names if (value := self._safe_value(getattr(info, name, None))) is not None}
+
+    @classmethod
+    async def test_connection(cls, settings, encryption_key, *, client_factory=None, timeout_seconds=_DIAGNOSTIC_TIMEOUT):
+        """One encrypted, non-subscribing diagnostic connection.
+
+        This deliberately does not instantiate a provider or state callback.
+        """
+        from robot.esphome_config import validate_encryption_key
+        validate_encryption_key(encryption_key)
+        if type(timeout_seconds) not in (int, float) or not .1 <= timeout_seconds <= _DIAGNOSTIC_TIMEOUT:
+            raise ValueError("invalid_timeout")
+        client = None
+        try:
+            if client_factory:
+                client = client_factory(settings, encryption_key)
+            else:
+                try:
+                    from aioesphomeapi import APIClient
+                except ImportError as error:
+                    raise RuntimeError("missing_dependency") from error
+                client = APIClient(settings["host"], settings["port"], noise_psk=encryption_key)
+            await asyncio.wait_for(client.connect(login=True), timeout_seconds)
+            info = await asyncio.wait_for(client.device_info(), timeout_seconds)
+            entities = await asyncio.wait_for(client.list_entities_services(), timeout_seconds)
+            helper = object.__new__(cls)
+            return {"ok": True, "device": helper._device_entry(info),
+                    "inventory": [helper._inventory_entry(item) for item in list(entities)[:_MAX_ENTITIES]]}
+        except asyncio.TimeoutError:
+            return {"ok": False, "error": "timeout"}
+        except Exception as error:
+            code = str(error) if str(error) in {"missing_dependency"} else "connection_failed"
+            return {"ok": False, "error": code}
+        finally:
+            if client is not None:
+                await cls._disconnect(None, client)
 
     def _mapping(self, key):
         mapping = next((item for item in self._settings["mappings"] if item["entity_key"] == key and item["enabled"]), None)
