@@ -49,6 +49,19 @@ Baseline traceability for the accepted MQTT scope: Git
 aiomqtt 2.5.1; amqtt 0.12.2; MCP 2.3.0. The recorded dependency deprecation
 warnings are future technical-maintenance work and do not block 05A.
 
+### ESPHome Native API foundation — 05A complete
+
+- [x] Optional encrypted, read-only, explicitly configured Native API provider
+  lifecycle, device identity, bounded entity inventory, state subscription
+  infrastructure, reconnection, replacement fencing, and shutdown.
+- [ ] 05B semantic entity mapping, explicit authorization, freshness, and
+  canonical observation ingress.
+- [ ] 05C Web Admin configuration and diagnostics workflow.
+- [ ] 05D hardware/operational acceptance and subsequent lifecycle work.
+
+The 05A provider deliberately exposes no entity values through native context,
+measurement history, or MCP. See [ESPHome Native API](esphome-native-api.md).
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,

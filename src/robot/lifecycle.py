@@ -58,7 +58,7 @@ HARDWARE_CONTROLLER_RELOADABLE = frozenset({
     "hardware_controller.reconnect.delay_seconds", "hardware_controller.heartbeat.interval_seconds",
     "hardware_controller.heartbeat.timeout_seconds",
 })
-RELOADABLE = frozenset({"mqtt.enabled", "mqtt.brokers", "logging.level", "display.iris_color", "display.eye_shape", "display.base_visual_source", "display.environment_overlays_enabled", *PREVIEW_RELOADABLE, *IMU_MOTION_RELOADABLE,
+RELOADABLE = frozenset({"mqtt.enabled", "mqtt.brokers", "esphome.enabled", "esphome.devices", "logging.level", "display.iris_color", "display.eye_shape", "display.base_visual_source", "display.environment_overlays_enabled", *PREVIEW_RELOADABLE, *IMU_MOTION_RELOADABLE,
                         "display.backgrounds.enabled", "display.backgrounds.idle", "display.backgrounds.listening",
                         "display.backgrounds.thinking", "display.backgrounds.speaking", "display.backgrounds.sleeping",
                         "display.backgrounds.error", "display.eye_safe_layer.enabled", "display.eye_safe_layer.mode", "display.state_effects.enabled", "display.state_effects.preset", "display.state_effects.palette", "display.state_effects.reduce_motion", *IMU_BEHAVIOR_RELOADABLE, *LED_RING_RELOADABLE, *ENVIRONMENTAL_BEHAVIOR_RELOADABLE, *HARDWARE_CONTROLLER_RELOADABLE})
@@ -104,6 +104,7 @@ class LifecycleService:
         self._apply_environmental_behavior = None
         self._apply_hardware_controller = None
         self._apply_mqtt = None
+        self._apply_esphome = None
         self._apply_backgrounds = None
         self._apply_eye_safe_layer = None
         self._apply_state_effects = None
@@ -160,6 +161,9 @@ class LifecycleService:
 
     def register_mqtt_applier(self, applier):
         with self._lock: self._apply_mqtt = applier
+
+    def register_esphome_applier(self, applier):
+        with self._lock: self._apply_esphome = applier
 
     def _record_mqtt_application(self, candidate, result):
         self.active["mqtt"] = deepcopy(result["active"])
@@ -660,6 +664,20 @@ class LifecycleService:
                                 "error": "Some MQTT provider changes failed; retry Apply MQTT."}
                     saved = self.config_repository.load().to_dict()
                     applied.extend(["mqtt.enabled", "mqtt.brokers"])
+                if self.active["esphome"] != saved["esphome"]:
+                    if self._apply_esphome is None:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "ESPHome runtime is unavailable; retry after PHOS is running."}
+                    try:
+                        esphome_result = self._apply_esphome(config)
+                    except Exception:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "ESPHome configuration application failed; retry reload."}
+                    if not esphome_result["ok"]:
+                        return {"ok": False, **self._snapshot(saved), "applied": applied,
+                                "error": "Some ESPHome provider changes failed; retry reload."}
+                    self.active["esphome"] = deepcopy(esphome_result["active"])
+                    applied.extend(["esphome.enabled", "esphome.devices"])
                 if self.active["logging"]["level"] != saved["logging"]["level"]:
                     self._set_log_level(saved["logging"]["level"])
                     self.active["logging"]["level"] = saved["logging"]["level"]

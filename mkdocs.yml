@@ -136,6 +136,7 @@ nav:
           - Hardware controller protocol: hardware-controller.md
           - MQTT observations: mqtt.md
           - ESPHome over MQTT: esphome-mqtt.md
+          - ESPHome Native API foundation: esphome-native-api.md
           - Display & expressions: visual-system.md
           - Vision pipeline: vision.md
           - Vision model evaluation: vision-model-evaluation.md

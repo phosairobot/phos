@@ -22,8 +22,10 @@ See the [provider implementation and limits](architecture/physical-provider-inte
 Optional MQTT observation ingress is implemented; see [MQTT](mqtt.md). MQTT
 sources remain isolated from native context and history: authorized current
 values are exposed separately as MCP `external_observations`, not merged into
-native snapshots or retained history. Direct ESPHome Native API and source-aware
-public history remain deferred.
+native snapshots or retained history. Direct ESPHome Native API entity mapping,
+authorization, and source-aware public history remain deferred. The optional
+encrypted ESPHome Native API foundation is now implemented; see [ESPHome Native
+API](esphome-native-api.md).
 
 ### Hardware baseline
 

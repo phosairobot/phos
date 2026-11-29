@@ -448,3 +448,23 @@ TLS, discovery namespace or clock trust changes. A new broker cannot import
 another broker's approvals. Only explicit review against a current announcement
 can authorize those mappings again. Retired callbacks cannot deliver queued
 observations or write invalidations into a replacement's configuration.
+
+## ADR-029 — ESPHome Native API foundation is encrypted, read-only inventory
+
+**Status:** Accepted for milestone 05A.
+
+ESPHome Native API devices are optional explicit `PhysicalProvider` instances
+using `aioesphomeapi` only when its optional dependency is installed. Each
+provider requires a Noise encryption-key reference resolved through
+`SecretsService`; no unencrypted fallback, discovery, Home Assistant dependency,
+or control/service API is permitted. The existing provider lifecycle owns
+activation, bounded reconnect, replacement, retirement, and shutdown.
+
+05A retrieves sanitized device identity and a bounded entity-description
+inventory, and registers state callbacks solely to establish a safe future
+subscription boundary. State frames—including initial snapshots—are not
+measurements in this milestone: they do not enter canonical ingress, native
+snapshots, temporal history, external MCP observations, or any public
+provider-specific tool. Explicit semantic entity mapping and authorization are
+the separate 05B acceptance boundary. This preserves MQTT/native isolation and
+prevents connectivity from becoming source authorization.

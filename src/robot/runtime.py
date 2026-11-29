@@ -126,6 +126,10 @@ class PhosRuntime:
         self._mqtt_generation = 1
         self._mqtt_applying = False
         self._mqtt_errors = {}
+        self._esphome_reconcile_lock = asyncio.Lock()
+        self._esphome_providers = ()
+        self._esphome_generation = 1
+        self._esphome_errors = {}
         self._object_awareness_lock = asyncio.Lock()
         self._object_awareness_tasks = set()
         self._stt_enabled = bool(config.voice_enabled) if config else bool(voice_session)
@@ -448,6 +452,45 @@ class PhosRuntime:
         except BaseException:
             future.cancel()
             raise
+
+    async def _reconcile_esphome(self, config):
+        """Reconcile explicit ESPHome providers without disturbing MQTT/native."""
+        from robot.esphome_config import esphome_settings_equal
+        from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+        from robot.physical import PhysicalProviderBehavior
+        from robot.secrets import SecretsService
+        desired = config.to_dict()["esphome"]
+        async with self._esphome_reconcile_lock:
+            if self._stopping or not self._started: raise RuntimeError("runtime_stopping")
+            self._esphome_errors = {}
+            wanted = {d["id"]: d for d in desired["devices"] if d["enabled"]} if desired["enabled"] else {}
+            for provider in tuple(self._esphome_providers):
+                if not provider.retired and esphome_settings_equal(provider.configuration, wanted.get(provider.provider_id)):
+                    continue
+                provider.retire()
+                behavior = self.core.behaviors.get("physical-provider:" + provider.provider_id)
+                try: await self.core.behaviors.retire_provider(behavior)
+                except Exception: self._esphome_errors[provider.provider_id] = "provider_stop_failed"; continue
+                self._esphome_providers = tuple(p for p in self._esphome_providers if p is not provider)
+            for identifier, device in wanted.items():
+                if any(p.provider_id == identifier for p in self._esphome_providers): continue
+                self._esphome_generation += 1
+                provider = ESPHomeNativeAPIProvider(self.core, device,
+                    secrets_factory=lambda: self._secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets"),
+                    generation=self._esphome_generation)
+                behavior = PhysicalProviderBehavior(self.core, provider)
+                self._esphome_providers = (*self._esphome_providers, provider)
+                try: await self.core.behaviors.activate_provider(behavior)
+                except Exception:
+                    provider.retire(); self._esphome_providers = tuple(p for p in self._esphome_providers if p is not provider)
+                    self._esphome_errors[identifier] = "provider_start_failed"
+            return {"ok": not self._esphome_errors, "active": deepcopy(desired), "errors": dict(self._esphome_errors)}
+
+    def apply_esphome(self, config):
+        if self._loop is None or not self._started or self._stopping: raise RuntimeError("runtime_unavailable")
+        future = asyncio.run_coroutine_threadsafe(self._reconcile_esphome(config), self._loop)
+        try: return future.result(timeout=25)
+        except BaseException: future.cancel(); raise
 
     def apply_hardware_controller(self, config: RuntimeConfig) -> None:
         """Hand validated connection changes to the one running controller service."""
@@ -1076,6 +1119,9 @@ class PhosRuntime:
         async with self._mqtt_reconcile_lock:
             for provider in self._mqtt_providers:
                 provider.retire()
+        async with self._esphome_reconcile_lock:
+            for provider in self._esphome_providers:
+                provider.retire()
         freshness_task = self._sensor_freshness_task
         if freshness_task is not None and not freshness_task.done():
             freshness_task.cancel()
@@ -1407,6 +1453,16 @@ def build_runtime(
             policy = ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
                                       broker.get("max_clock_skew_seconds", 300))
             register_physical_provider(core, provider, clock_policy=policy)
+    esphome_providers = []
+    if config.esphome_enabled:
+        from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+        def esphome_secret_store():
+            return secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets")
+        for device in config.esphome_devices:
+            if not device["enabled"]: continue
+            provider = ESPHomeNativeAPIProvider(core, device, secrets_factory=esphome_secret_store)
+            esphome_providers.append(provider)
+            register_physical_provider(core, provider)
     # Provider lifecycle may yield during activation. Start rendering after
     # those boundaries so its first frame sees completed Core startup.
     core.add_behavior(eye_render_loop)
@@ -1499,6 +1555,7 @@ def build_runtime(
                        object_awareness=object_awareness)
     runtime._temporal_history = temporal_history
     runtime._mqtt_providers = tuple(mqtt_providers)
+    runtime._esphome_providers = tuple(esphome_providers)
     runtime._native_provider_id = native_provider.provider_id
     native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
 

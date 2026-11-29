@@ -220,6 +220,9 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
             mqtt_applier = getattr(runtime, "apply_mqtt", None)
             if callable(mqtt_applier):
                 lifecycle.register_mqtt_applier(mqtt_applier)
+            esphome_applier = getattr(runtime, "apply_esphome", None)
+            if callable(esphome_applier):
+                lifecycle.register_esphome_applier(esphome_applier)
             lifecycle.register_appearance_applier(runtime.apply_appearance)
             backgrounds_applier = getattr(runtime, "apply_backgrounds", None)
             if backgrounds_applier is not None:
