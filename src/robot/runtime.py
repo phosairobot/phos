@@ -66,6 +66,25 @@ from robot.services.temporal_history import TemporalHistoryService
 logger = logging.getLogger(__name__)
 
 
+def _esphome_authorization_only(current, replacement):
+    """Whether a provider can retain its session while mapping approval changes."""
+    if not isinstance(current, dict) or not isinstance(replacement, dict):
+        return False
+    current_mappings, replacement_mappings = current.get("mappings"), replacement.get("mappings")
+    if not isinstance(current_mappings, list) or not isinstance(replacement_mappings, list):
+        return False
+    if {key: value for key, value in current.items() if key != "mappings"} != {key: value for key, value in replacement.items() if key != "mappings"}:
+        return False
+    if {item.get("id") for item in current_mappings} != {item.get("id") for item in replacement_mappings}:
+        return False
+    previous = {item["id"]: item for item in current_mappings}
+    for item in replacement_mappings:
+        before = previous[item["id"]]
+        if {key: value for key, value in before.items() if key != "enabled"} != {key: value for key, value in item.items() if key != "enabled"}:
+            return False
+    return True
+
+
 class PhosRuntime:
     """Own application lifecycle without embedding Vision or UI implementation."""
 
@@ -468,7 +487,12 @@ class PhosRuntime:
             self._esphome_errors = {}
             wanted = {d["id"]: d for d in desired["devices"] if d["enabled"]} if desired["enabled"] else {}
             for provider in tuple(self._esphome_providers):
-                if not provider.retired and esphome_settings_equal(provider.configuration, wanted.get(provider.provider_id)):
+                replacement = wanted.get(provider.provider_id)
+                if not provider.retired and esphome_settings_equal(provider.configuration, replacement):
+                    continue
+                if not provider.retired and _esphome_authorization_only(provider.configuration, replacement):
+                    for mapping in replacement["mappings"]:
+                        provider.set_mapping_enabled(mapping["id"], mapping["enabled"])
                     continue
                 provider.retire()
                 behavior = self.core.behaviors.get("physical-provider:" + provider.provider_id)

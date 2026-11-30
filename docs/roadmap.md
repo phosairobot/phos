@@ -65,9 +65,36 @@ warnings are future technical-maintenance work and do not block 05A.
 - [x] 05C.4A.1 ESPHome onboarding verification.
 - [x] 05C.4A.2 configured device Web Admin binding.
 - [x] 05C.4A Device Management.
+- [x] 05C.4B.1 Entity Inventory and Semantic Mapping Editor: focused Web Admin
+  and application-service acceptance covers mapping forms, immutable mapping
+  identity, revision/validation failures, and authorized accepted-observation
+  display through the shared physical-context projection.
+- [x] 05C.4B.2a Authorization lifecycle acceptance.
+- [x] 05C.4B.2b Web Admin authorization controls.
+- [x] 05C.4B.2c Integrated Web Admin, application-service, provider, and
+  authorized-context acceptance with deterministic Native API transport mocks.
+- [x] 05C.4B.2 Entity Authorization.
+- [x] 05C.4B Entity Mapping and Authorization.
+- [ ] 05C.4C Shared-credential rotation confirmation in Web Admin; responsive
+  layout and interaction refinements.
+- [x] 05C.4C.1 ESPHome UX layout and responsive server-rendered integration.
+- [x] 05C.4C.2 ESPHome dynamic read-only updates and interaction refinement.
+- [ ] 05C.4C.3 Shared-Credential Rotation Confirmation and UX Acceptance:
+  server-side confirmation and focused rendering are implemented; dynamic
+  observation, authorization and candidate DOM refresh still need acceptance.
+- [ ] 05C.4D Authorization Read-Path Optimization: remove per-observation
+  configuration repository reads from the physical-context authorization fence
+  without weakening fail-closed lifecycle behavior.
 - [ ] 05C.4 Web Admin Integration.
-- [ ] 05C.5 End-to-End Integration Verification.
-- [ ] 05D hardware/operational acceptance and subsequent lifecycle work.
+- [ ] 05C.5 End-to-End Integration Verification: actual browser JavaScript
+  execution; independent numeric and binary form interactions; remaining
+  configured-device route error coverage; production lifecycle reconciliation;
+  actual MQTT-broker ESPHome announcement discovery; and authorization/stale-
+  observation lifecycle acceptance.
+- [ ] 05D hardware/operational acceptance and subsequent lifecycle work: real
+  ESPHome Native API hardware verification, encrypted connection and credential
+  rotation, real mDNS discovery, reconnection and MQTT coexistence, and full
+  regression acceptance.
 
 The 05A provider deliberately exposes no entity values through native context,
 measurement history, or MCP. See [ESPHome Native API](esphome-native-api.md).

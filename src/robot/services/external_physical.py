@@ -41,6 +41,14 @@ class ExternalPhysicalObservationService:
         with self._lock:
             self._items.pop((provider_id, source_id), None)
 
+    def revoke_mapping(self, provider_id: str, mapping_id: str) -> None:
+        """Fence every authorization generation for one ESPHome mapping."""
+        prefix = f"{provider_id}/{mapping_id}/"
+        with self._lock:
+            for key, observation in tuple(self._items.items()):
+                if key[0] == provider_id and observation.source_id.startswith(prefix):
+                    self._items.pop(key, None)
+
     def document(self, active_source: Callable[[PhysicalObservation], dict | None]) -> list[dict]:
         """Return only currently authorized sources; stale state is query-time."""
         now = self._clock()

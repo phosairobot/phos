@@ -68,6 +68,50 @@ ESPHome 05C.4A.2 binds configured-device edit, enable/disable, removal,
 diagnostic testing and write-only key replacement to the existing administrative
 operations. Browser and hardware interaction verification remain deferred.
 
+ESPHome 05C.4B is complete. 05C.4B.1 adds the entity inventory and semantic mapping editor
+uses the existing authorized physical-context projection to display only fresh,
+available accepted observations for the exact ESPHome provider, mapping source,
+and entity identity. Stale, unavailable, awaiting, unmapped, and unauthorized
+states never present a previous value as current. Targeted acceptance covers
+numeric and binary form handling, immutable mapping identity, revision and
+semantic-validation failures, lifecycle authorization fencing, and detached
+read-model data. 05C.4B.2 adds per-entity approval, revocation and reapproval
+through the existing Web Admin route and application-service boundary. Its
+focused integrated acceptance uses the deterministic Native API client mock to
+verify persistence, in-place provider authorization updates, independent mapped
+entities, authorized-context projection, revocation, obsolete-callback fencing,
+and reapproval requiring a new eligible observation. Browser automation and
+real ESPHome hardware acceptance remain deferred.
+
+Deferred acceptance remains explicit: 05C.4C covers shared-credential rotation
+confirmation and responsive interaction refinement; 05C.5 covers real browser
+JavaScript, independent form interaction, remaining route errors, production
+lifecycle reconciliation, MQTT announcement discovery, and authorization/stale
+lifecycle acceptance. 05D covers real encrypted Native API hardware, credential
+rotation, mDNS, reconnection/MQTT coexistence, and full-regression acceptance.
+
+ESPHome 05C.4C.1 adds a responsive server-rendered device inventory layout:
+operational device summaries, expandable entity sections, progressive
+client-side search and status filters, wrapping action groups, and narrow-screen
+form layout. These controls do not poll or change configuration. Server-rendered
+coverage verifies their hooks and preserves the existing operations; real browser
+interaction and viewport acceptance remain deferred to 05C.5 and 05C.4C.2.
+
+ESPHome 05C.4C.2 adds an authenticated, sanitized read-only Web Admin status
+endpoint and a bounded five-second single-flight page poll. It pauses while the
+page is hidden, resumes when visible, stops on authentication failure, and
+updates only status-specific DOM text. Forms, revision fields, expanded sections,
+search/filter state, and credential inputs are not replaced or serialized;
+dirty forms retain their original revision for backend conflict handling. Browser
+execution and viewport acceptance remain deferred.
+
+ESPHome 05C.4C.3 adds shared-credential impact disclosure and confirmation.
+The credential form lists the current affected configured devices without
+exposing a credential value. The application service recomputes the affected
+provider scope at mutation time and rejects a missing or changed confirmation
+scope before secret storage. Browser interaction and real encrypted-device
+credential-rotation acceptance remain deferred.
+
 ESPHome 05C.2 validates write-only Base64 32-byte Noise keys before storage in
 the existing encrypted `SecretsService`. Credential status exposes only the
 reference and configured state. Rotation refreshes only the affected provider;

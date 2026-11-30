@@ -756,9 +756,24 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 session["esphome_device_test"] = result
                 flash("Connection test " + ("succeeded." if result.get("ok") else "failed."), "success" if result.get("ok") else "error")
             elif action == "replace_key":
-                application_service.set_esphome_credential({"provider_id": request.form.get("provider_id", ""),
-                    "revision": request.form.get("revision", ""), "value": request.form.get("encryption_key", "")})
+                payload = {"provider_id": request.form.get("provider_id", ""),
+                    "revision": request.form.get("revision", ""), "value": request.form.get("encryption_key", "")}
+                if request.form.get("confirmed_scope"):
+                    if request.form.get("confirm") != "yes":
+                        raise ApplicationError("confirmation_required", "Confirm every affected device before replacing this credential.")
+                    payload["confirmed_scope"] = request.form.get("confirmed_scope")
+                application_service.set_esphome_credential(payload)
                 flash("Encryption key replaced.")
+            elif action in {"mapping_approve", "mapping_reapprove", "mapping_revoke"}:
+                if action == "mapping_revoke" and request.form.get("confirm") != "yes":
+                    raise ApplicationError("confirmation_required", "Confirm revocation before continuing.")
+                operation = {"mapping_approve": "approve", "mapping_reapprove": "reapprove", "mapping_revoke": "revoke"}[action]
+                result = application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": request.form.get("mapping_id", ""), "revision": request.form.get("revision", ""), "action": operation})
+                if result.get("applied"):
+                    flash("Mapping authorization " + ("revoked." if operation == "revoke" else "applied."), "success")
+                else:
+                    flash("Configuration was saved but runtime authorization is pending.", "error")
             elif action == "mapping_create":
                 mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
                     "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
@@ -809,6 +824,34 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         except (ApplicationError, ValueError) as error:
             flash(getattr(error, "message", "ESPHome request is invalid."), "error")
         return redirect(url_for("configuration", area="esphome"))
+
+    @app.get("/configuration/esphome/status")
+    def esphome_status():
+        if application_service is None:
+            return jsonify({"error": {"code": "service_unavailable", "message": "ESPHome status is unavailable."}}), 503
+        try:
+            devices = application_service.esphome_devices()
+            candidates = application_service.esphome_candidates()
+        except ApplicationError as error:
+            return jsonify(error.document()), error.status
+        view = []
+        for device in devices.get("devices", ()):
+            diagnostics = device.get("diagnostics") or {}
+            view.append({"id": device.get("id"), "enabled": device.get("enabled"),
+                         "connection": diagnostics.get("connection", "unavailable"),
+                         "inventory_count": len(device.get("inventory", ())),
+                         "authorized_count": sum(1 for item in device.get("mappings", ()) if item.get("enabled")),
+                         "mappings": [{key: mapping.get(key) for key in ("id", "authorization", "observation")}
+                                      for mapping in device.get("mappings", ())]})
+        return jsonify({"summary": {"configured": len(view),
+                                     "connected": sum(item["connection"] == "connected" for item in view),
+                                     "candidates": len(candidates.get("candidates", ())),
+                                     "authorized": sum(item["authorized_count"] for item in view)},
+                        "revision": config.revision(config.read()),
+                        "discovery": {"state": candidates.get("session", {}).get("state", "unavailable"),
+                                      "error": candidates.get("session", {}).get("error")},
+                        "candidates": [{key: candidate.get(key) for key in ("candidate_id", "display_name", "host", "port", "mechanism", "last_seen")}
+                                       for candidate in candidates.get("candidates", ())], "devices": view})
 
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
     def runtime_configuration(section):
@@ -1026,10 +1069,13 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         mqtt_candidates, mqtt_diagnostics = [], []
         esphome_devices, esphome_candidates = {"enabled": False, "devices": []}, {"session": {"state": "idle"}, "candidates": []}
         esphome_mapping_options = {"numeric": {}, "binary": {}}
+        esphome_credential_impacts = {}
         if area == "esphome" and application_service is not None:
             try:
                 esphome_devices, esphome_candidates = application_service.esphome_devices(), application_service.esphome_candidates()
                 esphome_mapping_options = application_service.esphome_mapping_options()
+                for item in esphome_devices.get("devices", ()):
+                    esphome_credential_impacts[item["id"]] = application_service.esphome_credential_impact(item["id"])
             except (ApplicationError, AttributeError):
                 pass
         esphome_summary = {"configured": len(esphome_devices.get("devices", ())),
@@ -1102,6 +1148,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                esphome_devices=esphome_devices, esphome_candidates=esphome_candidates,
                                esphome_summary=esphome_summary,
                                esphome_mapping_options=esphome_mapping_options,
+                               esphome_credential_impacts=esphome_credential_impacts,
                                esphome_proposal=session.get("esphome_proposal"), esphome_test=session.get("esphome_test"),
                                esphome_device_test=session.pop("esphome_device_test", None),
                                esphome_quantities=sorted(MEASUREMENT_UNITS), esphome_units=MEASUREMENT_UNITS,

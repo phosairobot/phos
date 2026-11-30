@@ -1,13 +1,13 @@
-<section class="status">
+<section class="status esphome-overview">
 <h3>ESPHome Native API</h3>
-<p>Configured: {{ esphome_summary.configured }} · Connected: {{ esphome_summary.connected }} · Candidates: {{ esphome_summary.candidates }} · Authorized entities: {{ esphome_summary.authorized }}</p>
+<p data-esphome-summary>Configured: {{ esphome_summary.configured }} · Connected: {{ esphome_summary.connected }} · Candidates: {{ esphome_summary.candidates }} · Authorized entities: {{ esphome_summary.authorized }}</p><p data-esphome-live-status role="status" aria-live="polite"></p>
 <p>MQTT announcement discovery is disabled by default and is configured per broker in <a href="{{ url_for('configuration', area='mqtt') }}">Connectivity → MQTT</a>.</p>
 </section>
 <script type="application/json" data-esphome-numeric-options>{{ esphome_mapping_options.numeric | tojson }}</script>
 <script type="application/json" data-esphome-binary-options>{{ esphome_mapping_options.binary | tojson }}</script>
-<section class="status">
+<section class="status esphome-discovery">
 <h3>Discovery</h3>
-<p>mDNS status: {{ esphome_candidates.session.state | default('unavailable') }}{% if esphome_candidates.session.error %} — {{ esphome_candidates.session.error | replace('_', ' ') }}{% endif %}</p>
+<p data-esphome-discovery-status>mDNS status: {{ esphome_candidates.session.state | default('unavailable') }}{% if esphome_candidates.session.error %} — {{ esphome_candidates.session.error | replace('_', ' ') }}{% endif %}</p>
 <form method="post" action="{{ url_for('esphome_action') }}">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <button name="action" value="mdns_start">Start mDNS discovery</button>
@@ -24,7 +24,7 @@
 <button name="action" value="manual">Add manual candidate</button>
 </form>
 </section>
-<section class="status">
+<section class="status esphome-candidates">
 <h3>Discovered candidates</h3>
 <table>
 <thead>
@@ -36,7 +36,7 @@
 <th>Actions</th>
 </tr>
 </thead>
-<tbody>{% for candidate in esphome_candidates.candidates %}<tr>
+<tbody>{% for candidate in esphome_candidates.candidates %}<tr data-esphome-candidate data-candidate-id="{{ candidate.candidate_id }}">
 <td>{{ candidate.display_name or 'Unnamed device' }}</td>
 <td>{{ candidate.host }}:{{ candidate.port }}</td>
 <td>{{ candidate.mechanism }}</td>
@@ -80,9 +80,12 @@
 <button name="action" value="test">Test connection</button>
 <button name="action" value="save">Save disabled device</button>
 </form>{% if esphome_test %}<p role="status">{{ 'Connection successful.' if esphome_test.ok else 'Connection failed: ' ~ esphome_test.error | replace('_', ' ') }}{% if esphome_test.ok %} Authenticated identity: {{ esphome_test.identity.authenticated or 'Not reported' }}. Identity match: {{ esphome_test.identity.matches_advertised if esphome_test.identity.matches_advertised is not none else 'Not comparable' }}. Entities: {{ esphome_test.inventory | length }}.{% endif %}</p>{% endif %}</section>{% endif %}
-<section class="status">
-<h3>Configured devices</h3>{% for device in esphome_devices.devices %}<details>
-<summary>{{ device.display_name }} — {{ device.host }}:{{ device.port }}</summary>
+<section class="status esphome-devices" data-esphome-devices>
+<div class="esphome-section-heading"><div><h3>Configured devices</h3><p>Review connection, entity and authorization state without opening every device.</p></div><label class="esphome-search">Search devices and entities <input type="search" data-esphome-search placeholder="Name, host or entity"></label></div>
+<div class="esphome-filters" role="group" aria-label="Filter configured ESPHome devices"><button type="button" data-esphome-filter="all" aria-pressed="true">All</button><button type="button" data-esphome-filter="connected" aria-pressed="false">Connected</button><button type="button" data-esphome-filter="disconnected" aria-pressed="false">Disconnected</button><button type="button" data-esphome-filter="disabled" aria-pressed="false">Disabled</button><button type="button" data-esphome-filter="attention" aria-pressed="false">Needs attention</button></div>
+<output class="esphome-filter-empty" data-esphome-filter-empty hidden>No configured devices match this filter.</output>
+{% for device in esphome_devices.devices %}{% set connection = device.diagnostics.connection if device.diagnostics else 'unavailable' %}{% set pending = device.mappings | selectattr('authorization', 'equalto', 'pending_reconciliation') | list | length %}<details class="esphome-device" data-esphome-device data-esphome-connection="{{ connection }}" data-esphome-enabled="{{ 'true' if device.enabled else 'false' }}" data-esphome-attention="{{ 'true' if pending or connection != 'connected' else 'false' }}">
+<summary><span class="esphome-device-title">{{ device.display_name }}</span><span class="esphome-device-badges"><span data-esphome-connection>{{ connection }}</span><span data-esphome-enabled>{{ 'enabled' if device.enabled else 'disabled' }}</span><span data-esphome-inventory>{{ device.inventory | length }} entities</span><span data-esphome-authorized>{{ device.mappings | selectattr('enabled') | list | length }} authorized</span>{% if pending %}<span>attention</span>{% endif %}</span></summary>
 <dl>
 <dt>Enabled</dt>
 <dd>{{ 'Yes' if device.enabled else 'No' }}</dd>
@@ -95,7 +98,7 @@
 <dt>Authorized entities</dt>
 <dd>{{ device.mappings | selectattr('enabled') | list | length }}</dd>
 </dl>
-<form method="post" action="{{ url_for('esphome_action') }}">
+<form method="post" action="{{ url_for('esphome_action') }}" class="esphome-device-form">
 <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
 <input type="hidden" name="revision" value="{{ revision }}">
 <input type="hidden" name="provider_id" value="{{ device.id }}">
@@ -108,35 +111,69 @@
 </label>
 <label>Replace encryption key <input name="encryption_key" type="password" autocomplete="new-password">
 </label>
+{% set impact = esphome_credential_impacts.get(device.id) %}{% if impact and impact.count > 1 %}<p data-esphome-credential-impact><strong>Shared credential:</strong> replacement affects {{ impact.count }} devices: {{ impact.devices | map(attribute='display_name') | join(', ') }}. Connections may briefly reconnect.</p><input type="hidden" name="confirmed_scope" value="{{ impact.scope }}"><label><input name="confirm" type="checkbox" value="yes" required> Confirm every affected device</label>{% endif %}
 </div>
-<button name="action" value="device_edit">Edit</button>
+<div class="esphome-actions"><button name="action" value="device_edit">Edit</button>
 <button name="action" value="device_enable">Enable</button>
 <button name="action" value="device_disable">Disable</button>
 <button name="action" value="device_test">Test connection</button>
 <button name="action" value="replace_key">Replace key</button>
-<button name="action" value="device_remove" onclick="return confirm('Remove this device? Its credential is preserved.')">Remove</button>
+<button name="action" value="device_remove" class="secondary-action" onclick="return confirm('Remove this device? Its credential is preserved.')">Remove</button></div>
 </form>{% if esphome_device_test %}<p role="status">{{ 'Connection successful.' if esphome_device_test.ok else 'Connection failed.' }}</p>{% endif %}
-<details data-esphome-entities>
+<details data-esphome-entities class="esphome-entities">
 <summary>Entities ({{ device.inventory | length }})</summary>
 {% for entity in device.inventory %}
-<article data-esphome-entity data-entity-key="{{ entity.key }}">
+<article class="esphome-entity" data-esphome-entity data-entity-key="{{ entity.key }}">
 <strong>{{ entity.name or entity.object_id or 'Unnamed entity' }}</strong>
 <p>Key {{ entity.key }} · {{ entity.entity_type }} · {{ entity.device_class or 'No class' }} · {{ entity.unit_of_measurement or 'No unit' }}</p>
-{% if entity.entity_type in ('SensorInfo', 'BinarySensorInfo') %}
+{% if entity.entity_type in ('SensorInfo', 'Sensor', 'BinarySensorInfo', 'BinarySensor') %}
 {% set existing = device.mappings | selectattr('entity_key', 'equalto', entity.key) | list %}
+{% set mapping = existing[0] if existing else none %}
+{% if mapping and mapping.enabled %}
+{% set observation = mapping.observation | default(none) %}
+{% if observation and observation.authorization == 'authorized' and observation.status == 'available' and observation.available and observation.fresh %}
+<p data-esphome-observation="available" data-esphome-mapping-status="{{ mapping.id }}">Observation: <strong>{{ observation.value }}</strong>{% if observation.unit %} {{ observation.unit }}{% endif %} · {{ observation.status }}{% if observation.age_seconds is not none %} · age {{ '%.1f' | format(observation.age_seconds) }} s{% endif %}</p>
+{% elif observation %}
+<p data-esphome-observation="{{ observation.status }}" data-esphome-mapping-status="{{ mapping.id }}">Observation {{ observation.status | replace('_', ' ') }}.</p>
+{% else %}
+<p data-esphome-observation="awaiting" data-esphome-mapping-status="{{ mapping.id }}">Awaiting accepted observation.</p>
+{% endif %}
+{% elif mapping %}
+<p data-esphome-observation="unauthorized" data-esphome-mapping-status="{{ mapping.id }}">Mapping is not authorized; no physical observation is displayed.</p>
+{% else %}
+<p data-esphome-observation="unmapped">No mapping configured; inventory only.</p>
+{% endif %}
+{% if mapping %}
+{% set authorization = mapping.authorization | default('authorized' if mapping.enabled else 'unauthorized') %}
+<p data-esphome-authorization="{{ authorization }}" data-esphome-mapping-authorization="{{ mapping.id }}">Authorization: {{ authorization | replace('_', ' ') }}.</p>
+{% if authorization == 'authorized' %}
+<form method="post" action="{{ url_for('esphome_action') }}" data-esphome-authorization-form>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><label><input name="confirm" type="checkbox" value="yes" required> Confirm revocation</label><button name="action" value="mapping_revoke" class="secondary-action">Revoke authorization</button>
+</form>
+{% elif authorization == 'pending_reconciliation' %}
+<p data-esphome-authorization-pending>Authorization is pending runtime reconciliation; no observation is available.</p>
+{% elif mapping.authorization_eligible | default(false) %}
+<form method="post" action="{{ url_for('esphome_action') }}" data-esphome-authorization-form>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><button name="action" value="{{ 'mapping_reapprove' if authorization == 'revoked' else 'mapping_approve' }}">{{ 'Reapprove' if authorization == 'revoked' else 'Approve' }} authorization</button>
+</form>
+<p>Authorized AI agents can read accepted physical observations after a new eligible observation arrives.</p>
+{% else %}
+<p data-esphome-authorization-ineligible>Authorization requires a connected device and matching authenticated inventory. Revocation remains available for currently authorized mappings.</p>
+{% endif %}
+{% endif %}
 <form method="post" action="{{ url_for('esphome_action') }}" data-esphome-mapping-form>
-<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="entity_key" value="{{ entity.key }}"><input type="hidden" name="entity_type" value="{{ 'binary_sensor' if entity.entity_type == 'BinarySensorInfo' else 'numeric_sensor' }}">
-{% set mapping = existing[0] if existing else none %}<label>Name <input name="mapping_name" value="{{ mapping.display_name if mapping else entity.name or entity.object_id }}" required>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="entity_key" value="{{ entity.key }}"><input type="hidden" name="entity_type" value="{{ 'binary_sensor' if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') else 'numeric_sensor' }}">
+<label>Name <input name="mapping_name" value="{{ mapping.display_name if mapping else entity.name or entity.object_id }}" required>
 </label>
 <label>ID <input name="mapping_id" value="{{ mapping.id if mapping else 'entity-' ~ entity.key }}" readonly required>
 </label>
-<label>Quantity <select name="quantity" {{ 'data-esphome-numeric-quantity' if entity.entity_type != 'BinarySensorInfo' else '' }}>{% for quantity in (esphome_mapping_options.binary.keys() if entity.entity_type == 'BinarySensorInfo' else esphome_mapping_options.numeric.keys()) %}<option value="{{ quantity }}" {{ 'selected' if mapping and mapping.quantity == quantity else '' }}>{{ quantity }}</option>{% endfor %}</select>
+<label>Quantity <select name="quantity" {{ 'data-esphome-numeric-quantity' if entity.entity_type not in ('BinarySensorInfo', 'BinarySensor') else '' }}>{% for quantity in (esphome_mapping_options.binary.keys() if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') else esphome_mapping_options.numeric.keys()) %}<option value="{{ quantity }}" {{ 'selected' if mapping and mapping.quantity == quantity else '' }}>{{ quantity }}</option>{% endfor %}</select>
 </label>
 <label>Unit <input name="unit" value="{{ mapping.unit if mapping else entity.unit_of_measurement or '' }}">
 </label>
-{% if entity.entity_type != 'BinarySensorInfo' %}<p data-esphome-canonical-unit>Canonical output unit: <output>—</output></p>{% endif %}
+{% if entity.entity_type not in ('BinarySensorInfo', 'BinarySensor') %}<p data-esphome-canonical-unit>Canonical output unit: <output>—</output></p>{% endif %}
 <label>Freshness <input name="stale_after_seconds" type="number" value="{{ mapping.stale_after_seconds if mapping else 120 }}" required>
-</label>{% if entity.entity_type == 'BinarySensorInfo' %}
+</label>{% if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') %}
 {% set values = mapping.value_map if mapping and mapping.value_map else {} %}<input type="hidden" name="true_payload" value="true"><input type="hidden" name="false_payload" value="false"><label>True semantic value <select name="true_value" data-esphome-binary-value required><option value="">Select value</option><option value="{{ values.get('true', '') }}" selected>{{ values.get('true', '') }}</option></select></label><label>False semantic value <select name="false_value" data-esphome-binary-value required><option value="">Select value</option><option value="{{ values.get('false', '') }}" selected>{{ values.get('false', '') }}</option></select></label>{% endif %}<button name="action" value="{{ 'mapping_edit' if mapping else 'mapping_create' }}">{{ 'Save edit; authorization is not restored' if mapping else 'Save unauthorised mapping' }}</button>
 </form>
 {% else %}<p data-esphome-inventory-only>Inventory only: unsupported entity type.</p>{% endif %}
@@ -147,4 +184,6 @@
 <script>
 (() => { const node = document.querySelector('[data-esphome-numeric-options]'); if (!node) return; const options = JSON.parse(node.textContent); document.querySelectorAll('[data-esphome-mapping-form]').forEach((form) => { const quantity = form.querySelector('[data-esphome-numeric-quantity]'); const output = form.querySelector('[data-esphome-canonical-unit] output'); if (!quantity || !output) return; const update = () => { output.textContent = options[quantity.value] || '—'; }; quantity.addEventListener('change', update); update(); }); })();
 (() => { const node = document.querySelector('[data-esphome-binary-options]'); if (!node) return; const options = JSON.parse(node.textContent); document.querySelectorAll('[data-esphome-mapping-form]').forEach((form) => { const quantity = form.querySelector('input[name="entity_type"][value="binary_sensor"]') ? form.querySelector('select[name="quantity"]') : null; if (!quantity) return; const selects = form.querySelectorAll('[data-esphome-binary-value]'); const update = () => selects.forEach((select) => { const previous = select.value; select.replaceChildren(new Option('Select value', '')); (options[quantity.value] || []).forEach((value) => select.add(new Option(value, value, false, value === previous))); }); quantity.addEventListener('change', update); update(); }); })();
+(() => { const root = document.querySelector('[data-esphome-devices]'); if (!root) return; const search = root.querySelector('[data-esphome-search]'); const empty = root.querySelector('[data-esphome-filter-empty]'); let filter = 'all'; const apply = () => { const term = (search.value || '').trim().toLowerCase(); let visible = 0; root.querySelectorAll('[data-esphome-device]').forEach((device) => { const text = device.textContent.toLowerCase(); const matchesFilter = filter === 'all' || (filter === 'connected' && device.dataset.esphomeConnection === 'connected') || (filter === 'disconnected' && device.dataset.esphomeConnection !== 'connected') || (filter === 'disabled' && device.dataset.esphomeEnabled === 'false') || (filter === 'attention' && device.dataset.esphomeAttention === 'true'); const matchesTerm = !term || text.includes(term); device.hidden = !(matchesFilter && matchesTerm); if (!device.hidden) { visible += 1; device.querySelectorAll('[data-esphome-entity]').forEach((entity) => { entity.hidden = !term || entity.textContent.toLowerCase().includes(term) ? false : true; }); } }); empty.hidden = visible !== 0; }; search.addEventListener('input', apply); root.querySelectorAll('[data-esphome-filter]').forEach((button) => button.addEventListener('click', () => { filter = button.dataset.esphomeFilter; root.querySelectorAll('[data-esphome-filter]').forEach((item) => item.setAttribute('aria-pressed', String(item === button))); apply(); })); apply(); })();
+(() => { const root = document.querySelector('[data-esphome-devices]'); if (!root || !window.fetch) return; const summary = document.querySelector('[data-esphome-summary]'); const discovery = document.querySelector('[data-esphome-discovery-status]'); const feedback = document.querySelector('[data-esphome-live-status]'); let running = false, stopped = false, sequence = 0, revision = root.querySelector('input[name="revision"]')?.value; root.querySelectorAll('form').forEach((form) => form.addEventListener('input', () => form.dataset.esphomeDirty = 'true')); const render = (data) => { if (data.summary) summary.textContent = `Configured: ${data.summary.configured} · Connected: ${data.summary.connected} · Candidates: ${data.summary.candidates} · Authorized entities: ${data.summary.authorized}`; if (data.discovery) discovery.textContent = `mDNS status: ${data.discovery.state}${data.discovery.error ? ` — ${String(data.discovery.error).replaceAll('_', ' ')}` : ''}`; if (revision && data.revision && revision !== data.revision && root.querySelector('form[data-esphome-dirty="true"]')) feedback.textContent = 'Configuration changed elsewhere. Review this draft before applying it.'; (data.devices || []).forEach((item) => { const device = root.querySelector(`[data-esphome-device] input[name="provider_id"][value="${CSS.escape(item.id)}"]`)?.closest('[data-esphome-device]'); if (!device || device.querySelector('form[data-esphome-dirty="true"]')) return; device.dataset.esphomeConnection = item.connection; device.dataset.esphomeEnabled = String(item.enabled); device.querySelector('[data-esphome-connection]').textContent = item.connection; device.querySelector('[data-esphome-enabled]').textContent = item.enabled ? 'enabled' : 'disabled'; device.querySelector('[data-esphome-inventory]').textContent = `${item.inventory_count} entities`; device.querySelector('[data-esphome-authorized]').textContent = `${item.authorized_count} authorized`; (item.mappings || []).forEach((mapping) => { const observation = device.querySelector(`[data-esphome-mapping-status="${CSS.escape(mapping.id)}"]`); const authorization = device.querySelector(`[data-esphome-mapping-authorization="${CSS.escape(mapping.id)}"]`); if (authorization) { authorization.dataset.esphomeAuthorization = mapping.authorization || 'unauthorized'; authorization.textContent = `Authorization: ${(mapping.authorization || 'unauthorized').replaceAll('_', ' ')}.`; } if (observation) { const value = mapping.observation; const fresh = value && value.status === 'available' && value.available && value.fresh; observation.dataset.esphomeObservation = fresh ? 'available' : (value?.status || (mapping.authorization === 'authorized' ? 'awaiting' : 'unauthorized')); observation.textContent = fresh ? `Observation: ${value.value}${value.unit ? ` ${value.unit}` : ''} · available${value.age_seconds == null ? '' : ` · age ${Number(value.age_seconds).toFixed(1)} s`}` : (mapping.authorization === 'authorized' ? `Observation ${value?.status || 'awaiting'}.` : 'Mapping is not authorized; no physical observation is displayed.'); } }); }); feedback.textContent = feedback.textContent.includes('Configuration changed') ? feedback.textContent : ''; }; const poll = async () => { if (running || stopped || document.hidden) return; running = true; const current = ++sequence; try { const response = await fetch('{{ url_for("esphome_status") }}', {headers: {'Accept': 'application/json'}, credentials: 'same-origin'}); if (response.status === 401 || response.status === 403) { stopped = true; return; } if (!response.ok) throw new Error('status_unavailable'); const data = await response.json(); if (current === sequence) render(data); } catch (_) { feedback.textContent = 'Live status updates are temporarily unavailable; displayed observations may be outdated.'; } finally { running = false; } }; const timer = setInterval(poll, 5000); document.addEventListener('visibilitychange', () => { if (!document.hidden) poll(); }); window.addEventListener('pagehide', () => { stopped = true; clearInterval(timer); }); poll(); })();
 </script>

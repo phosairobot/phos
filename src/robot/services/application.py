@@ -459,16 +459,43 @@ class PhosApplicationService:
     def esphome_devices(self):
         desired = self._lifecycle.config_repository.load().to_dict()["esphome"] if self._lifecycle else {"enabled": False, "devices": []}
         providers = {item.provider_id: item for item in getattr(self._runtime, "_esphome_providers", ())}
+        # Use the same filtered projection exposed as physical context.  It is
+        # the authorization and lifecycle fence for accepted observations; the
+        # administrator inventory must not read provider callbacks directly.
+        observations = self._external_observations.document(self._external_source_state)
         devices = []
         for item in desired["devices"]:
             provider = providers.get(item["id"])
+            mappings = []
+            for mapping in item["mappings"]:
+                entry = {key: mapping[key] for key in ("id", "entity_key", "entity_type", "display_name", "quantity", "unit", "enabled", "stale_after_seconds")}
+                pending = (item["id"], mapping["id"]) in self._esphome_pending_authorization
+                expected_type = "BinarySensor" if mapping["entity_type"] == "binary_sensor" else "Sensor"
+                inventory = provider.inventory() if provider and not provider.retired else ()
+                entry["authorization"] = ("pending_reconciliation" if pending else "authorized" if mapping["enabled"] else "unauthorized")
+                entry["authorization_eligible"] = bool(item["enabled"] and provider and not provider.retired
+                                                        and (provider.diagnostics() or {}).get("connection") == "connected"
+                                                        and any(entity.get("key") == mapping["entity_key"]
+                                                                and entity.get("entity_type") == expected_type for entity in inventory))
+                prefix = f"{item['id']}/{mapping['id']}/"
+                observation = next((candidate for candidate in observations
+                                    if candidate.get("provider", {}).get("id") == item["id"]
+                                    and candidate.get("source_id", "").startswith(prefix)
+                                    and candidate.get("entity_id") == str(mapping["entity_key"])), None)
+                if observation is not None:
+                    # Keep this administrative read model small and detached.
+                    # The context projection has already hidden stale or
+                    # unavailable values and excluded unauthorized sources.
+                    entry["observation"] = {key: observation.get(key) for key in
+                                            ("value", "unit", "status", "available", "fresh",
+                                             "age_seconds", "received_at", "authorization")}
+                mappings.append(entry)
             devices.append({"id": item["id"], "display_name": item["display_name"], "enabled": item["enabled"],
                             "host": item["host"], "port": item["port"], "encryption_key_ref": item["encryption_key_ref"],
                             "configured": True, "applied": bool(provider and not provider.retired),
                             "diagnostics": provider.diagnostics() if provider and not provider.retired else None,
                             "inventory": provider.inventory() if provider and not provider.retired else [],
-                            "mappings": [{key: mapping[key] for key in ("id", "entity_key", "entity_type", "display_name", "quantity", "unit", "enabled", "stale_after_seconds")}
-                                         for mapping in item["mappings"]]})
+                            "mappings": mappings})
         return {"enabled": desired["enabled"], "devices": devices}
 
     def esphome_mapping_options(self):
@@ -510,12 +537,41 @@ class PhosApplicationService:
         if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
         mapping = next((item for item in device["mappings"] if item["id"] == request["mapping_id"]), None)
         action = request["action"]
+        if action in {"approve", "reapprove", "enable"} and mapping is not None:
+            provider = next((item for item in getattr(self._runtime, "_esphome_providers", ())
+                             if item.provider_id == request["provider_id"] and not item.retired), None)
+            expected_type = "BinarySensor" if mapping["entity_type"] == "binary_sensor" else "Sensor"
+            inventory = provider.inventory() if provider is not None else ()
+            if (not device["enabled"] or provider is None or provider.diagnostics().get("connection") != "connected"
+                    or not any(item.get("key") == mapping["entity_key"] and item.get("entity_type") == expected_type
+                               for item in inventory)):
+                raise ApplicationError("authorization_ineligible", "ESPHome entity is not available in the authenticated inventory.", status=409)
         if action == "remove" and mapping is not None: device["mappings"].remove(mapping)
         elif action in {"approve", "reapprove", "enable", "revoke", "disable"} and mapping is not None: mapping["enabled"] = action in {"approve", "reapprove", "enable"}
         elif action == "create" and isinstance(request.get("mapping"), dict): device["mappings"].append(request["mapping"])
-        elif action == "edit" and mapping is not None and isinstance(request.get("mapping"), dict): mapping.clear(); mapping.update(request["mapping"]); mapping["enabled"] = False
+        elif action == "edit" and mapping is not None and isinstance(request.get("mapping"), dict):
+            updated = request["mapping"]
+            # Form fields are read-only presentation hints, not an authority
+            # boundary.  A mapping remains bound to its original entity and
+            # type; changing either requires a distinct mapping review.
+            if (updated.get("id") != mapping["id"] or updated.get("entity_key") != mapping["entity_key"]
+                    or updated.get("entity_type") != mapping["entity_type"]):
+                raise ApplicationError("invalid_mapping", "ESPHome mapping identity is immutable.")
+            mapping.clear(); mapping.update(updated); mapping["enabled"] = False
         else: raise ApplicationError("invalid_mapping", "ESPHome mapping action is invalid.")
-        return self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+        key = (request["provider_id"], request["mapping_id"])
+        try:
+            result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+            self._esphome_pending_authorization.discard(key)
+            return result
+        except ApplicationError:
+            # Persistence is intentionally fail-closed.  If runtime
+            # reconciliation did not confirm an authorization transition,
+            # require a later accepted callback rather than exposing a value
+            # retained under an older mapping generation.
+            self._external_observations.revoke_mapping(request["provider_id"], request["mapping_id"])
+            self._esphome_pending_authorization.add(key)
+            raise
 
     def esphome_device_action(self, request):
         if not isinstance(request, dict) or not {"provider_id", "action", "revision"} <= set(request):
@@ -551,7 +607,7 @@ class PhosApplicationService:
                  "configured": secrets.has_secret(item["encryption_key_ref"])} for item in document["esphome"]["devices"]]
 
     def set_esphome_credential(self, request):
-        if not isinstance(request, dict) or set(request) != {"provider_id", "value", "revision"}:
+        if not isinstance(request, dict) or set(request) - {"provider_id", "value", "revision", "confirmed_scope"} or not {"provider_id", "value", "revision"} <= set(request):
             raise ApplicationError("invalid_request", "ESPHome credential request is invalid.")
         from robot.esphome_config import validate_encryption_key
         from robot.secrets import SecretsService, SecretsError
@@ -565,6 +621,10 @@ class PhosApplicationService:
         secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
         affected = {item["id"] for item in document["esphome"]["devices"]
                     if item["encryption_key_ref"] == device["encryption_key_ref"]}
+        import hashlib, json
+        scope = hashlib.sha256(json.dumps(sorted(affected) + [request["revision"]]).encode()).hexdigest()
+        if len(affected) > 1 and request.get("confirmed_scope") != scope:
+            raise ApplicationError("confirmation_required", "Review and confirm every device using this credential.", status=409)
         try:
             secrets.set_secret(device["encryption_key_ref"], request["value"])
             result = self._runtime.refresh_esphome_credentials(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent), affected)
@@ -575,6 +635,17 @@ class PhosApplicationService:
         if not result.get("ok"):
             raise ApplicationError("runtime_application_failed", "ESPHome credential was stored but provider refresh failed.", result.get("errors", {}), 503)
         return {"provider_id": device["id"], "secret_ref": device["encryption_key_ref"], "configured": True, "applied": True}
+
+    def esphome_credential_impact(self, provider_id):
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None: raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == provider_id), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        affected = [item for item in document["esphome"]["devices"] if item["encryption_key_ref"] == device["encryption_key_ref"]]
+        import hashlib, json
+        revision = self._lifecycle.revision(document)
+        return {"count": len(affected), "devices": [{"id": item["id"], "display_name": item["display_name"]} for item in affected],
+                "scope": hashlib.sha256(json.dumps(sorted(item["id"] for item in affected) + [revision]).encode()).hexdigest()}
 
     def remove_esphome_credential(self, request):
         if not isinstance(request, dict) or set(request) != {"provider_id", "revision"}:
@@ -903,6 +974,7 @@ class PhosApplicationService:
         self._admin_recovery = RecoveryState(clock=clock)
         self._physical_context = SemanticPhysicalContextService()
         self._external_observations = ExternalPhysicalObservationService(clock=clock)
+        self._esphome_pending_authorization: set[tuple[str, str]] = set()
         self._semantic_events = SemanticEventPublisher()
         history = getattr(runtime, "_temporal_history", None)
         if history is None:
@@ -1230,7 +1302,7 @@ class PhosApplicationService:
                     return None
                 mapping_id = observation.source_id.split("/")[1]
                 mapping = next((item for item in device["mappings"] if item["id"] == mapping_id), None)
-                if mapping is None or not mapping["enabled"]:
+                if mapping is None or not mapping["enabled"] or (observation.provider_id, mapping_id) in self._esphome_pending_authorization:
                     return None
             except Exception:
                 return None

@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import logging
+import re
 import threading
 import time
 from types import SimpleNamespace
@@ -175,6 +176,40 @@ def test_esphome_device_action_removal_preserves_credentials(esphome_candidate_p
     assert secrets.has_secret(ref)
 
 
+def test_esphome_mapping_actions_preserve_identity_revision_and_authorization(esphome_candidate_persistence):
+    service, runtime, repository, _, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    import hashlib, json
+    def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    numeric = {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+               "quantity": "temperature_c", "unit": "c", "enabled": False, "stale_after_seconds": 30, "value_map": None}
+    service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "create", "revision": revision(), "mapping": numeric})
+    persisted = repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]
+    assert persisted["enabled"] is False
+    edited = dict(numeric, display_name="Kitchen temperature", stale_after_seconds=60, enabled=True)
+    service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "edit", "revision": revision(), "mapping": edited})
+    persisted = repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]
+    assert persisted["display_name"] == "Kitchen temperature" and persisted["stale_after_seconds"] == 60 and persisted["enabled"] is False
+    with pytest.raises(ApplicationError, match="immutable"):
+        service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "edit", "revision": revision(), "mapping": dict(edited, entity_key=2)})
+    with pytest.raises(ApplicationError, match="Configuration changed"):
+        service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "edit", "revision": "stale", "mapping": edited})
+    with pytest.raises(ApplicationError, match="authenticated inventory"):
+        service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "approve", "revision": revision()})
+
+
+def test_esphome_mapping_actions_reject_invalid_semantics(esphome_candidate_persistence):
+    service, runtime, repository, _, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    import hashlib, json
+    revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    invalid = {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+               "quantity": "temperature_c", "unit": "f", "enabled": False, "stale_after_seconds": 30, "value_map": None}
+    with pytest.raises(ApplicationError, match="invalid"):
+        service.esphome_mapping_action({"provider_id": proposal["device"]["id"], "mapping_id": "temperature", "action": "create", "revision": revision, "mapping": invalid})
+    assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"] == []
+
+
 @pytest.fixture
 def esphome_device_observation_integration():
     class NativeClient:
@@ -184,7 +219,8 @@ def esphome_device_observation_integration():
         async def list_entities_services(self):
             SensorInfo = type("SensorInfo", (), {})
             item = SensorInfo(); item.key = 1; item.object_id = "temperature"; item.name = "Temperature"
-            return [item]
+            second = SensorInfo(); second.key = 2; second.object_id = "humidity"; second.name = "Humidity"
+            return [item, second]
         def subscribe_states(self, callback): self.states = callback
         async def disconnect(self): self.disconnected = True
     from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
@@ -193,7 +229,9 @@ def esphome_device_observation_integration():
     settings = {"id": "esphome-integration", "display_name": "Integration", "enabled": True, "host": "192.0.2.8", "port": 6053,
                 "encryption_key_ref": "esphome.integration_key", "timeout_seconds": 1, "retry_initial_seconds": .1, "retry_max_seconds": .2,
                 "mappings": [{"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
-                              "quantity": "temperature_c", "unit": "c", "enabled": True, "stale_after_seconds": 30, "value_map": None}]}
+                              "quantity": "temperature_c", "unit": "c", "enabled": True, "stale_after_seconds": 30, "value_map": None},
+                             {"id": "humidity", "entity_key": 2, "entity_type": "numeric_sensor", "display_name": "Humidity",
+                              "quantity": "humidity_percent", "unit": "%rh", "enabled": True, "stale_after_seconds": 30, "value_map": None}]}
     provider = ESPHomeNativeAPIProvider(runtime.core, settings, secrets_factory=lambda: SimpleNamespace(get_secret=lambda _: base64.b64encode(b"x" * 32).decode()),
                                         client_factory=lambda *_: client, initial_state_grace_seconds=0, jitter=lambda *_: 1)
     runtime._esphome_providers = (provider,)
@@ -221,6 +259,43 @@ def test_esphome_runtime_observation_reaches_physical_context(esphome_device_obs
     asyncio.run(exercise())
 
 
+def test_esphome_devices_reuses_authorized_context_by_mapping_identity(esphome_lifecycle_integration):
+    async def exercise():
+        from robot.physical import ObservationKind, ObservationStatus, PhysicalObservation
+        runtime, service, provider, client, repository, _, = esphome_lifecycle_integration
+        document = repository.load().to_dict()
+        second = dict(document["esphome"]["devices"][0], id="esphome-other", host="192.0.2.9",
+                      encryption_key_ref="esphome.other_key", mappings=[dict(document["esphome"]["devices"][0]["mappings"][0])])
+        document["esphome"]["devices"].append(second)
+        repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+        await runtime.core.start()
+        while client.states is None: await asyncio.sleep(.001)
+        # The provider accepts this source, but the entity identity is wrong;
+        # the administrative read model must not attach it to the mapping.
+        service._external_observations.accept(PhysicalObservation(
+            provider.provider_id, f"{provider.provider_id}/temperature/1-1", 1,
+            ObservationKind.MEASUREMENT, {"quantity": "temperature_c", "value": 99.0, "unit": "c"},
+            entity_id="other-entity", status=ObservationStatus.AVAILABLE, provenance=("esphome-native-api",)))
+        assert "observation" not in service.esphome_devices()["devices"][0]["mappings"][0]
+        client.states(SimpleNamespace(key=1, state=0.0))
+        while not service.esphome_devices()["devices"][0]["mappings"][0].get("observation"):
+            await asyncio.sleep(.001)
+        observation = service.esphome_devices()["devices"][0]["mappings"][0]["observation"]
+        assert observation == {"value": 0.0, "unit": "c", "status": "available", "available": True,
+                               "fresh": True, "age_seconds": observation["age_seconds"],
+                               "received_at": observation["received_at"], "authorization": "authorized"}
+        observation["value"] = 123.0
+        assert service.esphome_devices()["devices"][0]["mappings"][0]["observation"]["value"] == 0.0
+        assert "observation" not in service.esphome_devices()["devices"][1]["mappings"][0]
+        service._external_observations.accept(PhysicalObservation(
+            "mqtt-room", "mqtt-room/temperature", 1, ObservationKind.MEASUREMENT,
+            {"quantity": "temperature_c", "value": 42.0, "unit": "c"}, entity_id="1",
+            status=ObservationStatus.AVAILABLE, provenance=("mqtt",)))
+        assert service.esphome_devices()["devices"][0]["mappings"][0]["observation"]["value"] == 0.0
+        await runtime.core.stop()
+    asyncio.run(exercise())
+
+
 @pytest.fixture
 def esphome_lifecycle_integration(esphome_candidate_persistence, esphome_device_observation_integration):
     """Compose durable configuration with the live ESPHome observation harness."""
@@ -235,6 +310,10 @@ def esphome_lifecycle_integration(esphome_candidate_persistence, esphome_device_
         current = next((item for item in devices if item["id"] == provider.provider_id), None)
         if current is None or not current["enabled"]:
             provider.retire()
+        else:
+            configured = {item["id"]: item["enabled"] for item in current["mappings"]}
+            for mapping_id, enabled in configured.items():
+                provider.set_mapping_enabled(mapping_id, enabled)
         return {"ok": True, "active": [provider.provider_id] if current and current["enabled"] else []}
     runtime.apply_esphome = apply
     # Persist the matching configured provider without using candidate handoff.
@@ -263,6 +342,110 @@ def test_esphome_lifecycle_device_disable_updates_persistence_and_context(esphom
     asyncio.run(exercise())
 
 
+def test_esphome_mapping_revocation_isolated_and_reapproval_fences_obsolete_observations(esphome_lifecycle_integration):
+    async def exercise():
+        runtime, service, provider, client, repository, _ = esphome_lifecycle_integration
+        await runtime.core.start()
+        while client.states is None: await asyncio.sleep(.001)
+        callback = client.states
+        callback(SimpleNamespace(key=1, state=21.0)); callback(SimpleNamespace(key=2, state=40.0))
+        while len(service.get_physical_context()["external_observations"]) != 2: await asyncio.sleep(.001)
+        import hashlib, json
+        def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+        result = service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
+                                                  "action": "revoke", "revision": revision()})
+        assert result["saved"] and result["applied"] and not provider.retired and not client.disconnected and client.states is callback
+        assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]["enabled"] is False
+        context = service.get_physical_context()["external_observations"]
+        assert len(context) == 1 and context[0]["quantity"] == "humidity_percent" and context[0]["value"] == 40.0
+        callback(SimpleNamespace(key=1, state=22.0)); callback(SimpleNamespace(key=2, state=41.0)); await asyncio.sleep(.01)
+        context = service.get_physical_context()["external_observations"]
+        assert len(context) == 1 and context[0]["value"] == 41.0
+        service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
+                                        "action": "reapprove", "revision": revision()})
+        assert len(service.get_physical_context()["external_observations"]) == 1
+        callback(SimpleNamespace(key=1, state=23.0))
+        while len(service.get_physical_context()["external_observations"]) != 2: await asyncio.sleep(.001)
+        temperature = next(item for item in service.get_physical_context()["external_observations"] if item["quantity"] == "temperature_c")
+        assert temperature["value"] == 23.0
+        await runtime.core.stop()
+    asyncio.run(exercise())
+
+
+def test_esphome_web_authorization_lifecycle_integrates_provider_and_context(esphome_lifecycle_integration):
+    async def exercise():
+        from robot.web.app import create_app
+        runtime, service, provider, client, repository, _ = esphome_lifecycle_integration
+        await runtime.core.start()
+        while client.states is None: await asyncio.sleep(.001)
+        import hashlib, json
+        def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+        # Establish the representative unauthorized mapping through the actual
+        # service, then exercise every subsequent transition through Web Admin.
+        service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
+                                        "action": "revoke", "revision": revision()})
+        app = create_app(repository.active_path, active_document=repository.load().to_dict(), application_service=service)
+        app.testing = True; web = app.test_client()
+        def token(page, name): return re.search(r'name="' + name + r'" value="([^"]+)"', page).group(1)
+        web.post("/login", data={"csrf_token": token(web.get("/login").get_data(as_text=True), "csrf_token"), "password": "phos"})
+        web.post("/password", data={"csrf_token": token(web.get("/password").get_data(as_text=True), "csrf_token"), "current": "phos",
+                                     "new": "long password for test", "confirmation": "long password for test"})
+        web.post("/login", data={"csrf_token": token(web.get("/login").get_data(as_text=True), "csrf_token"), "password": "long password for test"})
+        def action(name, **extra):
+            page = web.get("/configuration/esphome").get_data(as_text=True)
+            response = web.post("/configuration/esphome/action", data={"csrf_token": token(page, "csrf_token"),
+                "revision": token(page, "revision"), "provider_id": provider.provider_id, "mapping_id": "temperature",
+                "action": name, **extra})
+            assert response.status_code == 302
+        action("mapping_approve")
+        assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]["enabled"] is True
+        assert service.get_physical_context()["external_observations"] == []
+        client.states(SimpleNamespace(key=1, state=21.0)); client.states(SimpleNamespace(key=2, state=40.0))
+        while len(service.get_physical_context()["external_observations"]) != 2: await asyncio.sleep(.001)
+        assert "21.0" in web.get("/configuration/esphome").get_data(as_text=True)
+        connection, callback = client.disconnected, client.states
+        action("mapping_revoke", confirm="yes")
+        context = service.get_physical_context()["external_observations"]
+        assert len(context) == 1 and context[0]["quantity"] == "humidity_percent" and not client.disconnected and client.states is callback
+        client.states(SimpleNamespace(key=1, state=22.0)); client.states(SimpleNamespace(key=2, state=41.0)); await asyncio.sleep(.01)
+        context = service.get_physical_context()["external_observations"]
+        assert len(context) == 1 and context[0]["value"] == 41.0
+        action("mapping_reapprove")
+        assert len(service.get_physical_context()["external_observations"]) == 1
+        client.states(SimpleNamespace(key=1, state=23.0))
+        while len(service.get_physical_context()["external_observations"]) != 2: await asyncio.sleep(.001)
+        assert next(item for item in service.get_physical_context()["external_observations"] if item["quantity"] == "temperature_c")["value"] == 23.0
+        await runtime.core.stop()
+    asyncio.run(exercise())
+
+
+def test_esphome_mapping_revocation_stays_fail_closed_when_runtime_application_fails(esphome_lifecycle_integration):
+    async def exercise():
+        runtime, service, provider, client, repository, _ = esphome_lifecycle_integration
+        await runtime.core.start()
+        while client.states is None: await asyncio.sleep(.001)
+        client.states(SimpleNamespace(key=1, state=21.0))
+        while not service.get_physical_context()["external_observations"]: await asyncio.sleep(.001)
+        import hashlib, json
+        revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+        runtime.apply_esphome = lambda _config: {"ok": False, "errors": {"runtime": "failed"}}
+        with pytest.raises(ApplicationError, match="could not be applied"):
+            service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
+                                            "action": "revoke", "revision": revision})
+        assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]["enabled"] is False
+        assert service.get_physical_context()["external_observations"] == []
+        client.states(SimpleNamespace(key=1, state=22.0)); await asyncio.sleep(.01)
+        assert service.get_physical_context()["external_observations"] == []
+        revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+        with pytest.raises(ApplicationError, match="could not be applied"):
+            service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
+                                            "action": "reapprove", "revision": revision})
+        client.states(SimpleNamespace(key=1, state=23.0)); await asyncio.sleep(.01)
+        assert service.get_physical_context()["external_observations"] == []
+        await runtime.core.stop()
+    asyncio.run(exercise())
+
+
 def test_esphome_mapping_options_are_canonical_serializable_and_detached():
     from robot.esphome_config import _BINARY
     from robot.physical import MEASUREMENT_UNITS
@@ -273,6 +456,14 @@ def test_esphome_mapping_options_are_canonical_serializable_and_detached():
     json.dumps(options)
     options["numeric"].clear(); options["binary"].clear()
     assert MEASUREMENT_UNITS and _BINARY
+
+
+def test_esphome_runtime_keeps_connection_for_authorization_only_mapping_changes():
+    from robot.runtime import _esphome_authorization_only
+    current = {"id": "node", "host": "192.0.2.8", "mappings": [
+        {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "quantity": "temperature_c", "enabled": True}]}
+    assert _esphome_authorization_only(current, {**current, "mappings": [dict(current["mappings"][0], enabled=False)]})
+    assert not _esphome_authorization_only(current, {**current, "mappings": [dict(current["mappings"][0], quantity="humidity_percent")]})
 
 
 @pytest.mark.parametrize("action,edit", [("disable", None), ("remove", None),
