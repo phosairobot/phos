@@ -7,11 +7,18 @@ Admin configuration are deferred.
 
 ## Installation and configuration
 
-Install the optional dependency on supported Python versions (aioesphomeapi
-currently requires Python 3.11 or later):
+Install the optional ESPHome extra on supported Python versions (the Native API
+client currently requires Python 3.11 or later). It installs both
+`aioesphomeapi` and the optional `zeroconf` mDNS discovery library:
 
 ```bash
 pip install 'phos-robot[esphome]'
+```
+
+From a PHOS source checkout, use the project virtual environment instead:
+
+```bash
+.venv/bin/python -m pip install -e '.[esphome]'
 ```
 
 ESPHome is disabled by default. Add a device only after storing its ESPHome API
