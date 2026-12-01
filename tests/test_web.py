@@ -93,7 +93,7 @@ def test_dashboard_restores_sensor_visualizations_with_health_separate_from_moti
     motion_card = re.search(r'<dl><dt>Interpreted motion</dt>.*?</dl>', page, re.DOTALL)
     assert motion_card and 'health.summary' not in motion_card.group(0)
     css = Path(app.root_path).joinpath("static", "admin.css").read_text(encoding="utf-8")
-    assert ".live-cards dl { padding: 1rem; border-color: #1767ae;" in css
+    assert re.search(r"\.live-cards dl\s*\{\s*padding: 1rem;\s*border-color: #1767ae;", css)
 
 
 def test_sensors_page_renders_available_bmp280_and_mpu6050_live_shapes(setup):
@@ -586,8 +586,8 @@ def test_agents_template_uses_compact_table_and_responsive_cards():
     assert 'class="agents-table"' in template
     assert 'data-label="Agent"' in template
     assert 'class="agent-menu"' in template
-    assert "@media(max-width:680px)" in stylesheet
-    assert ".agents-table thead{display:none}" in stylesheet
+    assert re.search(r"@media\s*\(max-width:\s*680px\)", stylesheet)
+    assert re.search(r"\.agents-table thead\s*\{\s*display:\s*none;", stylesheet)
 
 
 def test_admin_brand_tokens_align_with_the_documentation_theme():
@@ -603,7 +603,7 @@ def test_admin_brand_tokens_align_with_the_documentation_theme():
     }.items():
         assert f"{token}: {value};" in stylesheet
 
-    assert ".discovery-row:hover { background: rgb(var(--admin-brand-blue-rgb) / 17%);" in stylesheet
+    assert re.search(r"\.discovery-row:hover\s*\{\s*background: rgb\(var\(--admin-brand-blue-rgb\) / 17%\);", stylesheet)
     assert ".phos-tooltip" in stylesheet and "background: var(--admin-brand-surface)" in stylesheet
     assert ":focus-visible" in stylesheet and "outline-color: var(--admin-focus)" in stylesheet
 
@@ -616,8 +616,8 @@ def test_agents_overlays_use_dialogs_and_unclipped_exclusive_controller():
     assert '<dialog id="create-agent-dialog"' in template
     assert 'data-agent-open-dialog="edit-agent-' in template
     assert 'data-agent-transient' in template
-    assert '.agents-table-wrap{overflow:visible}' in stylesheet
-    assert '.agent-menu-panel{position:fixed' in stylesheet
+    assert re.search(r"\.agents-table-wrap\s*\{\s*overflow:\s*visible;", stylesheet)
+    assert re.search(r"\.agent-menu-panel\s*\{\s*position:\s*fixed;", stylesheet)
     assert 'closeMenus(menu)' in script
     assert 'pointerdown' in script and 'event.key === "Escape"' in script
     assert 'data-agent-close-dialog' in template
@@ -975,7 +975,7 @@ def test_neon_phos_branding_is_served_on_login_dashboard_and_navigation(setup):
         assert response.mimetype == "image/png"
         assert response.data.startswith(b"\x89PNG\r\n\x1a\n")
     css = (app.root_path and __import__("pathlib").Path(app.root_path) / "static" / "admin.css").read_text()
-    assert ".login-panel { display: grid" in css
+    assert re.search(r"\.login-panel\s*\{\s*display:\s*grid", css)
     assert ".login-branding img" in css and "height: auto" in css
     assert "mask-image" not in css
     assert ".brand-mark img" in css and "object-fit: contain" in css
@@ -1049,11 +1049,13 @@ def test_connectivity_navigation_has_canonical_pages_and_protects_them(setup):
     assert sidebar.count('href="/configuration/mqtt"') == 1
     assert sidebar.count('href="/configuration/mqtt_discovery"') == 1
     assert "Connectivity" in sidebar and "Native Controller" in sidebar
-    assert "ESPHome" not in sidebar
+    assert sidebar.count('href="/configuration/esphome"') == 1
+    assert "ESPHome" in sidebar
 
     for path, title in (("/configuration/controller", "Native Controller"),
                         ("/configuration/mqtt", "MQTT"),
-                        ("/configuration/mqtt_discovery", "MQTT Discovery")):
+                        ("/configuration/mqtt_discovery", "MQTT Discovery"),
+                        ("/configuration/esphome", "ESPHome")):
         page = client.get(path)
         text = page.get_data(as_text=True)
         assert page.status_code == 200 and f"<h2>{title}</h2>" in text
@@ -1096,7 +1098,7 @@ def test_mcp_settings_navigation_is_visible_active_and_uses_the_responsive_sideb
     assert '<h2>MCP</h2>' in text
 
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".side-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in stylesheet
+    assert re.search(r"\.side-nav\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);", stylesheet)
 
     network = client.get("/configuration/network")
     network_text = network.get_data(as_text=True)
@@ -1128,8 +1130,8 @@ def test_mcp_authentication_controls_render_inside_the_real_configuration_form(t
     assert "data-mcp-anonymous-profile" in text
     assert "data-mcp-anonymous-warning" in text
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".mcp-configuration-fields { grid-template-columns: repeat(2, minmax(0, 1fr));" in stylesheet
-    assert ".mcp-configuration-fields:has([data-mcp-anonymous-profile][hidden]) [data-mcp-authentication-mode]" in stylesheet
+    assert re.search(r"\.mcp-configuration-fields\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);", stylesheet)
+    assert re.search(r"\.mcp-configuration-fields:has\(\[data-mcp-anonymous-profile\]\[hidden\]\)\s+\[data-mcp-authentication-mode\]", stylesheet)
 
 
 def test_mcp_authentication_form_persists_confirmed_mixed_mode_and_rejects_missing_confirmation(tmp_path):
@@ -1196,7 +1198,7 @@ def test_appearance_navigation_group_spans_the_mobile_sidebar_grid():
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
 
     assert ".nav-group[open] summary::after" in stylesheet
-    assert ".nav-heading, .nav-group, .sidebar-account { grid-column: 1 / -1; }" in stylesheet
+    assert re.search(r"\.nav-heading,\s*\.nav-group,\s*\.sidebar-account\s*\{\s*grid-column:\s*1 / -1;", stylesheet)
 
 
 def test_runtime_navigation_uses_focused_child_pages_and_parent_redirect(setup):
@@ -1287,16 +1289,16 @@ def test_skin_card_classes_are_not_used_by_unrelated_web_templates():
 def test_skin_card_css_keeps_status_in_header_and_actions_in_a_common_footer_row():
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
 
-    assert ".phos-skin-card { display: flex;" in stylesheet and "flex-direction: column" in stylesheet
-    assert ".phos-skin-card-header { position: relative; display: flex; justify-content: space-between;" in stylesheet
-    assert ".phos-skin-card-title-row { display: flex;" in stylesheet
-    assert ".content .phos-skin-card-footer { display: flex; flex-wrap: nowrap;" in stylesheet
+    assert re.search(r"\.phos-skin-card\s*\{\s*display:\s*flex;", stylesheet) and "flex-direction: column" in stylesheet
+    assert re.search(r"\.phos-skin-card-header\s*\{\s*position:\s*relative;\s*display:\s*flex;\s*justify-content:\s*space-between;", stylesheet)
+    assert re.search(r"\.phos-skin-card-title-row\s*\{\s*display:\s*flex;", stylesheet)
+    assert re.search(r"\.content \.phos-skin-card-footer\s*\{\s*display:\s*flex;\s*flex-wrap:\s*nowrap;", stylesheet)
     assert ".phos-skin-card-delete" in stylesheet
-    assert ".skin-form { flex-wrap:" in stylesheet and ".skin-form { display:" not in stylesheet
-    assert ".phos-skin-status-icon { width: 1.35rem;" in stylesheet
-    assert "min-height: 2.4rem; padding: .55rem .9rem;" in stylesheet
-    assert ".content .phos-skin-card-footer { display: flex; flex-wrap: nowrap; align-items: center; gap: .55rem; margin: 0;" in stylesheet
-    assert ".phos-skin-card-action { display: inline-flex; align-items: center; justify-content: center; width: auto;" in stylesheet
+    assert re.search(r"\.skin-form\s*\{\s*flex-wrap:", stylesheet) and not re.search(r"\.skin-form\s*\{\s*display:", stylesheet)
+    assert re.search(r"\.phos-skin-status-icon\s*\{\s*width:\s*1\.35rem;", stylesheet)
+    assert "min-height: 2.4rem;" in stylesheet and "padding: 0.55rem 0.9rem;" in stylesheet
+    assert re.search(r"\.content \.phos-skin-card-footer\s*\{\s*display:\s*flex;\s*flex-wrap:\s*nowrap;\s*align-items:\s*center;\s*gap:\s*0\.55rem;\s*margin:\s*0;", stylesheet)
+    assert re.search(r"\.phos-skin-card-action\s*\{\s*display:\s*inline-flex;\s*align-items:\s*center;\s*justify-content:\s*center;\s*width:\s*auto;", stylesheet)
 
 
 def test_skins_page_renders_compact_cards_without_open_custom_edit_fields(setup):
@@ -1501,11 +1503,11 @@ def test_controls_responsive_layout_and_button_groups_do_not_overflow():
     from pathlib import Path
 
     css = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".control-grid { grid-template-columns: repeat(2, minmax(0, 1fr))" in css
-    assert ".button-group { display: flex; flex-wrap: wrap;" in css
+    assert re.search(r"\.control-grid\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)", css)
+    assert re.search(r"\.button-group\s*\{\s*display:\s*flex;\s*flex-wrap:\s*wrap;", css)
     assert "@media (max-width: 760px)" in css
-    assert ".control-grid { grid-template-columns: minmax(0, 1fr); }" in css
-    assert ".button-group { flex-direction: column; }" in css
+    assert re.search(r"\.control-grid\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);", css)
+    assert re.search(r"\.button-group\s*\{\s*flex-direction:\s*column;", css)
 
 
 def test_live_dashboard_is_an_api_client_and_retains_server_rendered_sensor_fallback(setup):

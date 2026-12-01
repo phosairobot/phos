@@ -374,7 +374,7 @@ def test_web_saves_apply_through_internal_service_without_plaintext_credentials(
 
 def test_mqtt_submit_feedback_uses_actual_action_without_changing_payload():
     import subprocess
-    script = Path('src/robot/web/static/admin.js').read_text().split('// MQTT forms use canonical server-side validation; this is transient feedback.')[1]
+    script = Path('src/robot/web/static/admin.js').read_text().split('// MQTT forms use canonical server-side validation; this is transient feedback.')[1].split('// A diagnostic belongs to the exact reviewed endpoint and write-only key.')[0]
     program = '''let handler; const status = {hidden:true}; const form = {
       addEventListener: (name, fn) => {handler=fn;}, setAttribute: (name, value) => {form[name]=value;}};
       const document = {querySelector:()=>status, querySelectorAll:()=>[form]};

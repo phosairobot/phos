@@ -239,7 +239,11 @@ def test_all_supported_broker_settings_round_trip(tmp_path):
     for key in ('protocol', 'username_ref', 'password_ref'):
         assert saved[key] == data[key]
     assert saved['tls'] == {'enabled': True, 'ca_file': 'certs/ca.pem'}
-    assert saved['discovery'] == {'enabled': True, 'prefix': 'house/discovery'}
+    assert saved['discovery'] == {
+        'enabled': True,
+        'prefix': 'house/discovery',
+        'esphome_announcements': False,
+    }
     assert saved['trusted_clock_domains'] == ['room', 'gateway']
     assert saved['max_clock_skew_seconds'] == 42.5
     assert [saved[key] for key in ('keepalive', 'timeout_seconds', 'qos', 'retry_initial_seconds', 'retry_max_seconds')] == [123, 2.5, 2, 3, 17]

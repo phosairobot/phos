@@ -2134,7 +2134,10 @@ def test_failed_removal_invalidation_blocks_old_revision_and_retries(
                 lambda: len(clients) == 2 and bool(clients[1].subscriptions)
             )
             reload_result = await asyncio.to_thread(lifecycle.execute, "reload")
-            assert reload_result["ok"]
+            # The invalidation write is still unavailable.  Reload must fail
+            # closed instead of claiming that the unfenced saved revision was
+            # applied to the running broker.
+            assert not reload_result["ok"]
             await clients[1].queue.put(msg(topic, payload, retained=True))
             await asyncio.sleep(0.05)
             assert (
