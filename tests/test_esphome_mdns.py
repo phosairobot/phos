@@ -101,7 +101,31 @@ def test_mdns_rejects_invalid_metadata_and_missing_dependency_safely():
 
         await discovery.start(unavailable)
         await asyncio.sleep(0)
-        assert discovery.status() == {"state": "unavailable", "error": "dependency_unavailable"}
+        assert discovery.status()["state"] == "unavailable"
+        assert discovery.status()["error"] == "dependency_unavailable"
+
+    asyncio.run(exercise())
+
+
+def test_mdns_status_distinguishes_seen_resolution_and_registration_failures():
+    async def exercise():
+        registry, callbacks = CandidateRegistry(), []
+
+        async def factory(callback):
+            callbacks.append(callback)
+            return SimpleNamespace(async_cancel=lambda: None)
+
+        discovery = MdnsDiscovery(registry)
+        await discovery.start(factory)
+        await asyncio.sleep(0)
+        await callbacks[0](Zeroconf(None), SERVICE_TYPE, "unresolved")
+        await callbacks[0](Zeroconf(service_info()), SERVICE_TYPE, "resolved")
+        status = discovery.status()
+        assert status["services_seen"] == 2
+        assert status["resolution_failures"] == 1
+        assert status["services_resolved"] == 1
+        assert status["candidates_registered"] == 1
+        await discovery.stop()
 
     asyncio.run(exercise())
 

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 import pytest
 
 from robot.core.runtime import RobotCore
+from robot.physical import PhysicalConnection
 from robot.core.behavior_engine import BehaviorEngine
 from robot.services.application import COMMANDS, OVERLAY_COMMANDS, PhosApplicationService, RemoteApplicationService
 from robot.core.environmental import EnvironmentalState
@@ -145,6 +146,8 @@ def test_esphome_device_actions_preserve_identity_and_revoke_endpoint_authorizat
     def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
     provider_id = proposal["device"]["id"]
     assert service.esphome_device_action({"provider_id": provider_id, "action": "enable", "revision": revision()})["applied"]
+    assert repository.load().to_dict()["esphome"]["enabled"] is True
+    assert runtime.applied["enabled"] is True
     result = service.esphome_device_action({"provider_id": provider_id, "action": "edit", "revision": revision(),
         "device": {"display_name": "Moved", "host": "192.0.2.9", "port": 6053}})
     assert result["authorization_invalidated"]
@@ -210,6 +213,23 @@ def test_esphome_mapping_actions_reject_invalid_semantics(esphome_candidate_pers
     assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"] == []
 
 
+def test_esphome_mapping_batch_is_atomic_and_fail_closed(esphome_candidate_persistence):
+    service, _, repository, _, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    import hashlib, json
+    def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    mappings = [{"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature", "quantity": "temperature_c", "unit": "c", "enabled": True, "stale_after_seconds": 60, "value_map": None}, {"id": "humidity", "entity_key": 2, "entity_type": "numeric_sensor", "display_name": "Humidity", "quantity": "humidity_percent", "unit": "%rh", "enabled": True, "stale_after_seconds": 60, "value_map": None}]
+    result = service.esphome_mapping_batch({"provider_id": proposal["device"]["id"], "revision": revision(), "mappings": mappings})
+    saved = repository.load().to_dict()["esphome"]["devices"][0]["mappings"]
+    assert result["updated"] == 2 and all(not item["enabled"] for item in saved)
+    before = repository.load().to_dict()
+    with pytest.raises(ApplicationError, match="invalid"):
+        service.esphome_mapping_batch({"provider_id": proposal["device"]["id"], "revision": revision(), "mappings": [mappings[0], dict(mappings[1], unit="bad")]})
+    assert repository.load().to_dict() == before
+    with pytest.raises(ApplicationError, match="Configuration changed"):
+        service.esphome_mapping_batch({"provider_id": proposal["device"]["id"], "revision": "stale", "mappings": mappings})
+
+
 @pytest.fixture
 def esphome_device_observation_integration():
     class NativeClient:
@@ -256,6 +276,36 @@ def test_esphome_runtime_observation_reaches_physical_context(esphome_device_obs
         assert item["provenance"] == ["esphome-native-api"]
         await runtime.core.stop()
         assert client.disconnected
+    asyncio.run(exercise())
+
+
+def test_real_aioesphome_sensor_info_inventory_reaches_admin_read_model(esphome_lifecycle_integration):
+    async def exercise():
+        from aioesphomeapi.model import SensorInfo
+        runtime, service, provider, client, _, _ = esphome_lifecycle_integration
+
+        async def entities():
+            return ([SensorInfo(key=404145346, object_id="dht11_temperature", name="Temperatura DHT11",
+                                device_class="temperature", unit_of_measurement="°C"),
+                     SensorInfo(key=566859797, object_id="dht11_humidity", name="Umidità DHT11",
+                                device_class="humidity", unit_of_measurement="%")], [])
+
+        client.list_entities_services = entities
+        await runtime.core.start()
+        async def connected():
+            while provider.snapshot().connection is not PhysicalConnection.CONNECTED:
+                await asyncio.sleep(.001)
+        await asyncio.wait_for(connected(), 1)
+        inventory = service.esphome_devices()["devices"][0]["inventory"]
+        assert inventory == [
+            {"key": 404145346, "object_id": "dht11_temperature", "name": "Temperatura DHT11",
+             "device_class": "temperature", "unit_of_measurement": "°C", "device_id": 0,
+             "entity_type": "Sensor"},
+            {"key": 566859797, "object_id": "dht11_humidity", "name": "Umidità DHT11",
+             "device_class": "humidity", "unit_of_measurement": "%", "device_id": 0,
+             "entity_type": "Sensor"},
+        ]
+        await runtime.core.stop()
     asyncio.run(exercise())
 
 

@@ -51,8 +51,8 @@ class Client:
     async def connect(self, *, login): assert login; self.connected = True
     async def device_info(self): return SimpleNamespace(name="node", friendly_name="Room", mac_address="aa:bb")
     async def list_entities_services(self):
-        return [SimpleNamespace(key=1, object_id="temperature", name="Temperature", device_class="temperature", unit_of_measurement="°C", state_class="measurement"),
-                SimpleNamespace(key=2, object_id="relay", name="Relay")]
+        return ([SimpleNamespace(key=1, object_id="temperature", name="Temperature", device_class="temperature", unit_of_measurement="°C", state_class="measurement"),
+                 SimpleNamespace(key=2, object_id="relay", name="Relay")], [])
     def subscribe_states(self, callback): self.states = callback
     async def disconnect(self): self.disconnected = True
 
@@ -167,7 +167,7 @@ def test_authorized_numeric_and_binary_mappings_use_canonical_ingress_and_revoca
     def binary(key):
         item = BinarySensorInfo(); item.key, item.object_id, item.name = key, "motion", "Motion"; return item
     class MappedClient(Client):
-        async def list_entities_services(self): return [sensor(1), binary(3)]
+        async def list_entities_services(self): return ([sensor(1), binary(3)], [])
     async def exercise():
         core, seen, client = RobotCore(), [], MappedClient()
         provider = ESPHomeNativeAPIProvider(core, device(mappings=[numeric_mapping(), binary_mapping()]),

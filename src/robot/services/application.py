@@ -213,9 +213,11 @@ class RemoteApplicationService:
     def esphome_mapping_options(self): return self._call("esphome_mapping_options")
     def configure_esphome(self, value): return self._call("configure_esphome", value)
     def esphome_mapping_action(self, value): return self._call("esphome_mapping_action", value)
+    def esphome_mapping_batch(self, value): return self._call("esphome_mapping_batch", value)
     def esphome_device_action(self, value): return self._call("esphome_device_action", value)
     def esphome_credentials(self): return self._call("esphome_credentials")
     def set_esphome_credential(self, value): return self._call("set_esphome_credential", value)
+    def esphome_credential_impact(self, provider_id): return self._call("esphome_credential_impact", {"provider_id": provider_id})
     def remove_esphome_credential(self, value): return self._call("remove_esphome_credential", value)
     def esphome_candidates(self): return self._call("esphome_candidates")
     def esphome_discovery_action(self, value): return self._call("esphome_discovery_action", value)
@@ -573,6 +575,26 @@ class PhosApplicationService:
             self._esphome_pending_authorization.add(key)
             raise
 
+    def esphome_mapping_batch(self, request):
+        if not isinstance(request, dict) or set(request) != {"provider_id", "revision", "mappings"} or not isinstance(request["mappings"], list):
+            raise ApplicationError("invalid_request", "ESPHome mapping batch is invalid.")
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None: raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        existing = {item["id"]: item for item in device["mappings"]}; ids = set(); keys = set()
+        for item in request["mappings"]:
+            if not isinstance(item, dict) or item.get("id") in ids or item.get("entity_key") in keys: raise ApplicationError("invalid_mapping", "Selected mappings contain duplicate identities.")
+            ids.add(item.get("id")); keys.add(item.get("entity_key")); prior = existing.get(item.get("id"))
+            if prior and (item.get("entity_key") != prior["entity_key"] or item.get("entity_type") != prior["entity_type"]): raise ApplicationError("invalid_mapping", "ESPHome mapping identity is immutable.")
+            if not prior and any(old["entity_key"] == item.get("entity_key") for old in device["mappings"]): raise ApplicationError("invalid_mapping", "ESPHome entity already has a mapping.")
+        for item in request["mappings"]:
+            item = dict(item, enabled=False)
+            if item["id"] in existing: existing[item["id"]].clear(); existing[item["id"]].update(item)
+            else: device["mappings"].append(item)
+        result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+        return {"updated": len(request["mappings"]), **result}
+
     def esphome_device_action(self, request):
         if not isinstance(request, dict) or not {"provider_id", "action", "revision"} <= set(request):
             raise ApplicationError("invalid_request", "ESPHome device action is invalid.")
@@ -585,7 +607,13 @@ class PhosApplicationService:
         action = request["action"]
         endpoint_changed = False
         if action == "remove": document["esphome"]["devices"].remove(device)
-        elif action in {"enable", "disable"}: device["enabled"] = action == "enable"
+        elif action in {"enable", "disable"}:
+            device["enabled"] = action == "enable"
+            if action == "enable":
+                # Candidate onboarding deliberately leaves both gates off.
+                # Enabling this explicit device must also activate the parent
+                # ESPHome block so runtime reconciliation can create it.
+                document["esphome"]["enabled"] = True
         elif action == "edit":
             edit = request.get("device")
             if not isinstance(edit, dict) or set(edit) != {"display_name", "host", "port"}:

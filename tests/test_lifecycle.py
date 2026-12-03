@@ -799,6 +799,55 @@ def test_lifecycle_channel_dispatches_runtime_configuration_and_rejects_unrelate
         assert not thread.is_alive()
 
 
+def test_lifecycle_channel_dispatches_complete_esphome_administration_transport(runtime):
+    _, service, _, _ = runtime
+    received = []
+
+    class Application:
+        def __getattr__(self, name):
+            def operation(*args):
+                received.append((name, args))
+                return {"operation": name, "payload": args[0] if args else None}
+            return operation
+
+    service.register_application_service(Application())
+    service.mark_application_ready()
+    parent, child = multiprocessing.Pipe()
+    stop = Event()
+    thread = Thread(target=serve_lifecycle, args=(parent, service, stop))
+    thread.start()
+    try:
+        remote = RemoteApplicationService(LifecycleClient(child))
+        manual = {"action": "manual", "host": "192.0.2.8", "port": 6053}
+        mdns_start = {"action": "mdns_start", "candidate_id": None}
+        assert remote.esphome_discovery_action(manual)["payload"] == manual
+        assert remote.esphome_discovery_action(mdns_start)["payload"] == mdns_start
+        operations = (
+            ("esphome_devices", (), None),
+            ("esphome_mapping_options", (), None),
+            ("configure_esphome", ({"enabled": True},), {"enabled": True}),
+            ("esphome_mapping_action", ({"action": "create"},), {"action": "create"}),
+            ("esphome_device_action", ({"action": "edit"},), {"action": "edit"}),
+            ("esphome_credentials", (), None),
+            ("set_esphome_credential", ({"provider_id": "node", "value": "write-only"},), {"provider_id": "node", "value": "write-only"}),
+            ("esphome_credential_impact", ("node",), "node"),
+            ("remove_esphome_credential", ({"provider_id": "node"},), {"provider_id": "node"}),
+            ("esphome_candidates", (), None),
+            ("esphome_candidate_proposal", ({"candidate_id": "candidate"},), {"candidate_id": "candidate"}),
+            ("esphome_test_connection", ({"provider_id": "node"},), {"provider_id": "node"}),
+            ("configure_esphome_candidate", ({"candidate_id": "candidate"},), {"candidate_id": "candidate"}),
+        )
+        for method, args, payload in operations:
+            assert getattr(remote, method)(*args)["payload"] == payload
+        assert LifecycleClient(child).execute("application.unrelated_esphome", {}) == {
+            "ok": False, "error": "Unsupported lifecycle operation."}
+    finally:
+        stop.set()
+        child.close()
+        thread.join(timeout=2)
+        assert not thread.is_alive()
+
+
 def test_lifecycle_channel_forwards_agent_presentation_reads_and_owner_updates(runtime):
     path, service, _, _ = runtime
     config = service.config_repository.load()

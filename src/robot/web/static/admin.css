@@ -2444,9 +2444,23 @@ button:hover,
 .esphome-device-badges span { border: 1px solid var(--admin-border); border-radius: 999px; padding: .15rem .45rem; }
 .esphome-device-form .fields { align-items: end; }
 .esphome-actions { margin: .75rem 0; }
+.esphome-device-advanced { margin-block: .75rem; }
+.esphome-sensor-list { display: grid; gap: .6rem; margin-block: 1rem; }
+.esphome-sensor { padding: .75rem; border: 1px solid var(--admin-border); border-radius: .5rem; }
+.esphome-sensor p { margin: .35rem 0; }
+.esphome-measurements { width: 100%; border-collapse: collapse; margin-block: 1rem; }
+.esphome-measurements th, .esphome-measurements td { padding: .65rem; text-align: left; border-top: 1px solid var(--admin-border); vertical-align: top; }
+.esphome-heading-actions { display: inline-flex; gap: .35rem; margin-left: auto; }
+.esphome-refresh-feedback { color: var(--admin-text-subtle); font-size: .8rem; }
 .esphome-entities { margin: 1rem 0; }
 .esphome-entity { padding: 1rem 0; border-top: 1px solid var(--admin-border); overflow-wrap: anywhere; }
 .esphome-entity form { margin-block: .65rem; }
+.esphome-entity-table { width: 100%; border-collapse: collapse; }
+.esphome-entity-table th, .esphome-entity-table td { padding: .65rem; text-align: left; vertical-align: top; border-top: 1px solid var(--admin-border); }
+.esphome-entity-table th { color: var(--admin-text-subtle); font-size: .85rem; }
+.esphome-candidate-proposal-row > td { padding: 0; }
+.esphome-candidate-proposal { margin: .5rem; border: 1px solid var(--admin-border); border-radius: .6rem; padding: .75rem 1rem; }
+.esphome-candidate-proposal summary { cursor: pointer; font-weight: 700; }
 
 @media (max-width: 680px) {
   .esphome-section-heading { align-items: stretch; }
@@ -2455,4 +2469,11 @@ button:hover,
   .esphome-device-badges { width: 100%; }
   .esphome-device-form .fields { grid-template-columns: 1fr; }
   .esphome-actions > * { flex: 1 1 9rem; }
+  .esphome-measurements, .esphome-measurements tbody, .esphome-measurements tr, .esphome-measurements td { display: block; width: 100%; }
+  .esphome-measurements thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .esphome-measurements tr { margin-block: .65rem; border: 1px solid var(--admin-border); border-radius: .5rem; }
+  .esphome-measurements td::before { content: attr(data-label); display: block; color: var(--admin-text-subtle); font-size: .8rem; }
+  .esphome-entity-table, .esphome-entity-table tbody, .esphome-entity-table tr, .esphome-entity-table td { display: block; width: 100%; }
+  .esphome-entity-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+  .esphome-entity-table tr { margin-block: .65rem; border: 1px solid var(--admin-border); border-radius: .5rem; }
 }

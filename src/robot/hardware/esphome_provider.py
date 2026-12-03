@@ -103,7 +103,7 @@ class ESPHomeNativeAPIProvider:
 
     @staticmethod
     def _safe_value(value, maximum=128):
-        return value if isinstance(value, (str, int, float, bool)) and (not isinstance(value, str) or len(value) <= maximum) else None
+        return value if type(value) in (str, int, float, bool) and (type(value) is not str or len(value) <= maximum) else None
 
     def _inventory_entry(self, entity):
         # Keep protocol metadata only. Values/state are never retained in 05A.
@@ -111,6 +111,20 @@ class ESPHomeNativeAPIProvider:
         entry = {name: self._safe_value(getattr(entity, name, None)) for name in names}
         entry["entity_type"] = type(entity).__name__.removesuffix("Info")
         return {key: value for key, value in entry.items() if value is not None}
+
+    @staticmethod
+    def _entity_records(result):
+        """Extract Native API entity descriptions, never user services or containers."""
+        # aioesphomeapi >=46 returns (entities, user_services).  Keep accepting
+        # a plain list for injected clients used by older integrations/tests.
+        if isinstance(result, tuple) and len(result) == 2 and all(isinstance(item, list) for item in result):
+            records = result[0]
+        elif isinstance(result, list):
+            records = result
+        else:
+            raise ValueError("invalid_entity_inventory")
+        return [item for item in records if not isinstance(item, (list, tuple, dict, set))
+                and type(getattr(item, "key", None)) is int]
 
     def _device_entry(self, info):
         names = ("name", "friendly_name", "mac_address", "model", "manufacturer")
@@ -138,7 +152,7 @@ class ESPHomeNativeAPIProvider:
                 client = APIClient(settings["host"], settings["port"], noise_psk=encryption_key)
             await asyncio.wait_for(client.connect(login=True), timeout_seconds)
             info = await asyncio.wait_for(client.device_info(), timeout_seconds)
-            entities = await asyncio.wait_for(client.list_entities_services(), timeout_seconds)
+            entities = cls._entity_records(await asyncio.wait_for(client.list_entities_services(), timeout_seconds))
             helper = object.__new__(cls)
             return {"ok": True, "device": helper._device_entry(info),
                     "inventory": [helper._inventory_entry(item) for item in list(entities)[:_MAX_ENTITIES]]}
@@ -228,20 +242,27 @@ class ESPHomeNativeAPIProvider:
             session, disconnected = self._session + 1, asyncio.Event()
             self._session = session
             client = None
+            phase = "authentication"
             try:
                 client = await self._new_client()
                 callback = lambda connected: (not connected and not self._retired and session == self._session and disconnected.set())
                 setter = getattr(client, "set_connection_state_callback", None)
                 if setter: setter(callback)
                 await asyncio.wait_for(client.connect(login=True), self._settings["timeout_seconds"])
+                logger.debug("ESPHome authentication succeeded provider=%s", self.provider_id)
+                phase = "device_info"
                 info = await asyncio.wait_for(client.device_info(), self._settings["timeout_seconds"])
-                entities = await asyncio.wait_for(client.list_entities_services(), self._settings["timeout_seconds"])
+                phase = "inventory"
+                entities = self._entity_records(await asyncio.wait_for(client.list_entities_services(), self._settings["timeout_seconds"]))
                 if self._retired or session != self._session: continue
-                entities = list(entities)[:_MAX_ENTITIES]
+                entities = entities[:_MAX_ENTITIES]
+                phase = "inventory_processing"
                 self._device_info = self._device_entry(info)
                 self._inventory = tuple(self._inventory_entry(entity) for entity in entities)
                 self._entities = {getattr(entity, "key", None): entity for entity in entities
                                   if type(getattr(entity, "key", None)) is int}
+                logger.debug("ESPHome inventory provider=%s returned=%d retained=%d",
+                             self.provider_id, len(entities), len(self._inventory))
                 def state_callback(state):
                     if self._retired or session != self._session: return
                     self._core.tasks.create(self._state(state, session), name=f"esphome-state:{self.provider_id}")
@@ -259,7 +280,7 @@ class ESPHomeNativeAPIProvider:
                 # Never surface library messages because they may contain endpoint/auth details.
                 code = str(error) if str(error) in {"missing_dependency", "missing_encryption_key", "secret_unavailable"} else "connection_failed"
                 self._error, self._connection = PhysicalProviderError(code, retryable=True), PhysicalConnection.UNAVAILABLE
-                logger.debug("ESPHome connection failed provider=%s reason=%s", self.provider_id, code)
+                logger.debug("ESPHome %s failed provider=%s reason=%s", phase, self.provider_id, code)
             finally:
                 if client is not None: await self._disconnect(client)
             if self._retired or self._stop.is_set(): break

@@ -739,6 +739,16 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             if action == "manual":
                 application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
+            elif action == "manual_onboard":
+                candidate = application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
+                    "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
+                proposal = application_service.esphome_candidate_proposal({"candidate_id": candidate["candidate_id"]})
+                device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
+                result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
+                    "candidate_last_seen": proposal["candidate_last_seen"], "device": device,
+                    "encryption_key": request.form.get("encryption_key", ""), "revision": request.form.get("revision", "")})
+                flash("ESPHome device was added disabled with no authorized measurements." if result.get("saved") else "ESPHome device could not be applied.")
             elif action in {"mdns_start", "mdns_stop", "dismiss"}:
                 payload = {"action": action, "candidate_id": request.form.get("candidate_id")}
                 application_service.esphome_discovery_action(payload)
@@ -749,8 +759,14 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     payload["device"] = {"display_name": request.form.get("display_name", ""),
                                          "host": request.form.get("host", ""), "port": int(request.form.get("port", "0"))}
                 result = application_service.esphome_device_action(payload)
-                flash("Configuration saved." if result.get("applied") else "Configuration saved but runtime application is pending.",
-                      "success" if result.get("applied") else "error")
+                if result.get("applied"):
+                    flash("Configuration saved.", "success")
+                elif action == "device_enable" and result.get("saved"):
+                    flash("Enable request was saved, but runtime did not apply it. Check ESPHome status and retry.", "error")
+                elif action == "device_enable":
+                    flash("Device could not be enabled. Check its configuration and retry.", "error")
+                else:
+                    flash("Configuration saved but runtime application is pending.", "error")
             elif action == "device_test":
                 result = application_service.esphome_test_connection({"provider_id": request.form.get("provider_id", "")})
                 session["esphome_device_test"] = result
@@ -777,7 +793,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             elif action == "mapping_create":
                 mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
                     "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
-                    "quantity": request.form.get("quantity", ""), "unit": request.form.get("unit") or None,
+                    "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
                     "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")),
                     "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
                 application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
@@ -786,10 +802,30 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             elif action == "mapping_edit":
                 mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
                     "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
-                    "quantity": request.form.get("quantity", ""), "unit": request.form.get("unit") or None,
+                    "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
                     "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")), "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
                 application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""), "mapping_id": mapping["id"], "action": "edit", "revision": request.form.get("revision", ""), "mapping": mapping})
                 flash("Mapping updated for review. Authorization was not restored.")
+            elif action == "mapping_batch":
+                provider_id = request.form.get("provider_id", "")
+                selected = set(request.form.getlist("selected_mapping"))
+                if not selected:
+                    raise ApplicationError("no_mappings_selected", "Select at least one supported entity to save.")
+                mappings = []
+                numeric = application_service.esphome_mapping_options()["numeric"]
+                for index in selected:
+                    prefix = f"mapping_{index}_"
+                    entity_key = int(request.form.get(prefix + "entity_key", "-1"))
+                    entity_type = request.form.get(prefix + "entity_type", "")
+                    quantity = request.form.get(prefix + "quantity", "")
+                    mappings.append({"id": request.form.get(prefix + "id", ""), "entity_key": entity_key,
+                        "entity_type": entity_type, "display_name": request.form.get(prefix + "name", ""),
+                        "quantity": quantity, "unit": numeric.get(quantity) if entity_type == "numeric_sensor" else None,
+                        "enabled": False, "stale_after_seconds": float(request.form.get(prefix + "freshness", "0")),
+                        "value_map": ({"true": request.form.get(prefix + "true", ""), "false": request.form.get(prefix + "false", "")} if entity_type == "binary_sensor" else None)})
+                result = application_service.esphome_mapping_batch({"provider_id": provider_id,
+                    "revision": request.form.get("revision", ""), "mappings": mappings})
+                flash(f"{result['updated']} mapping(s) saved for review; authorization was not restored.")
             elif action == "proposal":
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": request.form.get("candidate_id", "")})
                 session["esphome_proposal"] = proposal
@@ -837,19 +873,39 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         view = []
         for device in devices.get("devices", ()):
             diagnostics = device.get("diagnostics") or {}
+            enabled = device.get("enabled") is True
+            connection = diagnostics.get("connection", "unavailable")
+            status_mappings = []
+            for mapping in device.get("mappings", ()):
+                observation = mapping.get("observation")
+                if observation is not None:
+                    observation = {key: observation.get(key) for key in
+                                   ("value", "unit", "status", "available", "fresh", "age_seconds",
+                                    "received_at", "authorization")}
+                    observable = (enabled and connection == "connected"
+                                  and mapping.get("authorization") == "authorized"
+                                  and observation.get("authorization") == "authorized"
+                                  and observation.get("status") == "available"
+                                  and observation.get("available") is True
+                                  and observation.get("fresh") is True
+                                  and observation.get("value") is not None)
+                    if not observable:
+                        observation["value"] = None
+                status_mappings.append({"id": mapping.get("id"), "authorization": mapping.get("authorization"),
+                                        "observation": observation})
             view.append({"id": device.get("id"), "enabled": device.get("enabled"),
-                         "connection": diagnostics.get("connection", "unavailable"),
+                         "connection": connection,
                          "inventory_count": len(device.get("inventory", ())),
                          "authorized_count": sum(1 for item in device.get("mappings", ()) if item.get("enabled")),
-                         "mappings": [{key: mapping.get(key) for key in ("id", "authorization", "observation")}
-                                      for mapping in device.get("mappings", ())]})
+                         "mappings": status_mappings})
         return jsonify({"summary": {"configured": len(view),
-                                     "connected": sum(item["connection"] == "connected" for item in view),
+                                     "connected": sum(item["enabled"] is True and item["connection"] == "connected" for item in view),
                                      "candidates": len(candidates.get("candidates", ())),
                                      "authorized": sum(item["authorized_count"] for item in view)},
                         "revision": config.revision(config.read()),
-                        "discovery": {"state": candidates.get("session", {}).get("state", "unavailable"),
-                                      "error": candidates.get("session", {}).get("error")},
+                        "discovery": {key: candidates.get("session", {}).get(key) for key in
+                                      ("state", "error", "services_seen", "services_resolved",
+                                       "candidates_registered", "resolution_failures", "rejected")},
                         "candidates": [{key: candidate.get(key) for key in ("candidate_id", "display_name", "host", "port", "mechanism", "last_seen")}
                                        for candidate in candidates.get("candidates", ())], "devices": view})
 
@@ -1067,12 +1123,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 controller_status = {"state": "unavailable"}
         admin_network = None
         mqtt_candidates, mqtt_diagnostics = [], []
-        esphome_devices, esphome_candidates = {"enabled": False, "devices": []}, {"session": {"state": "idle"}, "candidates": []}
+        esphome_devices = {"enabled": False, "devices": []}
         esphome_mapping_options = {"numeric": {}, "binary": {}}
         esphome_credential_impacts = {}
         if area == "esphome" and application_service is not None:
             try:
-                esphome_devices, esphome_candidates = application_service.esphome_devices(), application_service.esphome_candidates()
+                esphome_devices = application_service.esphome_devices()
                 esphome_mapping_options = application_service.esphome_mapping_options()
                 for item in esphome_devices.get("devices", ()):
                     esphome_credential_impacts[item["id"]] = application_service.esphome_credential_impact(item["id"])
@@ -1081,7 +1137,6 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         esphome_summary = {"configured": len(esphome_devices.get("devices", ())),
                             "connected": sum(1 for item in esphome_devices.get("devices", ())
                                              if (item.get("diagnostics") or {}).get("connection") == "connected"),
-                            "candidates": len(esphome_candidates.get("candidates", ())),
                             "authorized": sum(1 for item in esphome_devices.get("devices", ())
                                               for mapping in item.get("mappings", ()) if mapping.get("enabled"))}
         if area == "mqtt_discovery" and application_service is not None:
@@ -1145,7 +1200,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
-                               esphome_devices=esphome_devices, esphome_candidates=esphome_candidates,
+                               esphome_devices=esphome_devices,
                                esphome_summary=esphome_summary,
                                esphome_mapping_options=esphome_mapping_options,
                                esphome_credential_impacts=esphome_credential_impacts,

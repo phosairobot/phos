@@ -1,5 +1,10 @@
 import re
+import shutil
+import subprocess
+from collections import Counter
+from html.parser import HTMLParser
 from pathlib import Path
+import pytest
 import yaml
 
 from robot.config import load_document
@@ -9,16 +14,35 @@ from robot.web.app import create_app
 KEY = "synthetic-esphome-key-must-not-appear"
 
 
+class MarkupAudit(HTMLParser):
+    def __init__(self):
+        super().__init__(); self.ids = Counter(); self.form_depth = 0; self.nested_form = False
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        if "id" in attributes: self.ids[attributes["id"]] += 1
+        if tag == "form":
+            self.nested_form |= self.form_depth > 0
+            self.form_depth += 1
+    def handle_endtag(self, tag):
+        if tag == "form": self.form_depth -= 1
+
+
 class Service:
     def __init__(self):
         self.calls = []
-        self.devices = [{"id": "node", "display_name": "Node", "host": "192.0.2.8", "port": 6053, "enabled": True, "encryption_key_ref": "esphome.node_key", "diagnostics": {"connection": "connected"}, "inventory": [{"key": 1, "name": "Temperature", "entity_type": "SensorInfo", "unit_of_measurement": "c"}, {"key": 2, "name": "Motion", "entity_type": "BinarySensorInfo"}, {"key": 3, "name": "Relay", "entity_type": "SwitchInfo"}], "mappings": []}]
+        self.action_result = None
+        self.devices = [{"id": "node", "display_name": "Node", "host": "192.0.2.8", "port": 6053, "enabled": True, "encryption_key_ref": "esphome.node_key", "diagnostics": {"connection": "connected"}, "inventory": [{"key": 1, "name": "Temperature", "entity_type": "Sensor", "unit_of_measurement": "c"}, {"key": 2, "name": "Motion", "entity_type": "BinarySensorInfo"}, {"key": 3, "name": "Relay", "entity_type": "SwitchInfo"}], "mappings": []}]
     def esphome_devices(self): return {"enabled": True, "devices": self.devices}
     def esphome_candidates(self): return {"session": {"state": "idle"}, "candidates": []}
-    def esphome_device_action(self, value): self.calls.append(("action", value)); return {"saved": True, "applied": True}
+    def esphome_device_action(self, value):
+        self.calls.append(("action", value))
+        if value["action"] in {"enable", "disable"} and (self.action_result is None or self.action_result.get("saved")):
+            self.devices[0]["enabled"] = value["action"] == "enable"
+        return self.action_result or {"saved": True, "applied": True}
     def esphome_test_connection(self, value): self.calls.append(("test", value)); return {"ok": True, "inventory": [], "identity": {}}
     def set_esphome_credential(self, value): self.calls.append(("key", value)); return {"configured": True}
     def esphome_mapping_action(self, value): self.calls.append(("mapping", value)); return {"saved": True, "applied": True}
+    def esphome_mapping_batch(self, value): self.calls.append(("batch", value)); return {"updated": len(value["mappings"]), "saved": True, "applied": True}
     def esphome_mapping_options(self): return {"numeric": {"temperature_c": "c"}, "binary": {"motion": ["moving", "stationary", "unknown"]}}
     def esphome_credential_impact(self, provider_id): return {"count": 1, "devices": [{"id": provider_id, "display_name": "Node"}], "scope": "single"}
 
@@ -38,11 +62,51 @@ def authenticated(tmp_path):
 def test_configured_device_controls_and_csrf(tmp_path):
     c, service = authenticated(tmp_path)
     page = c.get("/configuration/esphome"); html = page.get_data(as_text=True)
-    for action in ("device_edit", "device_enable", "device_disable", "device_remove", "device_test", "replace_key"): assert action in html
+    for action in ("device_edit", "device_disable", "device_remove", "device_test", "replace_key"): assert action in html
     assert c.post("/configuration/esphome/action", data={"action": "device_enable"}).status_code == 400
     response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node", "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054"})
     assert response.status_code == 302
     assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "edit", "device": {"display_name": "Changed", "host": "192.0.2.9", "port": 6054}})
+
+
+def test_enabled_device_has_one_native_disable_action_and_preserves_mappings(tmp_path):
+    c, service = authenticated(tmp_path)
+    saved_mapping = {"id": "temperature", "entity_key": 1, "enabled": True, "authorization": "authorized"}
+    service.devices[0]["mappings"] = [saved_mapping.copy()]
+    page = c.get("/configuration/esphome"); html = page.get_data(as_text=True)
+    assert html.count('data-esphome-toggle') == 1
+    assert 'form="esphome-toggle-node"' in html and 'value="device_disable" aria-label="Disable device Node" title="Disable device"' in html
+    assert html.count('value="device_enable"') == 0
+    toggle_form = re.search(r'<form id="esphome-toggle-node"[^>]*>(.*?)</form>', html).group(1)
+    assert 'name="csrf_token"' in toggle_form and 'name="revision"' in toggle_form and 'name="provider_id" value="node"' in toggle_form
+    assert c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_disable", "provider_id": "node", "revision": "r"}).status_code == 302
+    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "disable"})
+    assert service.devices[0]["mappings"] == [saved_mapping]
+
+
+def test_disabled_device_has_one_native_enable_action(tmp_path):
+    c, service = authenticated(tmp_path)
+    service.devices[0]["enabled"] = False
+    page = c.get("/configuration/esphome"); html = page.get_data(as_text=True)
+    assert html.count('data-esphome-toggle') == 1
+    assert 'form="esphome-toggle-node"' in html and 'value="device_enable" aria-label="Enable device Node" title="Enable device"' in html
+    assert html.count('value="device_disable"') == 0
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_enable", "provider_id": "node", "revision": "r"})
+    assert response.status_code == 302
+    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "enable"})
+    assert 'data-esphome-enabled="true"' in c.get("/configuration/esphome").get_data(as_text=True)
+
+
+def test_failed_device_enable_reports_actionable_runtime_error(tmp_path):
+    c, service = authenticated(tmp_path)
+    service.devices[0]["enabled"] = False
+    service.action_result = {"saved": False, "applied": False}
+    page = c.get("/configuration/esphome")
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_enable", "provider_id": "node", "revision": "r"})
+    assert response.status_code == 302
+    html = c.get(response.headers["Location"]).get_data(as_text=True)
+    assert "Device could not be enabled. Check its configuration and retry." in html
+    assert 'data-esphome-enabled="false"' in html and "connected" not in html.split('data-esphome-connection>')[1].split("<")[0]
 
 
 def test_configured_device_test_and_key_are_write_only(tmp_path):
@@ -72,14 +136,53 @@ def test_shared_credential_rotation_discloses_impact_and_requires_confirmation(t
 def test_esphome_configured_device_renders_once_with_management_and_entities(tmp_path):
     c, _ = authenticated(tmp_path); html = c.get("/configuration/esphome").get_data(as_text=True)
     assert html.count('data-esphome-entities') == 1
-    assert 'value="device_remove"' in html and 'data-esphome-mapping-form' in html
+    assert html.count('ESPHome Devices') == 1
+    assert 'esphome-device-node' in html and 'aria-label="Test connection for Node"' in html
+    assert html.count('data-esphome-entity-table') == 1
+    assert 'Save selected mappings' in html and 'data-esphome-select-all' in html
+    assert 'value="device_remove"' in html and 'name="mapping_0_quantity"' in html
     assert 'data-entity-key="1"' in html and 'data-entity-key="2"' in html
     assert 'data-esphome-inventory-only' in html
-    assert 'data-esphome-search' in html and 'data-esphome-filter="connected"' in html
+    assert html.count('data-esphome-add ') == 1
+    assert html.count('id="esphome-add-dialog"') == 1 and 'type="button" class="agent-icon-action" data-esphome-add aria-controls="esphome-add-dialog"' in html
+    assert html.count('src="/static/esphome-dialog.js"') == 1 and html.count('src="/static/esphome.js"') == 1
+    assert "MQTT announcement discovery is disabled by default" not in html
+    assert "onclick=" not in html and "<script>" not in html
+    assert "default-src 'self'" in c.get("/configuration/esphome").headers["Content-Security-Policy"]
+    assert 'name="display_name"' in html and 'name="host"' in html and 'name="port"' in html
+    assert 'name="encryption_key" type="password"' in html and 'name="action" value="manual_onboard"' in html
+    assert b"showModal" in c.get("/static/esphome-dialog.js").data
+    assert b"addEventListener(\"click\"" in c.get("/static/esphome-dialog.js").data
+    assert b"esphomeStatusUrl" in c.get("/static/esphome.js").data and b"setInterval(poll, 5000)" in c.get("/static/esphome.js").data
+    audit = MarkupAudit(); audit.feed(html)
+    assert not audit.nested_form and all(count == 1 for count in audit.ids.values())
+    assert 'data-esphome-filter="connected"' not in html
     assert 'data-esphome-device' in html and 'data-esphome-connection="connected"' in html
-    assert '3 entities' in html and '0 authorized' in html
-    assert 'data-esphome-live-status' in html and 'setInterval(poll, 5000)' in html
-    assert 'form.dataset.esphomeDirty' in html and '/configuration/esphome/status' in html
+    assert '0 measurements' in html
+    assert 'data-esphome-live-status' in html
+    assert 'data-esphome-status-url="/configuration/esphome/status"' in html
+    assert b'esphomeDirty' in c.get("/static/esphome.js").data
+
+
+def test_esphome_client_dialog_refresh_and_revoke_dom_paths():
+    node = shutil.which("node")
+    if node is None:
+        pytest.skip("Node.js is unavailable; browser client path covered only by rendered markup assertions.")
+    harness = Path(__file__).with_name("esphome_client_dom_harness.js")
+    assets = Path(__file__).parents[1] / "src" / "robot" / "web" / "static"
+    subprocess.run([node, str(harness), str(assets)], check=True, capture_output=True, text=True)
+
+
+def test_mapping_batch_route_preserves_selected_rows_and_canonical_unit(tmp_path):
+    c, service = authenticated(tmp_path); page = c.get("/configuration/esphome")
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "mapping_batch", "provider_id": "node", "revision": "r", "selected_mapping": ["0", "1"],
+        "mapping_0_id": "temperature", "mapping_0_entity_key": "1", "mapping_0_entity_type": "numeric_sensor", "mapping_0_name": "Temperature", "mapping_0_quantity": "temperature_c", "mapping_0_freshness": "30",
+        "mapping_1_id": "motion", "mapping_1_entity_key": "2", "mapping_1_entity_type": "binary_sensor", "mapping_1_name": "Motion", "mapping_1_quantity": "motion", "mapping_1_freshness": "30", "mapping_1_true": "moving", "mapping_1_false": "stationary"})
+    assert response.status_code == 302
+    operation, payload = service.calls[-1]
+    assert operation == "batch" and payload["provider_id"] == "node" and payload["revision"] == "r"
+    mappings = {item["id"]: item for item in payload["mappings"]}
+    assert mappings["temperature"]["unit"] == "c" and mappings["motion"]["value_map"] == {"true": "moving", "false": "stationary"}
 
 
 def test_esphome_status_endpoint_requires_authentication_and_is_sanitized(tmp_path):
@@ -96,3 +199,24 @@ def test_esphome_status_endpoint_requires_authentication_and_is_sanitized(tmp_pa
     assert payload["devices"][0] == {"id": "node", "enabled": True, "connection": "connected", "inventory_count": 3,
                                       "authorized_count": 0, "mappings": []}
     assert KEY not in response.get_data(as_text=True) and "encryption_key_ref" not in response.get_data(as_text=True)
+
+
+def test_status_endpoint_exposes_only_authorized_fresh_connected_observation(tmp_path):
+    c, service = authenticated(tmp_path)
+    observation = {"value": 23.5, "unit": "c", "status": "available", "available": True,
+                   "fresh": True, "age_seconds": 1.0, "authorization": "authorized"}
+    service.devices[0]["mappings"] = [{"id": "temperature-1", "enabled": True, "authorization": "authorized",
+        "observation": observation.copy()}]
+    url = "/configuration/esphome/status"
+    fresh = c.get(url, headers={"Accept": "application/json"}).get_json()
+    assert fresh["devices"][0]["mappings"][0]["observation"]["value"] == 23.5
+
+    for authorization, status, enabled in (("unauthorized", "available", True),
+                                           ("authorized", "stale", True),
+                                           ("authorized", "available", False)):
+        service.devices[0]["enabled"] = enabled
+        service.devices[0]["mappings"][0]["authorization"] = authorization
+        service.devices[0]["mappings"][0]["observation"] = dict(observation, value=999, status=status,
+            fresh=status == "available", available=status == "available")
+        payload = c.get(url, headers={"Accept": "application/json"}).get_json()
+        assert payload["devices"][0]["mappings"][0]["observation"]["value"] is None
