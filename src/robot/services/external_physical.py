@@ -67,15 +67,18 @@ class ExternalPhysicalObservationService:
             stale_after = state.get("stale_after_seconds")
             stale = bool(available and isinstance(stale_after, (int, float)) and age >= stale_after)
             status = "stale" if stale else ("available" if available else "unavailable" if observation.status is ObservationStatus.UNAVAILABLE or state.get("availability") == "offline" else "unknown")
-            result.append({
+            item = {
                 "source_id": observation.source_id, "provider": {"id": observation.provider_id, "type": state.get("provider_type", "external")},
                 "device_id": observation.device_id, "entity_id": observation.entity_id,
-                "display_name": state.get("display_name"), "zone": observation.zone,
+                "display_name": state.get("display_name"), "zone": state.get("zone", observation.zone),
                 "quantity": values.get("quantity"), "value": values.get("value") if status == "available" else None,
                 "unit": values.get("unit"), "status": status, "available": status == "available",
                 "fresh": status == "available", "age_seconds": age, "received_at": observation.timestamp,
                 "observed_at": observation.observed_at, "source_time_reliable": observation.source_time_reliable,
                 "provenance": list(observation.provenance), "authorization": "authorized",
-            })
+            }
+            if state.get("device_name") is not None:
+                item["device_name"] = state["device_name"]
+            result.append(item)
         logger.debug("PHOS external observation context stored=%d exposed=%d", len(items), len(result))
         return result

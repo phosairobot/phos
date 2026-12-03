@@ -110,6 +110,7 @@ def test_add_dialog_is_the_only_onboarding_ui(tmp_path):
     assert 'type="button" class="agent-icon-action" data-esphome-add aria-controls="esphome-add-dialog"' in html
     assert html.count('src="/static/esphome-dialog.js"') == 1
     assert 'name="display_name"' in html and 'name="host"' in html and 'name="port"' in html
+    assert 'name="zone"' in html and 'Zone (optional)' in html
     assert 'name="encryption_key" type="password" autocomplete="new-password"' in html
     assert 'name="action" value="manual_onboard"' in html
     assert "default-src 'self'" in page.headers["Content-Security-Policy"]
@@ -144,10 +145,12 @@ def test_manual_onboard_uses_authenticated_secure_service_and_write_only_storage
         "host": "192.0.2.8", "port": "6053", "encryption_key": KEY}).status_code == 400
     response = c.post("/configuration/esphome/action", data={"csrf_token": token(page), "action": "manual_onboard",
         "display_name": "Kitchen", "host": "192.0.2.8", "port": "6053", "encryption_key": KEY,
+        "zone": "  salotto  ",
         "revision": revision(page)})
     assert response.status_code == 302
     persisted = app.extensions["test_esphome_repository"].load().to_dict()["esphome"]["devices"]
     assert len(persisted) == 1 and persisted[0]["enabled"] is False and persisted[0]["mappings"] == []
+    assert persisted[0]["zone"] == "salotto"
     assert app.extensions["test_esphome_secrets"].has_secret(persisted[0]["encryption_key_ref"])
     assert service.esphome_devices()["devices"][0]["id"] == persisted[0]["id"]
     assert KEY not in response.get_data(as_text=True) and KEY not in response.headers.get("Location", "")

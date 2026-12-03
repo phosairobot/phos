@@ -179,6 +179,23 @@ def test_physical_tool_discovery_and_calls_distinguish_current_and_temporal_ques
         denied.get_physical_assessment()
 
 
+def test_mcp_physical_context_preserves_configured_esphome_zone():
+    expected = {"device_name": "ESP32 Sala", "display_name": "Temperatura DHT11", "zone": "salotto",
+                "quantity": "temperature_c", "value": 21.0, "unit": "c", "authorization": "authorized"}
+
+    class ZonedApplication(ApplicationSpy):
+        def get_physical_context(self):
+            self._call("get_physical_context")
+            return {"external_observations": [expected]}
+
+    adapter, _application = _adapter(ZonedApplication())
+    server = create_mcp_server(adapter._agent_service)
+    result = asyncio.run(server.call_tool("phos_get_physical_context", {}))
+
+    assert not result.is_error
+    assert result.structured_content["external_observations"] == [expected]
+
+
 def test_visual_state_tool_validates_arguments_and_forwards_only_authenticated_identity():
     adapter, application = _identity_adapter()
     server = create_mcp_server(adapter._agent_service)

@@ -744,7 +744,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": candidate["candidate_id"]})
                 device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
-                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")),
+                              zone=request.form.get("zone", "").strip() or None)
                 result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
                     "candidate_last_seen": proposal["candidate_last_seen"], "device": device,
                     "encryption_key": request.form.get("encryption_key", ""), "revision": request.form.get("revision", "")})
@@ -757,7 +758,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                            "action": action.removeprefix("device_")}
                 if payload["action"] == "edit":
                     payload["device"] = {"display_name": request.form.get("display_name", ""),
-                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0"))}
+                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0")),
+                                         "zone": request.form.get("zone", "").strip() or None}
                 result = application_service.esphome_device_action(payload)
                 if result.get("applied"):
                     flash("Configuration saved.", "success")

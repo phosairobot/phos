@@ -464,7 +464,8 @@ class PhosApplicationService:
         # Use the same filtered projection exposed as physical context.  It is
         # the authorization and lifecycle fence for accepted observations; the
         # administrator inventory must not read provider callbacks directly.
-        observations = self._external_observations.document(self._external_source_state)
+        observations = self._external_observations.document(
+            self._external_source_state_reader(desired.get("devices", ()), esphome_enabled=desired.get("enabled", False)))
         devices = []
         for item in desired["devices"]:
             provider = providers.get(item["id"])
@@ -492,7 +493,7 @@ class PhosApplicationService:
                                             ("value", "unit", "status", "available", "fresh",
                                              "age_seconds", "received_at", "authorization")}
                 mappings.append(entry)
-            devices.append({"id": item["id"], "display_name": item["display_name"], "enabled": item["enabled"],
+            devices.append({"id": item["id"], "display_name": item["display_name"], "zone": item.get("zone"), "enabled": item["enabled"],
                             "host": item["host"], "port": item["port"], "encryption_key_ref": item["encryption_key_ref"],
                             "configured": True, "applied": bool(provider and not provider.retired),
                             "diagnostics": provider.diagnostics() if provider and not provider.retired else None,
@@ -616,7 +617,8 @@ class PhosApplicationService:
                 document["esphome"]["enabled"] = True
         elif action == "edit":
             edit = request.get("device")
-            if not isinstance(edit, dict) or set(edit) != {"display_name", "host", "port"}:
+            if not isinstance(edit, dict) or set(edit) not in ({"display_name", "host", "port"},
+                                                                 {"display_name", "host", "port", "zone"}):
                 raise ApplicationError("invalid_request", "ESPHome device edit is invalid.")
             endpoint_changed = (device["host"], device["port"]) != (edit["host"], edit["port"])
             device.update(edit)
@@ -722,6 +724,8 @@ class PhosApplicationService:
         document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
         device = request.get("device")
         key = request.get("encryption_key")
+        if isinstance(device, dict) and isinstance(device.get("zone"), str):
+            device = {**device, "zone": device["zone"].strip() or None}
         if device is None and isinstance(request.get("provider_id"), str) and document is not None:
             device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
             if device is not None:
@@ -1099,7 +1103,7 @@ class PhosApplicationService:
         """Read-only temporal evidence assessment; does not poll or retain data."""
         assessment = self._physical_assessment.assess(self.sensors())
         assessment["external_observations"] = {
-            "sources": self._external_observations.document(self._external_source_state),
+            "sources": self._external_observations.document(self._external_source_state_reader()),
             "evidence_limitations": "Current external observations are distinct sources, not retained history or independent physical evidence.",
         }
         return assessment
@@ -1302,7 +1306,7 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
-        external = self._external_observations.document(self._external_source_state)
+        external = self._external_observations.document(self._external_source_state_reader())
         logger.debug("PHOS MCP physical context external_observations=%d", len(external))
         return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
                                             presence=self.presence(), attention=self.attention(),
@@ -1319,26 +1323,47 @@ class PhosApplicationService:
                          observation.provider_id, observation.source_id, observation.status.value)
             self._external_observations.accept(observation)
 
-    def _external_source_state(self, observation: PhysicalObservation) -> dict | None:
-        # Durable administrative revocation must fence an obsolete provider if
-        # runtime replacement/reconciliation subsequently fails.
-        if observation.provider_id.startswith("esphome-") and self._lifecycle is not None:
+    def _external_source_state_reader(self, esphome_devices=None, *, esphome_enabled=None):
+        """Snapshot persisted ESPHome authorization and zones once per read."""
+        persisted_fence_available = self._lifecycle is not None
+        if esphome_devices is None:
             try:
-                devices = self._lifecycle.config_repository.load().to_dict()["esphome"]["devices"]
-                device = next((item for item in devices if item["id"] == observation.provider_id), None)
-                if device is None or not device["enabled"]:
-                    return None
-                mapping_id = observation.source_id.split("/")[1]
-                mapping = next((item for item in device["mappings"] if item["id"] == mapping_id), None)
-                if mapping is None or not mapping["enabled"] or (observation.provider_id, mapping_id) in self._esphome_pending_authorization:
-                    return None
+                if self._lifecycle is not None:
+                    desired = self._lifecycle.config_repository.load().to_dict()["esphome"]
+                    esphome_devices, esphome_enabled = desired.get("devices", ()), desired.get("enabled", False)
+                else:
+                    esphome_devices, esphome_enabled = (), False
             except Exception:
-                return None
-        for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
-                         *getattr(self._runtime, "_esphome_providers", ())):
-            if provider.provider_id == observation.provider_id:
-                return provider.external_observation_state(observation.source_id)
-        return None
+                esphome_devices, esphome_enabled = (), False
+        configured = {item["id"]: item for item in esphome_devices
+                      if isinstance(item, dict) and isinstance(item.get("id"), str)}
+
+        def resolve(observation: PhysicalObservation) -> dict | None:
+            device = None
+            if persisted_fence_available and observation.provider_id.startswith("esphome-"):
+                device = configured.get(observation.provider_id)
+                # Durable configuration and the active provider must both
+                # authorize a source before the projection can expose it.
+                if not esphome_enabled or device is None or not device.get("enabled"):
+                    return None
+                parts = observation.source_id.removeprefix(observation.provider_id + "/").split("/")
+                if len(parts) != 2:
+                    return None
+                mapping_id = parts[0]
+                mapping = next((item for item in device.get("mappings", ()) if item.get("id") == mapping_id), None)
+                if (mapping is None or not mapping.get("enabled")
+                        or (observation.provider_id, mapping_id) in self._esphome_pending_authorization):
+                    return None
+            for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
+                             *getattr(self._runtime, "_esphome_providers", ())):
+                if provider.provider_id == observation.provider_id:
+                    state = provider.external_observation_state(observation.source_id)
+                    if state is not None and device is not None:
+                        state = {**state, "zone": device.get("zone"), "device_name": device.get("display_name")}
+                    return state
+            return None
+
+        return resolve
 
     def touch(self) -> dict:
         reader = getattr(self._runtime, "touch_status", None)

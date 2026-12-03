@@ -155,6 +155,35 @@ def test_esphome_device_actions_preserve_identity_and_revoke_endpoint_authorizat
     assert repository.load().to_dict()["esphome"]["devices"] == []
 
 
+def test_zone_only_edit_persists_metadata_without_changing_provider_or_mapping_authorization(esphome_candidate_persistence):
+    service, runtime, repository, _secrets, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    document = repository.load().to_dict()
+    mapping = {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+               "quantity": "temperature_c", "unit": "c", "enabled": True, "stale_after_seconds": 30, "value_map": None}
+    document["esphome"]["devices"][0]["mappings"] = [mapping]
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+
+    import hashlib, json
+    def revision():
+        return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+
+    result = service.esphome_device_action({"provider_id": proposal["device"]["id"], "action": "edit", "revision": revision(),
+        "device": {"display_name": "Kitchen", "host": "192.0.2.8", "port": 6053, "zone": "salotto"}})
+    saved = repository.load().to_dict()["esphome"]["devices"][0]
+    assert result["applied"] and not result["authorization_invalidated"]
+    assert saved["zone"] == "salotto" and saved["id"] == proposal["device"]["id"]
+    assert saved["mappings"] == [mapping]
+    assert f"{saved['id']}/{mapping['id']}/1-1" == f"{proposal['device']['id']}/{mapping['id']}/1-1"
+    assert saved["encryption_key_ref"] == proposal["device"]["encryption_key_ref"]
+
+    result = service.esphome_device_action({"provider_id": saved["id"], "action": "edit", "revision": revision(),
+        "device": {"display_name": "Kitchen", "host": "192.0.2.8", "port": 6053, "zone": ""}})
+    assert result["applied"]
+    assert repository.load().to_dict()["esphome"]["devices"][0]["zone"] is None
+    assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"] == [mapping]
+
+
 def test_esphome_device_action_rejects_unknown_invalid_and_stale_requests(esphome_candidate_persistence):
     service, runtime, repository, secrets, proposal = esphome_candidate_persistence
     request = _candidate_handoff_request(repository, proposal)
@@ -276,6 +305,42 @@ def test_esphome_runtime_observation_reaches_physical_context(esphome_device_obs
         assert item["provenance"] == ["esphome-native-api"]
         await runtime.core.stop()
         assert client.disconnected
+    asyncio.run(exercise())
+
+
+def test_configured_zone_projects_to_each_authorized_observation_with_one_config_read(esphome_lifecycle_integration, monkeypatch):
+    async def exercise():
+        runtime, service, provider, client, repository, _secrets = esphome_lifecycle_integration
+        import hashlib, json
+        revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+        result = service.esphome_device_action({"provider_id": provider.provider_id, "action": "edit", "revision": revision,
+            "device": {"display_name": "ESP32 Sala", "host": "192.0.2.8", "port": 6053, "zone": "salotto"}})
+        assert result["applied"] and not result["authorization_invalidated"]
+        assert service.esphome_devices()["devices"][0]["zone"] == "salotto"
+        await runtime.core.start()
+        while client.states is None:
+            await asyncio.sleep(.001)
+        client.states(SimpleNamespace(key=1, state=21.0))
+        client.states(SimpleNamespace(key=2, state=48.0))
+        while len(service._external_observations._items) != 2:
+            await asyncio.sleep(.001)
+
+        loads = 0
+        original_load = repository.load
+        def counted_load(*args, **kwargs):
+            nonlocal loads
+            loads += 1
+            return original_load(*args, **kwargs)
+        monkeypatch.setattr(repository, "load", counted_load)
+        observations = service.get_physical_context()["external_observations"]
+        assert loads == 1
+        assert len(observations) == 2
+        assert {item["zone"] for item in observations} == {"salotto"}
+        assert {item["device_name"] for item in observations} == {"ESP32 Sala"}
+        assert {(item["display_name"], item["quantity"], item["value"], item["unit"]) for item in observations} == {
+            ("Temperature", "temperature_c", 21.0, "c"), ("Humidity", "humidity_percent", 48.0, "%rh")}
+        assert all(item["authorization"] == "authorized" for item in observations)
+        await runtime.core.stop()
     asyncio.run(exercise())
 
 

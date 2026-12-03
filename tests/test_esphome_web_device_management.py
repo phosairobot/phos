@@ -64,9 +64,10 @@ def test_configured_device_controls_and_csrf(tmp_path):
     page = c.get("/configuration/esphome"); html = page.get_data(as_text=True)
     for action in ("device_edit", "device_disable", "device_remove", "device_test", "replace_key"): assert action in html
     assert c.post("/configuration/esphome/action", data={"action": "device_enable"}).status_code == 400
-    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node", "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054"})
+    assert 'name="zone" value=""' in html
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node", "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054", "zone": "salotto"})
     assert response.status_code == 302
-    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "edit", "device": {"display_name": "Changed", "host": "192.0.2.9", "port": 6054}})
+    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "edit", "device": {"display_name": "Changed", "host": "192.0.2.9", "port": 6054, "zone": "salotto"}})
 
 
 def test_enabled_device_has_one_native_disable_action_and_preserves_mappings(tmp_path):

@@ -62,10 +62,24 @@ def test_config_defaults_and_validation():
     assert RuntimeConfig.from_dict(document, base_dir=Path("."), check_paths=False).to_dict()["esphome"] == {"enabled": False, "devices": []}
     document["esphome"] = {"enabled": True, "devices": [device()]}
     assert RuntimeConfig.from_dict(document, base_dir=Path("."), check_paths=False).esphome_devices[0]["port"] == 6053
+    assert RuntimeConfig.from_dict(document, base_dir=Path("."), check_paths=False).esphome_devices[0]["zone"] is None
+    document["esphome"]["devices"][0]["zone"] = "  salotto  "
+    assert RuntimeConfig.from_dict(document, base_dir=Path("."), check_paths=False).esphome_devices[0]["zone"] == "salotto"
+    document["esphome"]["devices"][0]["zone"] = "  "
+    assert RuntimeConfig.from_dict(document, base_dir=Path("."), check_paths=False).esphome_devices[0]["zone"] is None
     for change in ({"port": 0}, {"host": "bad host"}, {"encryption_key_ref": "secret"}, {"id": "native-controller"}):
         invalid = load_document(); invalid["esphome"] = {"enabled": True, "devices": [device(**change)]}
         with pytest.raises(ConfigurationError, match="esphome: invalid"):
             RuntimeConfig.from_dict(invalid, base_dir=Path("."), check_paths=False)
+
+
+def test_zone_only_change_does_not_change_connection_or_mapping_identity():
+    from robot.esphome_config import esphome_settings_equal
+    original = device(mappings=[numeric_mapping()])
+    updated = {**original, "zone": "salotto"}
+    assert esphome_settings_equal(original, updated)
+    assert original["id"] == updated["id"]
+    assert original["mappings"] == updated["mappings"]
 
 
 def test_noise_encryption_key_validation_is_strict_and_non_echoing():
