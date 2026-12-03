@@ -59,7 +59,10 @@ the base package, install the existing optional extra into the PHOS environment:
 
 This installs both the Native API client and the optional mDNS discovery library;
 without the extra, ESPHome remains optional and reports dependency unavailability
-rather than preventing PHOS from starting.
+rather than preventing PHOS from starting. The Web Admin currently supports
+manual ESPHome onboarding; installing the discovery library does not expose
+dynamic ESPHome discovery controls in the UI. See the
+[ESPHome Native API guide](esphome-native-api.md).
 
 ### OpenCV provider invariant
 

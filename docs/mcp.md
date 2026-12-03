@@ -658,11 +658,20 @@ from authorized external physical sources. Each item has `source_id`,
 `provider` (`id` and protocol-neutral `type`), optional `device_id`, `entity_id`,
 `display_name`, and `zone`, plus `quantity`, `value`, `unit`, `status`,
 `available`, `fresh`, `age_seconds`, `received_at`, optional `observed_at`,
-`provenance`, and `authorization`. MQTT topics, credentials, and raw packets
-are never returned. A stale or unavailable item has `value: null`; an unapproved,
+`source_time_reliable`, `provenance`, and `authorization`. ESPHome records also
+include `device_name`. MQTT topics, credentials, and raw packets are never
+returned. A stale or unavailable item has `value: null`; an unapproved,
 revoked, removed, or retired source is omitted. These are distinct external
 sources, not automatically equivalent devices or independent physical evidence;
 PHOS performs no fusion, averaging, room assignment, or distributed history.
+
+For ESPHome, `device_name` is taken from the configured device's display name;
+`display_name` is the configured measurement mapping name. `zone` is the
+optional configured device zone, or `null` if absent. The
+authorized configuration is snapshotted once per physical-context read. Zone is
+descriptive metadata only and does not participate in source or authorization
+identity. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
+mapping, and credential handling.
 
 Illustrative MQTT-backed temperature item (the source ID and timestamps are
 deployment-specific):
@@ -686,6 +695,34 @@ deployment-specific):
   "observed_at": null,
   "source_time_reliable": false,
   "provenance": ["mqtt"],
+  "authorization": "authorized"
+}
+```
+
+An ESPHome-backed item additionally contains `device_name`; its mapped
+measurement name remains `display_name`. This example uses fictitious identity
+strings and an illustrative timestamp:
+
+```json
+{
+  "source_id": "esphome-example/room-temperature/1-1",
+  "provider": {"id": "esphome-example", "type": "esphome"},
+  "device_id": "example-device",
+  "entity_id": "605",
+  "display_name": "Room temperature",
+  "device_name": "Example room sensor",
+  "zone": "salotto",
+  "quantity": "temperature_c",
+  "value": 21.0,
+  "unit": "c",
+  "status": "available",
+  "available": true,
+  "fresh": true,
+  "age_seconds": 4.2,
+  "received_at": "2026-12-03T10:00:00+00:00",
+  "observed_at": null,
+  "source_time_reliable": false,
+  "provenance": ["esphome-native-api"],
   "authorization": "authorized"
 }
 ```

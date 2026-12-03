@@ -2,8 +2,9 @@
 
 PHOS optionally subscribes to explicitly configured or approved sensor topics on an external
 MQTT broker. This is observation-only: no commands, PHOS state publishing,
-or new MCP tools. Direct ESPHome Native API support
-belongs to a separate milestone.
+or new MCP tools. Direct ESPHome Native API support is a separate optional
+provider with its own configured-device and mapping workflow; see the
+[ESPHome Native API guide](esphome-native-api.md).
 
 ## Installation and boundaries
 

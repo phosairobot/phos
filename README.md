@@ -105,7 +105,7 @@ describe the same physical device or location.
 | `phos-hw` v1 USB Serial | Compatible controller telemetry and semantic LEDs | Automated protocol/lifecycle coverage; ESP32 is the reference firmware |
 | MQTT observations | Manual mappings, supported Discovery review/approval, Topic Explorer, dynamic lifecycle | Automated broker integration; maintainer-reported ESPHome-to-MCP check |
 | ESPHome over MQTT | Supported MQTT temperature/discovery subset | Automated fixture and maintainer-reported real sensor check |
-| ESPHome Native API | Not implemented | Planned |
+| ESPHome Native API | Encrypted explicit device configuration; numeric/binary entity mappings; separate authorization; current authorized observations in MCP physical context | Focused automated coverage; maintainer-reported real ESP32 Native API → mapping → authorization → MCP workflow |
 
 An agent can retrieve a native and an external temperature without knowing
 topics or device protocols:
@@ -118,7 +118,8 @@ phos_get_physical_context()
 ```
 
 The values are distinct observations, not fused evidence. See the [MQTT guide](docs/mqtt.md),
-[ESPHome over MQTT tutorial](docs/esphome-mqtt.md), and [MCP reference](docs/mcp.md).
+[ESPHome over MQTT tutorial](docs/esphome-mqtt.md), [ESPHome Native API guide](docs/esphome-native-api.md),
+and [MCP reference](docs/mcp.md).
 
 ## MCP integration
 

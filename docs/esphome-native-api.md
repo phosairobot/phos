@@ -1,131 +1,204 @@
-# ESPHome Native API foundation (05A)
+# ESPHome Native API
 
-05A adds an optional, read-only connection foundation for explicitly configured
-ESPHome Native API devices. It is not yet an end-user sensor integration: entity
-mapping, authorization, canonical physical observations, MCP values, and Web
-Admin configuration are deferred.
+PHOS supports explicitly configured ESPHome devices over the encrypted Native
+API. It reads supported sensor inventory and states; it does not proxy through
+Home Assistant or expose ESPHome device-control services. Numeric and supported
+binary entities become PHOS observations only after an administrator creates a
+mapping and separately authorizes it.
 
-## Installation and configuration
+This guide is the current reference for the ESPHome Native API path. The earlier
+05A foundation was extended by mapping, authorization, Web Admin, Physical
+Context, and MCP work. The separate [ESPHome over MQTT walkthrough](esphome-mqtt.md)
+describes the MQTT transport.
 
-Install the optional ESPHome extra on supported Python versions (the Native API
-client currently requires Python 3.11 or later). It installs both
-`aioesphomeapi` and the optional `zeroconf` mDNS discovery library:
+## Install and configure
+
+Install the optional ESPHome dependencies (Python 3.11 or later):
 
 ```bash
 pip install 'phos-robot[esphome]'
 ```
 
-From a PHOS source checkout, use the project virtual environment instead:
+From a source checkout:
 
 ```bash
 .venv/bin/python -m pip install -e '.[esphome]'
 ```
 
-ESPHome is disabled by default. Add a device only after storing its ESPHome API
-Noise encryption key in the existing encrypted secret store under the named
-reference; the key itself never belongs in `phos.yaml`.
+ESPHome is disabled by default. In **Connectivity → ESPHome**, use **Add device**
+to enter a name, optional zone, host/IP, port, and encryption key. The key field
+is write-only: PHOS validates and stores the Noise key through its existing
+encrypted secret service and does not return it to the page. A new device starts
+disabled. Enable it and use **Test connection** to check the encrypted endpoint;
+a successful test is not a claim that the long-lived provider is connected.
+
+The canonical `esphome` configuration remains secret-free. For example, the
+following is a documentation-only device shape using a reserved example address
+and fictitious IDs. No encryption-key value appears in configuration:
 
 ```yaml
 esphome:
   enabled: true
   devices:
-    - id: living-room-esphome
-      display_name: Living Room ESPHome
+    - id: example-room
+      display_name: Example room
+      zone: salotto
       enabled: true
       host: 192.0.2.10
       port: 6053
-      encryption_key_ref: esphome.living_room_key
+      encryption_key_ref: esphome.example_room_key
       timeout_seconds: 10
       retry_initial_seconds: 1
       retry_max_seconds: 30
-      mappings:
-        - id: temperature
-          entity_key: 1
-          entity_type: numeric_sensor
-          display_name: Temperature
-          quantity: temperature_c
-          unit: c
-          enabled: true
-          stale_after_seconds: 60
-          value_map: null
+      mappings: []
 ```
 
-At most eight explicit devices and 64 mappings per device are supported. Each
-mapping has a stable PHOS ID, a Native API entity key and type, explicit
-authorization (`enabled`), and a freshness timeout. Numeric mappings support
-only canonical numeric quantities/units; binary mappings support only explicit
-presence, occupancy, motion, contact, or proximity values through `value_map`.
-Connections require a Noise encryption-key reference. There is
-no unencrypted fallback, Home Assistant dependency, or automatic authorization
-based on network presence.
+`zone` is optional and backward-compatible. Missing, null, or blank input means
+no configured zone; non-empty values are trimmed and validated as descriptive
+text (up to 128 characters). PHOS does not impose a room taxonomy or infer a
+zone from a device name, host, MAC address, or discovery metadata. Changing the
+zone does not change provider, entity, source, mapping, or authorization
+identity, and does not require a Native API connection restart. The same
+free-form descriptive convention is used for MQTT source zones; there is no
+separate ESPHome zone taxonomy.
 
-## Lifecycle and inventory
+Configuration supports up to eight explicitly configured devices and up to 64
+mappings per device. A mapping records its stable PHOS mapping ID, Native API
+entity key and type, human-readable name, semantic quantity, canonical unit (for
+numeric entities), freshness threshold, authorization state, and binary value
+map where applicable. Numeric mappings use the canonical quantity/unit pairs:
 
-Configured MQTT brokers can optionally enable `mqtt.discovery.esphome_announcements`.
-That adds only the bounded `esphome/discover/+` subscription and forwards valid
-announcement metadata into the transient ESPHome candidate registry with broker
-provenance. Retained announcements are metadata only; they never connect,
-authorize, configure, or create a physical observation.
+| Quantity | Unit | Quantity | Unit |
+| --- | --- | --- | --- |
+| `temperature_c` | `c` | `humidity_percent` | `%rh` |
+| `pressure_hpa` | `hpa` | `eco2_ppm` | `ppm` |
+| `co2_ppm` | `ppm` | `tvoc_ppb` | `ppb` |
+| `aqi_uba` | `index` | `aht21_temperature_c` | `c` |
+| `illuminance_lux` | `lx` | `distance_m` | `m` |
+| `particulate_ug_m3` | `ug/m3` | `voc_ppb` | `ppb` |
+| `pm1_ug_m3` | `ug/m3` | `pm2_5_ug_m3` | `ug/m3` |
+| `pm10_ug_m3` | `ug/m3` | `acceleration_m_s2` | `m/s2` |
+| `angular_velocity_dps` | `deg/s` | `vibration_m_s2` | `m/s2` |
 
-An administrator can also start a single bounded mDNS scan for
-`_esphomelib._tcp.local.` through the application lifecycle transport. The scan
-uses the optional `zeroconf.asyncio` dependency when present, stops after at
-most 30 seconds (or earlier on request), and reports an unavailable dependency
-with a sanitized status. mDNS and MQTT records share the same bounded candidate
-registry and are correlated only by a supplied stable device identity; hostname
-or address alone never joins records across discovery transports. This metadata
-does not alter configured endpoints or establish Native API connections.
+The mapping service validates and derives canonical units; clients cannot
+authorize arbitrary quantity/unit pairs. Supported binary quantities are
+presence, occupancy, motion, contact, and proximity. Binary Native API states
+use fixed source identities `true` and `false`; their PHOS meanings are selected
+in the mapping editor. Unsupported inventory remains visible to administration
+but cannot be mapped into observations.
 
-## Candidate handoff and diagnostics
+## Web Admin workflow
 
-Administrative clients can request a detached proposal for a current candidate.
-It contains the candidate and advertised identity, provenance, a generated provider
-ID and managed secret reference, plus a disabled device configuration with no
-mappings. The administrator must review the endpoint and provide a write-only
-Noise key. A proposal neither stores a secret nor opens a connection.
+The ESPHome page is a manually managed configured-device list; it does not
+present dynamic mDNS or MQTT-announcement discovery candidates or proposal
+controls. Internal discovery/candidate services do not constitute a supported
+user-facing workflow in this page. Add a device with its Noise key, enable it,
+and test the connection. In **Measurements**, select
+**Edit measurement** for an inventory entity, choose its semantic mapping, and
+save selected mappings. Saving creates or edits the mapping but does not
+authorize it. Use the separate **Authorize** action to expose eligible values;
+**Revoke** removes that permission without deleting the mapping. New or edited
+mappings remain unauthorized until separately approved. Authorization checks
+are enforced again server-side against the persisted configuration and current
+provider lifecycle state.
 
-The explicit connection test makes one bounded encrypted Native API connection,
-retrieves sanitized device information and at most 256 entity descriptions, then
-disconnects. It does not subscribe to state or create observations. A configured
-device may use its existing secret reference; a proposal or manual endpoint uses
-the supplied transient key. The reported identity is protocol-reported metadata,
-not cryptographic hardware attestation; advertised and authenticated identities
-are returned separately and disagreements are explicit.
+The entity editor and device configuration use revision-checked, CSRF-protected
+administrative forms. Mapping save is one native HTML POST per selected batch;
+unselected entities are not committed. Device removal, enable/disable, key
+replacement, authorization, and revocation remain distinct operations. Shared
+credential replacement discloses and confirms the affected device scope.
 
-Configuration handoff requires an unchanged candidate `last_seen` value and the
-normal configuration revision. It writes a dedicated key then persists through
-the existing configuration/reconciliation path, with the device disabled and no
-authorized mappings. Failed persistence or reconciliation is reported as failed;
-PHOS makes a best-effort removal of the newly-created dedicated secret, after
-which the administrator can correct the failure and retry.
+Saved mappings remain visible in Measurements while a device is offline. The
+table's observation value is shown only when the device is enabled and connected
+and the authorized observation is available and fresh. Reapproving a revoked
+mapping requires a new eligible observation; revocation does not reveal the old
+value again. Disabled or disconnected ESPHome devices do not contribute a
+current observation to MCP; the persisted mapping remains visible in Web Admin.
 
-Each device is registered through the existing physical-provider lifecycle and
-connects independently. The provider authenticates an encrypted Native API
-session, retrieves device metadata and a bounded inventory (up to 256 entity
-descriptions), installs a state subscription, and reconnects with bounded
-backoff after loss. Retired, disabled, removed, and replaced instances fence
-their old callbacks before disconnecting.
+## Observation and MCP projection
 
-Diagnostics provide connection state, sanitized failure code, connection times,
-device identity when supplied by the protocol, and inventory count. They never
-include the encryption key or entity state values.
+Authorized ESPHome observations enter the shared physical observation ingress
+and appear in `phos_get_physical_context` and the `phos://physical-context`
+Resource under `external_observations`. They do not overwrite native sensor
+snapshots or enter native measurement history. The external projection includes
+provider/source/entity identity, quantity, value, unit, status, availability,
+freshness, timing and provenance fields. ESPHome records also include
+`device_name` from the configured device display name; `display_name` is the
+configured mapping name. `zone` comes only from the configured device zone and
+is `null` when not configured.
 
-The state subscription is deliberately inert in 05A. Initial snapshots and
-later state callbacks are ignored after ownership validation: they do not enter
-canonical ingress, native snapshots, measurement history, or MCP
-`external_observations`. Entity inventory refreshes after every successful
-reconnection.
+For example, the following is a sanitized, illustrative subset of one fresh
+authorized observation (the actual document also includes source, provider,
+entity, freshness and timing metadata):
 
-## Security and remaining work
+```json
+{
+  "device_name": "Example room sensor",
+  "display_name": "Room temperature",
+  "zone": "salotto",
+  "quantity": "temperature_c",
+  "value": 21.0,
+  "unit": "c"
+}
+```
 
-The provider never calls ESPHome command/service APIs. It does not control
-switches, lights, climate, covers, buttons, firmware, or any arbitrary device
-operation.
+Only persisted authorized mappings from enabled devices are projected. A value
+is included only when the observation is currently available and fresh. Stale
+or unavailable observations never expose a value; stale observations have
+`value: null` and `available: false`. Unapproved, revoked, removed, and retired
+sources are excluded. The configuration authorization snapshot is read once per
+context projection, not once per observation. Revocation and lifecycle fencing
+remain fail-closed.
 
-05B will add explicit semantic entity mapping and authorization before any
-physical observation can enter PHOS. 05C will add the Web Admin workflow. 05D
-will address later verification/operational work. A maintainer hardware check
-for 05A should configure one encrypted device, confirm its identity and entity
-inventory in sanitized diagnostics, restart or disconnect it to observe a new
-connection generation, then confirm no native context, history, or MCP external
-observation has changed.
+There is no new ESPHome-specific MCP tool or Resource. Agents use the existing
+permission-checked physical-context interfaces. MCP does not expose a raw
+device-control API, encryption key, host or Native API action operation.
+
+The projection keeps four names/identities distinct: `provider.id` is the
+configured PHOS device ID; `device_id`, when supplied by ESPHome, is its
+protocol-reported device identity; `device_name` is the administrator's
+configured device display name; and `display_name` is the measurement mapping
+name. `entity_id` is the mapped Native API entity key. `source_id` identifies
+the provider, mapping and active generation/authorization epoch. The optional
+`zone` is descriptive device metadata only.
+
+## Provider and security boundaries
+
+The optional provider uses `aioesphomeapi` through PHOS's existing provider
+lifecycle and requires a Noise encryption-key reference resolved by trusted
+runtime code through `SecretsService`. The secret is not stored in `phos.yaml`,
+rendered by Web Admin, returned in API payloads, or written to diagnostics.
+Missing dependencies, credentials, or connectivity do not authorize any
+mapping. Devices and mappings are explicit; discovery metadata is not an
+authorization identity or onboarding requirement.
+
+Connections are observation-only. PHOS does not call ESPHome switch, light,
+climate, cover, button, firmware, or other command/service APIs. Native API
+connection tests retrieve sanitized device metadata and bounded entity
+inventory, then disconnect; they do not authorize a mapping or establish the
+long-lived provider's operational state.
+
+## Verification status and limits
+
+Focused automated tests cover configuration validation, encrypted onboarding,
+mapping save and authorization, lifecycle reconciliation, freshness and
+fail-closed MCP projection. The recorded ESPHome, application-service, Physical
+Context and MCP verification command and result were:
+
+```bash
+.venv/bin/pytest -q tests/test_esphome_provider.py tests/test_esphome_web_device_management.py tests/test_esphome_web_entity_mapping.py tests/test_esphome_web_onboarding.py tests/test_application_service.py tests/test_external_physical_context.py tests/test_physical_context.py tests/test_mcp_server.py -k 'not test_esphome_discovery_admin_contract_exposes_candidates_and_queues_mdns_action and not test_streamable_http_listen_delivers_presence_and_attention_resource_cues'
+# 159 passed, 2 deselected, 1 warning
+```
+
+The separately run `tests/test_mcp_server.py::test_streamable_http_listen_delivers_presence_and_attention_resource_cues`
+passed. The excluded discovery-admin test has an existing assertion mismatch:
+it expects the older mDNS status shape without current service counters. This is
+not live mDNS LAN verification. The project-wide test suite was not run after
+the latest ESPHome/zone work.
+
+The maintainer has reported successful real ESP32 Native API → mapping →
+authorization → MCP workflow acceptance. The recorded report does not enumerate
+the tested entity types or confirm that device name and zone metadata were
+checked on hardware. No claim is made here for every entity type, connection
+recovery case, mDNS LAN behavior, or hardware zone propagation. The roadmap
+records these evidence limits.

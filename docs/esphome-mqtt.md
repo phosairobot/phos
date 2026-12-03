@@ -2,7 +2,8 @@
 
 This guide connects an ESPHome temperature sensor to PHOS through an existing
 MQTT broker. It uses the implemented MQTT observation provider and supported
-MQTT Discovery subset; it does not use the planned ESPHome Native API.
+MQTT Discovery subset; it does not use the separate supported
+[ESPHome Native API integration](esphome-native-api.md).
 
 ## Before you begin
 

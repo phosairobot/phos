@@ -127,12 +127,14 @@ runtime is required for physical execution.
 ## Distributed physical context
 
 PHOS can combine its native Pi adapters, compatible USB Serial controllers, and
-authorized MQTT observation providers in one semantic interface. Supported
-ESPHome devices communicate through MQTT; ESPHome Native API support is planned,
-not current. External measurements retain provider, source, device, entity,
-availability, freshness, and provenance information, and never overwrite the
-native sensor snapshot. Read the [MQTT observations guide](mqtt.md) or the
-[ESPHome over MQTT tutorial](esphome-mqtt.md) for setup details.
+authorized MQTT or ESPHome Native API observation providers in one semantic
+interface. ESPHome Native API devices are configured explicitly with encrypted
+connections; supported numeric and binary entities require mappings and
+separate authorization. External measurements retain provider, source, device,
+entity, availability, freshness, and provenance information, and never
+overwrite the native sensor snapshot. See the [MQTT observations guide](mqtt.md),
+[ESPHome over MQTT tutorial](esphome-mqtt.md), and
+[ESPHome Native API guide](esphome-native-api.md).
 
 ## One physical interface, different agents
 

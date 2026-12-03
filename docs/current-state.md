@@ -2,120 +2,40 @@
 
 This file is an implementation handoff for coding agents. It records what is present in the checked-out repository and distinguishes implementation from hardware verification.
 
-## Identity and baseline
+## Current implementation summary
 
-### Physical provider foundation
+PHOS keeps the `robot` namespace, Raspberry Pi 3 target, and existing Core,
+application-service, lifecycle, and MCP boundaries. See
+[Architecture](architecture.md) and [Development](development.md) for the
+canonical technical references.
 
-The native serial controller is adapted through the provider-independent
-`robot.physical.PhysicalProvider` protocol and `PhysicalProviderBehavior`,
-registered with the existing Core lifecycle. `NativeSerialPhysicalProvider`
-delivers validated, bounded immutable observations through the existing Core
-event bus to runtime-owned sensor handlers. Concurrent instances have distinct
-IDs; the existing native source binding alone updates legacy sensor snapshots.
-Canonical ingress validates known measurement and native semantic payloads;
-provider clock claims need a runtime-owned allowlist and skew check to qualify
-for source-time ordering. A bounded RAM diagnostic buffer retains conflict and
-rejection evidence for the lifetime of each provider behavior.
-REST/MCP shapes, serial protocol, heartbeat/capabilities, hot reconfiguration,
-touch and semantic LED control retain their existing boundaries.
-See the [provider implementation and limits](architecture/physical-provider-interface.md).
-Optional MQTT observation ingress is implemented; see [MQTT](mqtt.md). MQTT
-sources remain isolated from native context and history: authorized current
-values are exposed separately as MCP `external_observations`, not merged into
-native snapshots or retained history. Direct ESPHome Native API entity mapping,
-authorization, and source-aware public history remain deferred. The optional
-encrypted ESPHome Native API foundation is now implemented; see [ESPHome Native
-API](esphome-native-api.md).
+The provider-independent physical lifecycle supports the native serial
+controller, optional MQTT, and optional ESPHome Native API observations. MQTT
+and ESPHome measurements remain separate from native sensor snapshots and
+native retained history. Authorized current external observations are exposed
+through the existing MCP physical-context projection.
 
-ESPHome Native API 05B adds explicit per-entity numeric/binary mappings. Only
-enabled mappings whose entity key and inventory type match can submit a
-canonical observation; they appear as authorized `external_observations` with
-`esphome-native-api` provenance. Subscription callbacks during the conservative
-post-connect initialization window are withheld because the protocol does not
-provide a capture timestamp distinguishing cached initial state from a new
-measurement. Native snapshots and history remain unchanged.
+ESPHome Native API uses explicitly configured encrypted devices, bounded
+inventory, numeric/binary mapping, separate authorization/revocation, and
+write-only credential handling. The Web Admin supports manual onboarding,
+device actions, per-device mapping batch save, and optional descriptive zone
+metadata. Zone comes from persisted device configuration and is included in
+authorized ESPHome observation output; it does not change identities or trigger
+a provider restart. Full operation, security, and projection details are in the
+[ESPHome Native API guide](esphome-native-api.md).
 
-ESPHome 05C.1 adds revision-checked application-service operations for detached
-device, inventory, and mapping status; full secret-free device configuration;
-and mapping create, edit, approve, revoke, and removal actions. Configuration
-is validated and persisted before runtime reconciliation. A reconciliation
-failure is reported as not applied; encryption keys remain references only.
+The maintainer has reported real ESP32 Native API → mapping → authorization →
+MCP workflow acceptance. This handoff does not claim that zone propagation,
+every entity type, or every recovery path has been hardware-tested. Focused
+automated coverage exists; a complete-project regression run after the latest
+zone changes is not recorded here. See the [roadmap](roadmap.md) for current
+acceptance gaps.
 
-ESPHome 05C.3B adds opt-in forwarding of `esphome/discover/+` MQTT metadata to
-the bounded transient candidate registry. The forwarding callback belongs to the
-live broker provider and is fenced on retirement; announcements remain untrusted
-metadata, not providers, mappings, or observations.
+The ESPHome UI intentionally exposes manual configured-device administration;
+internal candidate-registry and discovery services do not imply visible
+discovery or proposal controls in this UI.
 
-ESPHome 05C.3C adds an administrator-started, bounded (maximum 30-second)
-`_esphomelib._tcp.local.` mDNS metadata scan. It is optional when
-`zeroconf.asyncio` is unavailable, has one fenced session at a time, and its
-browser resources are closed with the application service. Advertisements only
-update the same transient candidate registry; they never connect, configure,
-authorize, or expose a device.
-
-ESPHome 05C.3D adds detached candidate configuration proposals, bounded
-one-shot encrypted connection tests, and revision- and candidate-fenced
-configuration handoff. Tests retrieve only sanitized device metadata and a
-bounded entity inventory, then disconnect without subscribing to state. New
-devices are explicitly disabled and contain no authorized mappings.
-
-ESPHome 05C.4A.1 completes focused backend and route verification for candidate
-onboarding. Diagnostic state is session-bound and invalidated on a new proposal;
-hand-off tests cover secret-write, persistence, and runtime-application failures.
-Credentials are removed only when configuration did not become durable.
-
-ESPHome 05C.4A.2 binds configured-device edit, enable/disable, removal,
-diagnostic testing and write-only key replacement to the existing administrative
-operations. Browser and hardware interaction verification remain deferred.
-
-ESPHome 05C.4B is complete. 05C.4B.1 adds the entity inventory and semantic mapping editor
-uses the existing authorized physical-context projection to display only fresh,
-available accepted observations for the exact ESPHome provider, mapping source,
-and entity identity. Stale, unavailable, awaiting, unmapped, and unauthorized
-states never present a previous value as current. Targeted acceptance covers
-numeric and binary form handling, immutable mapping identity, revision and
-semantic-validation failures, lifecycle authorization fencing, and detached
-read-model data. 05C.4B.2 adds per-entity approval, revocation and reapproval
-through the existing Web Admin route and application-service boundary. Its
-focused integrated acceptance uses the deterministic Native API client mock to
-verify persistence, in-place provider authorization updates, independent mapped
-entities, authorized-context projection, revocation, obsolete-callback fencing,
-and reapproval requiring a new eligible observation. Browser automation and
-real ESPHome hardware acceptance remain deferred.
-
-Deferred acceptance remains explicit: 05C.4C covers shared-credential rotation
-confirmation and responsive interaction refinement; 05C.5 covers real browser
-JavaScript, independent form interaction, remaining route errors, production
-lifecycle reconciliation, MQTT announcement discovery, and authorization/stale
-lifecycle acceptance. 05D covers real encrypted Native API hardware, credential
-rotation, mDNS, reconnection/MQTT coexistence, and full-regression acceptance.
-
-ESPHome 05C.4C.1 adds a responsive server-rendered device inventory layout:
-operational device summaries, expandable entity sections, progressive
-client-side search and status filters, wrapping action groups, and narrow-screen
-form layout. These controls do not poll or change configuration. Server-rendered
-coverage verifies their hooks and preserves the existing operations; real browser
-interaction and viewport acceptance remain deferred to 05C.5 and 05C.4C.2.
-
-ESPHome 05C.4C.2 adds an authenticated, sanitized read-only Web Admin status
-endpoint and a bounded five-second single-flight page poll. It pauses while the
-page is hidden, resumes when visible, stops on authentication failure, and
-updates only status-specific DOM text. Forms, revision fields, expanded sections,
-search/filter state, and credential inputs are not replaced or serialized;
-dirty forms retain their original revision for backend conflict handling. Browser
-execution and viewport acceptance remain deferred.
-
-ESPHome 05C.4C.3 adds shared-credential impact disclosure and confirmation.
-The credential form lists the current affected configured devices without
-exposing a credential value. The application service recomputes the affected
-provider scope at mutation time and rejects a missing or changed confirmation
-scope before secret storage. Browser interaction and real encrypted-device
-credential-rotation acceptance remain deferred.
-
-ESPHome 05C.2 validates write-only Base64 32-byte Noise keys before storage in
-the existing encrypted `SecretsService`. Credential status exposes only the
-reference and configured state. Rotation refreshes only the affected provider;
-deletion is explicit and refused for a reference shared by another device.
+## Identity and hardware baseline
 
 ### Hardware baseline
 
@@ -912,10 +832,11 @@ entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
 candidate removal, MCP Inspector, and ChatGPT retrieval.
 
 Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
-current Web Admin supports explicit broker manual mappings and completion/edit
-of a Discovery candidate, but Topic Explorer does not create a mapping. ESPHome
-Native API, source fusion, spatial inference, distributed history, and
-provider-specific MCP tools remain outside this completed MQTT milestone.
+current MQTT Web Admin supports explicit broker manual mappings and
+completion/edit of a Discovery candidate, but Topic Explorer does not create a
+mapping. ESPHome Native API is implemented as a separate provider; source fusion,
+spatial inference, distributed history, and provider-specific MCP tools remain
+outside this completed MQTT milestone.
 
 ### Regression closure follow-up (04J.2)
 
@@ -934,11 +855,11 @@ maintainer completed the final full regression run successfully: **1765 passed,
 
 MQTT milestones **04J**, **04J.1**, and **04J.2** are complete. The MQTT
 subsystem is accepted for its implemented read-only scope, based on its focused
-broker/lifecycle coverage, the final complete automated regression result above,
-and the maintainer-reported Mosquitto/ESPHome hardware acceptance. Guided Manual
-Mapping (**04L.3**) remains an open, non-blocking backlog item. **05A — ESPHome
-Native API Foundation** is ready to start as the next separately scoped
-milestone; this does not make it part of the MQTT implementation.
+broker/lifecycle coverage, the historical complete automated regression result
+above, and maintainer-reported Mosquitto/ESPHome hardware acceptance. Guided
+Manual Mapping (**04L.3**) remains an open, non-blocking MQTT backlog item.
+ESPHome Native API milestones were implemented subsequently; current status and
+remaining work are in the [roadmap](roadmap.md).
 
 The accepted baseline was recorded at Git revision
 `0f8fc0fa246a4bbf1ba411cb5356c61fc10c2bef`

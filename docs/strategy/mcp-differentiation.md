@@ -20,7 +20,9 @@ checked expressive operations. Their implementations are in
 `src/robot/services/physical_context.py`, `physical_assessment.py`,
 `temporal_history.py`, `agent_permissions.py`, `src/robot/mcp/server.py` and the
 existing Core/UI/Voice paths. Spatial multi-source interpretation remains a
-proposal; connectivity must not be marketed as implemented MQTT/ESPHome support.
+proposal. MQTT and ESPHome Native API are implemented as bounded,
+observation-only integrations; this does not imply source fusion, spatial
+interpretation, or generic device control.
 
 ## Differentiation commitments
 

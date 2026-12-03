@@ -421,8 +421,8 @@ compatible for direct consumers, while runtime composition selects the provider
 ingress path. Touch and expressive LED output keep their existing services.
 The internal envelope does not change REST/MCP contracts or history semantics.
 
-MQTT is an optional observation-only provider; ESPHome Native API remains a
-subsequent optional provider. Distributed source
+MQTT is an optional observation-only provider; at the time this ADR was
+accepted, ESPHome Native API remained a subsequent optional provider. Distributed source
 configuration, spatial/fusion logic, source-aware history and public contract
 extensions remain separate milestones. Reject a second provider/sensor manager,
 third event bus, universal actuation API or required network/cloud dependency.
@@ -468,3 +468,10 @@ snapshots, temporal history, external MCP observations, or any public
 provider-specific tool. Explicit semantic entity mapping and authorization are
 the separate 05B acceptance boundary. This preserves MQTT/native isolation and
 prevents connectivity from becoming source authorization.
+
+**Implementation update:** Subsequent 05B/05C work implemented the ESPHome
+provider, semantic entity mapping, separate authorization, Web Admin, and the
+current authorized physical-context projection. The original decision remains
+the security and scope boundary: encrypted explicit devices, observation-only
+access, and no authorization from connectivity. See the [current ESPHome guide](esphome-native-api.md)
+and [roadmap](roadmap.md) for present status and verification limits.

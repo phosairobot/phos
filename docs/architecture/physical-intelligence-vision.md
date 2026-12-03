@@ -30,6 +30,15 @@ authoritative for implemented boundaries. This proposal extends ADR-002/003,
 008, 012, 015, 017/018, 025, and 026; implementation requires a separately
 approved vertical milestone. Python namespace `robot` remains unchanged.
 
+> **Implementation status update (2026-12-03):** this audit is a historical
+> snapshot, not the current runtime inventory. Since its 2026-11-26 audit,
+> encrypted ESPHome Native API onboarding, numeric/binary entity mapping,
+> authorization and current authorized MCP physical-context projection have
+> been implemented. Optional `aioesphomeapi` and `zeroconf` dependencies and
+> secret-store support are present. See the [current ESPHome guide](../esphome-native-api.md)
+> and [implementation handoff](../current-state.md). The broader PI design,
+> source fusion, spatial model and further acceptance gates remain proposals.
+
 ## Audit scope and evidence limits
 
 The audit covered the tracked repository inventory, public documentation,
@@ -56,7 +65,7 @@ Paths below refer to the audited source, not proposed modules.
 | --- | --- | --- |
 | Composition/lifecycle | `src/robot/main.py::build_application`, `runtime.py::build_runtime`, `PhosRuntime.start/stop`; `core/runtime.py::RobotCore`, behavior and task ownership | Extend this graph; no second runtime or provider process by default. Optional network-provider failure policy needs definition. |
 | Configuration | `src/robot/config.py::RuntimeConfig`, `ConfigRepository`; `config/phos.yaml`; `web/configuration.py`, `web/domains.py` | YAML-only, strict validation and atomic persistence exist. New optional integration/source/space settings and explicit migrations are absent. |
-| Secrets | `src/robot/secrets.py::SecretsService`, `web/secrets.py`, agent credential services | Reuse external encrypted storage and write-only administration. MQTT/ESPHome secret slots do not exist. |
+| Secrets | `src/robot/secrets.py::SecretsService`, `web/secrets.py`, agent credential services | At this audit snapshot, MQTT/ESPHome secret slots were not yet implemented; current ESPHome uses the existing encrypted secret store and write-only administration. |
 | Local sensors | `src/robot/sensors.py` provider protocols, `EnvironmentalSensorService`, `AirQualitySensorService`, `IMUSensorService`; `hardware/environmental.py`, `bme280.py`, `bmp280.py`, `mpu6050.py` | Family-specific snapshots and worker ownership exist. No general multi-source registry. ENS160 is controller-backed in current composition. |
 | Native connectivity | `hardware/controller_protocol.py::ControllerMessage`, `JsonLinesDecoder`; `hardware/serial_controller.py::ControllerService`, `SerialControllerTransport` | Bounded 8192-byte JSONL, capabilities, heartbeat, reconnect, generations, pushed measurements and resolved LED commands exist. It is not a generic MQTT/ESPHome provider. |
 | ESP32 boundary | `docs/hardware-controller.md`, `tests/test_controller_protocol.py` | Documented companion ENS160/AHT21 and WS2812B support; firmware internals outside audit scope. Reserved protocol command names do not imply exposed controls. |
@@ -75,7 +84,7 @@ Paths below refer to the audited source, not proposed modules.
 | MCP | `mcp/server.py` adapter, tools/resources, `McpServerManager`, semantic resource bridge | Embedded Streamable HTTP, read tools, evidence/history, object and JPEG reads, semantic actions and subscription cues exist. No new tools required to start connectivity work. |
 | Authentication/authorization | `services/agent_identity.py`, `agent_permissions.py`, `agent_credentials.py`; `web/auth.py`, `admin_access.py` | Identity, operation permission and capability are separate. No per-space/source read policy; current trusted-local compatibility can be uncredentialed. |
 | Web administration | `web/app.py`, templates/static assets, lifecycle IPC in `lifecycle_channel.py` | Configuration, credentials, controller diagnostics and subsystem views exist. Extend these boundaries only when a milestone needs operator controls. |
-| Packaging/deployment | `pyproject.toml`, requirement files, `deploy/phos.service`, `scripts/install-phos.sh`, `run_pi.sh` | Python >=3.9 base; MCP extra requires >=3.11. No MQTT/ESPHome dependencies. Preserve optional imports and Pi 3 budget. |
+| Packaging/deployment | `pyproject.toml`, requirement files, `deploy/phos.service`, `scripts/install-phos.sh`, `run_pi.sh` | At this audit snapshot there were no MQTT/ESPHome extras; current packaging declares both as optional extras. Preserve optional imports and Pi 3 budget. |
 | Verification/release | `tests/`, `.github/workflows/ci.yml`, `scripts/ci_validate.sh`, `ci_report.py`, `tests/test_release.py`; `deploy-pages.yml` | Software tests, compilation, strict MkDocs and post-publication release provenance checks exist. Hardware, firmware and separate bridge validation are not provided by this CI. |
 
 ### Documentation inconsistencies to preserve as findings
@@ -83,10 +92,11 @@ Paths below refer to the audited source, not proposed modules.
 - Older passages of `docs/development.md` and `docs/current-state.md` describe
   JSON/legacy overrides. `ConfigRepository` and ADR-026 reject JSON and own one
   active YAML file. These older passages must not guide new schema work.
-- The early physical-context subsection of `docs/architecture.md` says there is
-  no MCP adapter; `mcp/server.py` exposes context and assessment tools/resources.
-  Later documentation records those milestones. Read the source and current MCP
-  contract together, not the early subsection alone.
+- At the time of this audit, an early physical-context subsection of
+  `docs/architecture.md` said there was no MCP adapter; `mcp/server.py` already
+  exposed context and assessment tools/resources. The architecture overview has
+  since been corrected. Read the source and current MCP contract together when
+  assessing historical audit notes.
 - CCS811 and early version milestones remain in historical roadmap/development
   passages; current `build_runtime` requires controller-backed ENS160 for enabled
   air quality. Do not reintroduce a Pi CCS811 dependency from historical text.
