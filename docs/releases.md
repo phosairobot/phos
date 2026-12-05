@@ -7,12 +7,23 @@ classes:
 
 # Releases
 
-## PHOS 1.9.0
+## PHOS 1.10.0 (release candidate)
 
-**Physical Context & Object Awareness.** `robot.__version__` reports **1.9.0**,
-but the current working commit is untagged. Treat development-branch additions
-as unreleased unless a published tag/release establishes otherwise. The source
-includes bounded RAM-only temporal physical history, a
+**Physical Connectivity & Secure Agent Access.** `robot.__version__` reports
+**1.10.0**. This unpublished release candidate adds optional MQTT and encrypted
+ESPHome Native API observations through the provider-neutral physical context,
+Web Administration mapping/authorization controls, and fail-closed MCP bearer
+authentication. It does not rewrite the historical 1.9.1 tag or earlier release
+records.
+
+[Read the 1.10.0 release record](release-1.10.0.md){ .md-button .md-button--primary }
+
+## PHOS 1.9.0 (historical)
+
+**Physical Context & Object Awareness.** At the 1.9.0 release candidate,
+`robot.__version__` reported **1.9.0**. This historical record does not describe
+the current development version or alter the existing 1.9.0/1.9.1 tags. The
+source added bounded RAM-only temporal physical history, a
 documented agent composition pattern for physical context, and optional
 on-demand NanoDet object awareness through MCP. Object awareness remains
 disabled by default and requires an operator-supplied local model; no images,

@@ -13,7 +13,7 @@ speech, and visual signals—without writing hardware-specific agent integration
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/phosairobot/phos/ci.yml?branch=dev&label=CI)](https://github.com/phosairobot/phos/actions/workflows/ci.yml?query=branch%3Adev)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs-526CFE.svg)](https://phosairobot.github.io/phos/)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.9-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20compatible%20%7C%20phos--hw%20v1-7C3AED.svg)](https://phosairobot.github.io/phos/mcp/)
 [![YouTube](https://img.shields.io/badge/YouTube-%40phosairobot-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/@phosairobot)
 
@@ -287,10 +287,9 @@ it with the virtual environment activated. CI also compiles Python sources and
 builds documentation with `mkdocs build --strict` after installing
 `requirements-docs.txt`.
 
-The base package metadata declares Python 3.9 or newer. The documented full
-Raspberry Pi installation baseline and MCP/ESPHome optional dependencies use
-Python 3.11 or newer. CI uses Python 3.11; broader compatibility has not been
-established by that matrix. The [installation guide](docs/installation.md)
+The base package metadata declares Python 3.10 or newer. MCP and ESPHome
+optional dependencies, the unified Raspberry Pi installation, and CI require
+Python 3.11 or newer. The [installation guide](docs/installation.md)
 covers the required display and optional camera, I2C, voice, Web Admin,
 controller, and service prerequisites.
 

@@ -22,8 +22,8 @@ revision, panel/interface, storage minimum and supply rating are not recorded
 as a verified parts list. Raspberry Pi OS Lite alone is insufficient for the
 graphical face. Raspberry Pi 4 and 5 have no model-specific support or hardware
 validation recorded here. The documented full-install software baseline is
-Python 3.11+, subject to the unresolved installer/package policy issue noted
-in the [installation guide](installation.md).
+Python 3.11+, which the unified installer enforces for its complete optional
+feature set.
 
 Optional camera, microphone, audio output, sensors and controller hardware are
 not required to start the eyes-only runtime. Choose them from the

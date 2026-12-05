@@ -46,6 +46,21 @@ def test_bearer_mode_rejects_missing_authorization():
         asyncio.run(authenticator("bearer").authenticate(Context()))
 
 
+def test_explicit_anonymous_modes_remain_available_without_registered_credentials():
+    identity = AgentIdentity("local-agent", AgentProfile.STANDARD, "Local agent")
+    empty_registry = AgentRegistry("local-agent", (identity,))
+    bearer = BearerAgentAuthenticator(empty_registry, Secrets())
+
+    with pytest.raises(PermissionError, match="authentication_failed"):
+        asyncio.run(McpAuthenticationModeAuthenticator(bearer, mode="bearer").authenticate(Context()))
+    assert asyncio.run(McpAuthenticationModeAuthenticator(
+        bearer, mode="none", anonymous_permission_profile="observer").authenticate(Context())
+    ).permission_profile is AgentProfile.OBSERVER
+    assert asyncio.run(McpAuthenticationModeAuthenticator(
+        bearer, mode="mixed", anonymous_permission_profile="observer").authenticate(Context())
+    ).permission_profile is AgentProfile.OBSERVER
+
+
 def test_authentication_policy_hot_reload_applies_atomically_to_subsequent_requests():
     resolver = authenticator("bearer")
     with pytest.raises(PermissionError, match="authentication_failed"):

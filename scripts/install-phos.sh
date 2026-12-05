@@ -27,6 +27,8 @@ validate_platform() {
         *) fail "Supported processor architectures are armv7l and aarch64; found $(uname -m)." ;;
     esac
     command -v python3 >/dev/null || fail "python3 is required."
+    python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+        || fail "The full PHOS installation requires Python 3.11 or newer."
 }
 
 install_system_packages() {

@@ -208,6 +208,48 @@ def test_esphome_device_action_removal_preserves_credentials(esphome_candidate_p
     assert secrets.has_secret(ref)
 
 
+def test_shared_esphome_credential_rotation_requires_current_scope_before_mutation(esphome_candidate_persistence):
+    service, runtime, repository, secrets, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    import hashlib, json
+    service._lifecycle.revision = lambda value: hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+    document = repository.load().to_dict()
+    primary = document["esphome"]["devices"][0]
+    shared = dict(primary, id="shared-node", display_name="Shared node", host="192.0.2.9")
+    document["esphome"]["devices"].append(shared)
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    secrets.set_secret("esphome.unrelated_key", base64.b64encode(b"u" * 32).decode())
+
+    refreshed = []
+    runtime.refresh_esphome_credentials = lambda config, affected: refreshed.append(set(affected)) or {"ok": True}
+    impact = service.esphome_credential_impact(primary["id"])
+    reviewed_revision = service._lifecycle.revision(repository.load().to_dict())
+    original = secrets.get_secret(primary["encryption_key_ref"])
+    replacement = base64.b64encode(b"r" * 32).decode()
+
+    with pytest.raises(ApplicationError, match="Review and confirm"):
+        service.set_esphome_credential({"provider_id": primary["id"], "value": replacement,
+                                        "revision": reviewed_revision,
+                                        "confirmed_scope": "changed"})
+    assert secrets.get_secret(primary["encryption_key_ref"]) == original and refreshed == []
+
+    changed = repository.load().to_dict()
+    changed["esphome"]["devices"][1]["display_name"] = "Changed after review"
+    repository.save(RuntimeConfig.from_dict(changed, base_dir=repository.active_path.parent))
+    with pytest.raises(ApplicationError, match="Configuration changed"):
+        service.set_esphome_credential({"provider_id": primary["id"], "value": replacement,
+                                        "revision": reviewed_revision, "confirmed_scope": impact["scope"]})
+    assert secrets.get_secret(primary["encryption_key_ref"]) == original and refreshed == []
+
+    impact = service.esphome_credential_impact(primary["id"])
+    revision = service._lifecycle.revision(repository.load().to_dict())
+    result = service.set_esphome_credential({"provider_id": primary["id"], "value": replacement,
+                                              "revision": revision, "confirmed_scope": impact["scope"]})
+    assert result["configured"] and refreshed == [{primary["id"], "shared-node"}]
+    assert secrets.get_secret(primary["encryption_key_ref"]) == replacement
+    assert secrets.get_secret("esphome.unrelated_key") == base64.b64encode(b"u" * 32).decode()
+
+
 def test_esphome_mapping_actions_preserve_identity_revision_and_authorization(esphome_candidate_persistence):
     service, runtime, repository, _, proposal = esphome_candidate_persistence
     service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
