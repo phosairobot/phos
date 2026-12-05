@@ -173,11 +173,20 @@ used in each setup.
   </figure>
   <figure class="video-card">
     <div class="video-wrapper">
-      <iframe src="https://www.youtube-nocookie.com/embed/4wVs-dKRmZE?rel=0" title="Additional PHOS video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+      <iframe src="https://www.youtube-nocookie.com/embed/4wVs-dKRmZE?rel=0" title="Your LLM Doesn't Need Every Camera Frame | Raspberry Pi + Edge AI + MCP" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
     </div>
     <figcaption>
-      <strong>Additional video</strong>
-      <span class="video-description">Watch this additional video on YouTube.</span>
+      <strong>Your LLM Doesn't Need Every Camera Frame | Raspberry Pi + Edge AI + MCP</strong>
+      <span class="video-description">What if your Raspberry Pi could handle visual perception locally, while an external LLM agent focuses on reasoning?</span>
+    </figcaption>
+  </figure>
+  <figure class="video-card">
+    <div class="video-wrapper">
+      <iframe src="https://www.youtube-nocookie.com/embed/TgK_FGfqIG4?rel=0" title="Giving AI Agents Physical Senses with PHOS and MCP" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+    </div>
+    <figcaption>
+      <strong>Giving AI Agents Physical Senses with PHOS and MCP</strong>
+      <span class="video-description">AI Agents can reason, analyze information, and use digital tools. But without a physical interface, they cannot perceive their surrounding environment directly.</span>
     </figcaption>
   </figure>
 </div>
