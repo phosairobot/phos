@@ -80,11 +80,13 @@ existing permission-profile reference); the application facade then applies the
 existing profile permissions before capability and runtime checks. Identity,
 permission, capability, and current activity remain separate concerns.
 
-When bearer mode has no configured credential references, the compatibility
-path resolves the configured default agent without verifying credentials. The
-committed configuration selects `local-agent` with the `standard` profile. This
-path must not be treated as credential-backed authentication; configure agent
-credential references and issue credentials to establish independent callers.
+Bearer mode never resolves the configured default agent without a credential.
+The committed configuration is loopback-only, but a local bridge or reverse
+proxy can make a loopback listener reachable by another client; bind address is
+not an authentication boundary. Configure an agent credential reference and
+issue its credential before using Bearer Token Only. To deliberately permit
+unauthenticated access, select `none` or `mixed`, choose the least-privileged
+anonymous profile, and confirm the change in Web Admin.
 
 The canonical `agents` configuration persists identities and the default agent.
 Older configurations without `agents` retain `local-agent`/`standard`. Invalid
@@ -97,13 +99,12 @@ MCP requests without restart.
 
 An agent entry may contain only a non-secret bearer `secret_ref`. The actual
 token is read by trusted runtime code from `SecretsService`, never from runtime
-configuration or `AgentIdentity`. If any credential references are configured,
-identity is request-scoped: every MCP request must provide `Authorization:
-Bearer TOKEN`; missing or invalid credentials fail before application execution
-and never fall back to `default_agent`. Without credential references, Stage
-3.2 default-agent compatibility remains. Comparison uses a constant-time
-secret comparison. Tokens are not logged or returned in MCP errors. Expiry and
-external identity providers remain deferred.
+configuration or `AgentIdentity`. In bearer mode, every MCP request must
+provide `Authorization: Bearer TOKEN`; missing, invalid, revoked, or
+unconfigured credentials fail before application execution and never fall back
+to `default_agent`. Comparison uses a constant-time secret comparison. Tokens
+are not logged or returned in MCP errors. Expiry and external identity providers
+remain deferred.
 
 ## Configurable authentication modes
 
@@ -124,7 +125,7 @@ without a token when anonymous access is enabled.
 
 | Mode | Without token | With valid Bearer token |
 | --- | --- | --- |
-| Bearer | Rejected | Registered authenticated agent |
+| Bearer | Rejected, including when no credential is configured | Registered authenticated agent |
 | None | `anonymous-mcp` | `anonymous-mcp` |
 | Mixed | `anonymous-mcp` | Registered authenticated agent |
 
@@ -149,10 +150,11 @@ or PHOS safety protections.
 ## MCP Authentication & Security
 
 Configure authentication in **Settings → Network → MCP**. Select **Bearer Token Only**,
-**No Authentication**, or **Mixed Authentication**. For No Authentication and
-Mixed, choose the anonymous Standard or Observer profile. Web Administration
-shows a security warning and requires explicit confirmation before enabling
-unauthenticated access.
+**No Authentication**, or **Mixed Authentication**. Bearer Token Only requires
+an issued credential for a configured agent; with none, all requests fail closed.
+For No Authentication and Mixed, choose the anonymous Standard or Observer
+profile. Web Administration shows a security warning and requires explicit
+confirmation before enabling unauthenticated access.
 
 The validated authentication policy is applied to new MCP HTTP requests without
 rebinding the listener or restarting PHOS. Clients affected by a mode change
@@ -298,8 +300,11 @@ for the verified boundary and keep bearer values out of command lines.
 
 For a network-accessible PHOS host, the bridge must be able to reach the
 configured endpoint. The committed listener binds only to loopback; any
-separate network route must be configured and secured by the operator. This
-guide does not certify a remote-access service or client product.
+separate network route must terminate TLS and enforce network access controls.
+PHOS still requires its own bearer credential in bearer mode: do not trust
+forwarded headers, a local source address, or reverse-proxy placement as proof
+that a caller is local. This guide does not certify a remote-access service or
+client product.
 
 ### Physical tool calls and retries
 

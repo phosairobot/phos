@@ -176,9 +176,9 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
                         else:
                             logger.info("PHOS MCP: credential status agent=%s secret_ref=%s present=%s",
                                         agent_id, secret_ref, present)
-                # BearerAgentAuthenticator retains trusted-local compatibility
-                # for an empty directory, then begins enforcing bearer auth as
-                # soon as Web Admin publishes the first credential reference.
+                # Bearer mode fails closed until an administrator configures and
+                # issues a credential. Anonymous operation is explicit in the
+                # MCP authentication mode, never inferred from loopback binding.
                 authenticator = McpAuthenticationModeAuthenticator(
                     BearerAgentAuthenticator(registry_provider, secret_store),
                     mode=config.mcp_authentication_mode,
