@@ -28,8 +28,10 @@ jobs:
       - name: Install CI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[web,mcp,aws,voice]' pytest
+          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
           python -m pip install -r requirements-docs.txt
+      - name: Verify optional integration dependencies
+        run: python -c "from aioesphomeapi.model import SensorInfo; import zeroconf, aiomqtt, amqtt.broker; print(SensorInfo.__name__)"
       - name: Record environment
         run: |
           mkdir -p artifacts
@@ -74,8 +76,10 @@ jobs:
       - name: Install CI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[web,mcp,aws,voice]' pytest
+          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
           python -m pip install -r requirements-docs.txt
+      - name: Verify optional integration dependencies
+        run: python -c "from aioesphomeapi.model import SensorInfo; import zeroconf, aiomqtt, amqtt.broker; print(SensorInfo.__name__)"
       - name: Record environment
         env:
           RELEASE_TAG: ${{ github.event.release.tag_name }}

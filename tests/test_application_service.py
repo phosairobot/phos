@@ -345,8 +345,10 @@ def test_configured_zone_projects_to_each_authorized_observation_with_one_config
 
 
 def test_real_aioesphome_sensor_info_inventory_reaches_admin_read_model(esphome_lifecycle_integration):
+    sensor_info_model = pytest.importorskip("aioesphomeapi.model")
+    SensorInfo = sensor_info_model.SensorInfo
+
     async def exercise():
-        from aioesphomeapi.model import SensorInfo
         runtime, service, provider, client, _, _ = esphome_lifecycle_integration
 
         async def entities():
@@ -638,7 +640,18 @@ def test_esphome_discovery_admin_contract_exposes_candidates_and_queues_mdns_act
         coroutine.close()
 
     monkeypatch.setattr("robot.services.application.asyncio.run_coroutine_threadsafe", schedule)
-    assert service.esphome_candidates() == {"session": {"state": "idle", "error": None}, "candidates": []}
+    assert service.esphome_candidates() == {
+        "session": {
+            "state": "idle",
+            "error": None,
+            "services_seen": 0,
+            "services_resolved": 0,
+            "candidates_registered": 0,
+            "resolution_failures": 0,
+            "rejected": 0,
+        },
+        "candidates": [],
+    }
     candidate = service.esphome_discovery_action({"action": "manual", "host": "192.0.2.8", "port": 6053})
     assert candidate["status"] == "pending_review"
     service.esphome_discovery_action({"action": "mdns_start", "timeout_seconds": 1})

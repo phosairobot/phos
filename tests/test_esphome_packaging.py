@@ -18,3 +18,11 @@ def test_unified_installer_smoke_checks_esphome_extra():
     assert '"$VENV/bin/pip" install -e \'.[all]\'' not in installer
     assert "import aioesphomeapi" in installer
     assert "import zeroconf" in installer
+
+
+def test_ci_installs_and_checks_optional_mqtt_and_esphome_integration_dependencies():
+    workflow = (ROOT / ".github/workflows/ci.yml").read_text()
+
+    assert workflow.count(".[web,mcp,aws,voice,mqtt,mqtt-test,esphome]") == 2
+    assert workflow.count("from aioesphomeapi.model import SensorInfo") == 2
+    assert workflow.count("import zeroconf, aiomqtt, amqtt.broker") == 2
