@@ -27,6 +27,8 @@ validate_platform() {
         *) fail "Supported processor architectures are armv7l and aarch64; found $(uname -m)." ;;
     esac
     command -v python3 >/dev/null || fail "python3 is required."
+    python3 -c 'import sys; raise SystemExit(sys.version_info < (3, 11))' \
+        || fail "The full PHOS installation requires Python 3.11 or newer."
 }
 
 install_system_packages() {
@@ -68,6 +70,8 @@ import cv2
 import flask
 import rpi_ws281x
 import smbus2
+import aioesphomeapi
+import zeroconf
 from picamera2 import Picamera2
 from robot import __version__
 from robot.config import RuntimeConfig
@@ -75,7 +79,7 @@ RuntimeConfig.from_file()
 print(f"PHOS {__version__} software imports and configuration are ready; OpenCV {cv2.__version__}")
 '
     "$VENV/bin/python" tools/check_opencv.py
-    "$VENV/bin/pip" check
+    "$VENV/bin/python" -m pip check
 }
 
 main() {
@@ -86,7 +90,7 @@ main() {
         python3 -m venv --system-site-packages "$VENV"
     fi
     "$VENV/bin/python" -m pip install --upgrade pip setuptools wheel
-    "$VENV/bin/pip" install -e '.[all]'
+    "$VENV/bin/python" -m pip install -e '.[all]'
     prepare_model
     smoke_check
     cat <<SUMMARY
@@ -94,7 +98,7 @@ main() {
 PHOS installation complete.
   Project: $PROJECT_ROOT
   Environment: $VENV
-  Python runtime extras: all (web, vision, AWS, environmental, CCS811, IMU, LED ring)
+  Python runtime extras: all (web, vision, AWS, environmental, CCS811, IMU, LED ring, ESPHome)
   Local ONNX model: $MODEL_PATH
 
 Edit config/phos.yaml, then start a foreground check with:

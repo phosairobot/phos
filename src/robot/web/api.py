@@ -77,6 +77,12 @@ def create_api(service):
     def clear_overlay(): return jsonify(service.clear_overlay())
     @api.get("/config")
     def config(): return jsonify(service.config())
+    @api.get("/mqtt/discovery/candidates")
+    def mqtt_discovery_candidates():
+        return jsonify({"candidates": service.mqtt_discovery_candidates()})
+    @api.post("/mqtt/discovery/candidates")
+    def mqtt_discovery_action():
+        return jsonify(service.mqtt_discovery_action(body()))
     @api.patch("/config")
     def update_config(): return jsonify(service.update_config(body()))
     @api.get("/backgrounds/assets")

@@ -1,4 +1,103 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS web administration user manual
+
+## Navigation
+
+The current sidebar is grouped into **Basic**, **Advanced** and **Settings**.
+Basic contains Dashboard, PHOS Status, Controls and Connectivity (Native
+Controller, MQTT, MQTT Discovery and ESPHome). Advanced contains Sensors, API,
+Diagnostics and System Actions. Settings contains Credentials, Agents,
+Configuration, Appearance, Network, Runtime, Voice & Speech, Behavior and
+Integrations. The nested Appearance, Network and Runtime pages are listed in the
+sidebar. Individual operations remain protected by the administrator session
+and CSRF checks.
+
+## Using PHOS day to day
+
+Web Admin is optional. When it is already enabled, open its configured address
+from a browser on the trusted local network. The existing
+[access and first-login instructions](#install-and-enable) describe the
+configured address and bootstrap password; this guide does not repeat the
+deployment procedure. Change the initial password when prompted. There is no
+username.
+
+Start at **Dashboard** for a status summary. Open **PHOS Status** for runtime
+state and health, or **Sensors** for current readings and their availability.
+Treat stale or unavailable readings as unknown; a retained last value is not
+necessarily current. Use **Controls** to request a robot state, expression,
+visual source or overlay. Each control has its own action and result message;
+opening the page sends no command.
+
+To request an expression, select one on **Controls**, then choose **Apply
+expression**. The requested expression can be temporary; the configured visual
+source and local behavior may resume. To change how the face looks over time,
+use the relevant **Appearance** or **Behavior** settings instead of repeatedly
+requesting a temporary expression.
+
+For supported local speech commands, configure Voice & Speech and the separate
+interaction settings first, then start a finite listening session using the
+available voice control or API. Voice and command execution are disabled by
+default. The exact phrases and expected results are in
+[Voice Commands](voice-commands.md). TTS output is separately configured; see
+[Voice and speech](voice.md).
+
+When changing configuration, use the page for that feature and select **Save**.
+Check **Diagnostics** for saved-versus-active differences. Settings marked
+immediate apply after saving; other settings need the lifecycle operation shown
+there. **System Actions → Reload configuration** applies only the documented
+reloadable settings. **Restart PHOS** applies restart-required settings under
+the managed user service and interrupts PHOS, but does not reboot the Pi. See
+[Save vs Reload vs Restart](#save-vs-reload-vs-restart-phos).
+
+For sensor meanings, optional hardware and unavailable readings, see
+[Environmental awareness](environmental-awareness.md),
+[Motion awareness](motion-awareness.md), and the
+[hardware overview](hardware-overview.md). An unavailable optional peripheral
+does not provide a usable value; it is not evidence that PHOS measured zero.
+
+For MQTT, use **Connectivity → MQTT** to configure brokers, test the saved
+connection, and apply live changes. Use **Connectivity → MQTT Discovery** to
+review candidates and run the isolated Topic Explorer. Detailed mapping,
+approval, lifecycle, and security behavior is maintained in the canonical
+[MQTT observations guide](mqtt.md); the [ESPHome over MQTT guide](esphome-mqtt.md)
+is a concrete temperature-sensor walkthrough. For direct device setup and the
+ESPHome-specific security and mapping boundaries, see the
+[ESPHome Native API guide](esphome-native-api.md).
+
+An obsolete unapproved Discovery candidate can be deleted from its row after
+confirmation. This is local candidate management, not broker administration:
+PHOS does not publish an empty retained configuration payload, and a retained
+announcement may cause the candidate to reappear. Revoke an approved source
+first; then delete its row. Use an external, authorized MQTT administration
+client to remove the retained broker announcement if that is the intended
+device-retirement operation.
+
+## Connectivity configuration
+
+**Connectivity** groups physical-provider configuration without changing its
+canonical configuration or runtime ownership. **Native Controller** contains
+the existing serial-controller settings and diagnostics. **MQTT** contains the
+saved provider configuration (including multiple brokers, authentication
+references, TLS, reconnection policies, manual mappings, availability and
+freshness) plus runtime diagnostics; it remains available when MQTT is disabled
+or its optional dependency is absent. **MQTT Discovery** is the sole web page
+for reviewing candidates, edits, approval, rejection and revocation. Approved
+sources activate dynamically when their current announcement and subscriptions
+are validated; unavailable brokers remain pending and retry after reconnect.
+Broker-level changes apply dynamically through the shared lifecycle service,
+replacing only affected connections. Security boundary changes invalidate
+discovery approvals and require explicit review again. Saved/applied settings
+are reported separately from actual broker connectivity.
+The MQTT page uses dedicated broker forms with Advanced Settings and write-only
+credentials; see [broker administration](mqtt.md#broker-administration) for
+supported fields, persistence and Test Connection behavior.
+Network listener settings remain under **Settings → Network**.
 
 Current controller-backed sensor status uses `sensors.ens160` and `sensors.aht21`. The Sensors page distinguishes ENS160 validity/warm-up, AQI-UBA (1–5), compensation and per-measurement usability from AHT21 controller-provenance temperature/humidity. No direct-Pi ENS160/AHT21 configuration path exists.
 
@@ -220,7 +319,7 @@ Fields use checkboxes, numeric inputs, text inputs, comma-separated arrays and
 provider/log-level dropdowns. Optional paths/region may be blank. Numeric pairs
 are entered as `640, 480` or `3.5, 6.5`; labels are entered in model-output order.
 The canonical model remains authoritative for all ranges, types and relationships;
-see [the field reference](development.md#field-reference).
+see [the selected field reference](development.md#selected-field-reference).
 
 ### Advanced Configuration YAML editor
 
@@ -277,21 +376,47 @@ together. This foundation does not itself configure or contact a cloud provider.
 
 ## MCP agents
 
-**Settings → Agents** lists MCP identities, their permission profile, default
-status, and non-secret bearer status in a compact desktop table that becomes
-stacked cards on narrow screens. It creates agents, edits display names and
-profiles, selects the default agent, and deletes non-default agents through
-`AgentManagementService`; the ID is immutable. It calls `AgentCredentialService`, which uses
-`SecretsService`; the page never reads secret-store values directly.
-Create and rotate display a newly issued bearer exactly once with a copy/store
-warning. Refreshing or revisiting the page cannot retrieve it; rotate a lost
-credential. Rotation and revocation require explicit confirmation, take effect
-without a PHOS restart, and leave the configured agent identity/profile intact.
-Creating a credential generates its valid non-secret reference automatically.
-Agent changes are persisted through the canonical configuration repository and
-replace the runtime registry for subsequent MCP requests without a restart.
-Only one default agent is allowed. The current default is clearly marked and
-cannot be deleted until another configured agent is selected as default.
+Use **Settings → Agents** to configure who can connect to PHOS. An Agent ID is
+the stable identity used for requests; a display name is only a readable label.
+This does not configure or train the external AI model.
+
+1. Select **Create agent**. Enter an Agent ID, display name and profile. Agent
+   IDs cannot be edited later. Choose **observer** for read-only access or
+   **standard** when the client needs supported physical actions. Standard is
+   the complete built-in permission profile; the page has no custom permission
+   editor.
+2. After creating the agent, use **Create credential** in that agent's row.
+   PHOS displays the new bearer once. Store it in the external client's secure
+   credential store. The page cannot show it again.
+3. Use **Edit agent** to change the display name, profile or optional
+   agent-specific appearance settings. Permission/profile changes affect
+   subsequent MCP requests and do not require a PHOS restart.
+4. Use **Set as default** from the row's action menu only when changing the
+   compatibility/default identity is intended. It does not replace a
+   credential-backed identity selected by a bearer.
+5. If a bearer is lost, select **Rotate credential** and confirm. Rotation
+   invalidates the old bearer and displays a replacement once; update the
+   external client. Select **Revoke credential** to block the bearer while
+   retaining the configured agent identity and profile.
+6. Select **Delete agent** to remove a non-default agent after confirmation.
+   The current default cannot be deleted until another agent is selected as
+   default.
+
+Credentials are bearer secrets managed by PHOS's write-only secret boundary.
+The Web Admin never reads them back or stores the token in the agent record.
+Agent creation, profile changes, credential creation/rotation/revocation and
+deletion update the registry without Reload or Restart PHOS. There is no
+per-agent enabled switch: revoking the credential blocks that credential's
+future authentication. The **Default** identity is a compatibility setting,
+not an individual credential; avoid relying on default-agent compatibility for
+network-reachable connections. See [Connect your first MCP client](developer-quickstart.md)
+for the first connection procedure and the [MCP reference](mcp.md) for auth
+mode details.
+
+The **Default** agent is marked and protected from deletion until another
+identity becomes default. Appearance assignment and Follow Active Agent
+selection are optional and separate from credentials and permissions; see
+[Agent appearance administration](#agent-appearance-administration).
 
 **Save** on an editable page converts fields and calls the same model validation and
 atomic persistence used elsewhere. Invalid input leaves the file unchanged,

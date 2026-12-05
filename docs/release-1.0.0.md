@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.0.0 release record
 
 The current implemented capabilities are the complete 1.0.0 scope. The

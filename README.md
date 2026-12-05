@@ -13,7 +13,7 @@ speech, and visual signals—without writing hardware-specific agent integration
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![CI](https://img.shields.io/github/actions/workflow/status/phosairobot/phos/ci.yml?branch=dev&label=CI)](https://github.com/phosairobot/phos/actions/workflows/ci.yml?query=branch%3Adev)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs-526CFE.svg)](https://phosairobot.github.io/phos/)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.9-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20compatible%20%7C%20phos--hw%20v1-7C3AED.svg)](https://phosairobot.github.io/phos/mcp/)
 [![YouTube](https://img.shields.io/badge/YouTube-%40phosairobot-FF0000?logo=youtube&logoColor=white)](https://www.youtube.com/@phosairobot)
 
@@ -52,9 +52,10 @@ checking a chat window.
 
 ## Perceive, react, express
 
-- **Perceive:** read environmental measurements, air-quality indicators, motion,
-  anonymous presence, attention, and observed expressions with availability
-  information. Authorized camera snapshots are on demand.
+- **Perceive:** read native environmental measurements, air-quality indicators,
+  motion, anonymous presence, attention, and authorized external observations
+  with availability and freshness. MQTT topics and device protocols stay behind
+  PHOS; authorized camera snapshots are on demand.
 - **React:** subscription-capable MCP clients receive resource change cues and
   retrieve current context. External host or agent logic decides what happens
   next; PHOS does not automatically activate an LLM.
@@ -73,17 +74,52 @@ checking a chat window.
 
 ```mermaid
 flowchart TD
-    sensors["Physical sensors and controllers"]
-    runtime["PHOS runtime and semantic context"]
+    native["Native Raspberry Pi adapters"]
+    controller["phos-hw v1 USB Serial controller"]
+    mqtt["MQTT broker and authorized devices"]
+    ingress["Provider lifecycle and canonical observation ingress"]
+    context["Native and external physical context"]
     resources["MCP resources and update notifications"]
     agent["External MCP client and agent"]
     tools["MCP tools and permission checks"]
-    outputs["Eyes, speech and LED signals"]
-    sensors -->|Pi adapters or phos-hw v1| runtime
-    runtime --> resources --> agent
-    agent --> tools --> runtime
-    runtime --> outputs
+    execution["PHOS runtime execution"]
+    outputs["Authorized eyes, speech and visual signals"]
+    native --> ingress
+    controller --> ingress
+    mqtt --> ingress
+    ingress --> context --> resources --> agent
+    agent --> tools --> execution --> outputs
 ```
+
+## Physical context and supported connectivity
+
+PHOS keeps physical device access local and presents semantic observations to
+agents. Native context remains its established snapshot; authorized external
+sources appear separately in `phos_get_physical_context` as
+`external_observations`. PHOS does not fuse sources or infer that two providers
+describe the same physical device or location.
+
+| Connectivity | Current support | Verification status |
+| --- | --- | --- |
+| Raspberry Pi adapters | Environmental and motion providers when configured | Automated; selected Pi integrations recorded in project docs |
+| `phos-hw` v1 USB Serial | Compatible controller telemetry and semantic LEDs | Automated protocol/lifecycle coverage; ESP32 is the reference firmware |
+| MQTT observations | Manual mappings, supported Discovery review/approval, Topic Explorer, dynamic lifecycle | Automated broker integration; maintainer-reported ESPHome-to-MCP check |
+| ESPHome over MQTT | Supported MQTT temperature/discovery subset | Automated fixture and maintainer-reported real sensor check |
+| ESPHome Native API | Encrypted explicit device configuration; numeric/binary entity mappings; separate authorization; current authorized observations in MCP physical context | Focused automated coverage; maintainer-reported real ESP32 Native API → mapping → authorization → MCP workflow |
+
+An agent can retrieve a native and an external temperature without knowing
+topics or device protocols:
+
+```text
+phos_get_physical_context()
+→ environment.temperature_c: 21.4
+→ external_observations: [{quantity: "temperature_c", value: 22.0,
+   unit: "c", provider: {type: "mqtt"}, fresh: true}]
+```
+
+The values are distinct observations, not fused evidence. See the [MQTT guide](docs/mqtt.md),
+[ESPHome over MQTT tutorial](docs/esphome-mqtt.md), [ESPHome Native API guide](docs/esphome-native-api.md),
+and [MCP reference](docs/mcp.md).
 
 ## MCP integration
 
@@ -193,15 +229,17 @@ and read status or physical context before requesting an action.
 continue to the same client guide.
 
 
-The installer targets Debian-based Raspberry Pi OS on `armv7l` or `aarch64`. It
-installs required OS packages, creates `.venv` with system site packages,
-installs `.[all]`, downloads the verified local expression ONNX model, and runs
-a smoke check.
+The documented full-install baseline is Raspberry Pi OS with a graphical
+desktop, Python 3.11 or newer, and Raspberry Pi 3 (`armv7l` or `aarch64`). The
+installer's initial OS/architecture checks are broader than validated board and
+OS-release support; they do not establish compatibility with every Debian-like
+distribution. It installs required OS packages, creates `.venv` with system
+site packages, installs `.[all]`, downloads the verified local expression ONNX
+model, and runs a smoke check.
 
 ```bash
 git clone https://github.com/phosairobot/phos.git
 cd phos
-git switch dev
 ./scripts/install-phos.sh
 ```
 
@@ -249,9 +287,11 @@ it with the virtual environment activated. CI also compiles Python sources and
 builds documentation with `mkdocs build --strict` after installing
 `requirements-docs.txt`.
 
-MCP support requires Python 3.11 or newer; the base package supports Python
-3.9+. The [installation guide](docs/installation.md) covers display, camera,
-I2C, voice, Web Admin, controller, and service prerequisites.
+The base package metadata declares Python 3.10 or newer. MCP and ESPHome
+optional dependencies, the unified Raspberry Pi installation, and CI require
+Python 3.11 or newer. The [installation guide](docs/installation.md)
+covers the required display and optional camera, I2C, voice, Web Admin,
+controller, and service prerequisites.
 
 ## Repository structure
 

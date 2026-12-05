@@ -9,33 +9,148 @@ classes:
 
 ![PHOS neon logo](assets/images/neon_phos_logo.png){ .phos-landing-logo width="128" height="128" }
 
-# Bringing AI agents into the <span class="phos-gradient-accent">physical world.</span>
+# Give AI agents a physical presence.
 
 **Eyes, voice and senses for AI agents.**
 
-<p class="phos-hero-lede">Give your agent physical context and a way to communicate beyond chat. PHOS connects supported sensors to AI agents and turns authorized requests into expressive eyes, speech, and visual signals.</p>
+<p class="phos-hero-lede">PHOS is an open-source Raspberry Pi project that connects compatible AI agents with physical context and supported actions. It also runs local behaviors without an AI agent.</p>
 
 <div class="phos-actions" markdown>
 
-[Connect your agent](developer-quickstart.md){ .md-button .md-button--primary }
-[How PHOS works](how-phos-works.md){ .md-button }
+[Get Started](discover.md){ .md-button .md-button--primary }
+[Technical Documentation](architecture.md){ .md-button }
 
 </div>
 
 </div>
 
-PHOS is **an open-source, bidirectional physical I/O layer for AI agents,
-powered by the Model Context Protocol.** Your external agent provides reasoning;
-the local Raspberry Pi runtime provides physical perception and execution.
+## What is PHOS?
 
-**Bring your own agent. Bring your own hardware.** Use a compatible MCP client
-and the supported Pi peripherals or a controller implementing `phos-hw` v1.
-Hardware features depend on the devices and providers configured in your build.
+PHOS is local software for a Raspberry Pi that connects a display and optional
+physical devices to supported software interfaces, such as AI Agents or MCP clients. Its animated eyes and local
+behaviors run on PHOS; configured sensors can provide information about the
+physical environment. A compatible external AI agent can read selected context
+and request supported actions. PHOS checks access and handles local execution.
 
-## Watch PHOS in Action
+PHOS is not a general-purpose AI agent or a replacement for one. It does not
+require a particular AI provider, and its local behaviors do not depend on an
+external agent. When connecting an agent, PHOS uses the
+[Model Context Protocol (MCP)](mcp-overview.md) through a compatible host or
+client. See [how PHOS works](how-phos-works.md) for a plain-language overview.
 
-Explore two English-language demos from the official PHOS channel: live
-physical context through MCP and analysis of recent environmental history.
+## Perceive, react and express
+
+Physical context means information PHOS can provide about its surroundings,
+such as configured sensor readings, camera images and snapshots, and local
+observations like presence, attention, and motion. Available information
+depends on the hardware, services, and permissions in use. External MQTT
+sensors can add explicitly mapped observations; see
+[External Devices — MQTT & ESPHome](external-devices.md).
+
+<div class="grid cards phos-home-cards phos-purple-cards phos-entrance" markdown>
+
+-   :material-eye-outline: **Perceive**
+
+    ---
+
+    PHOS makes available information from configured, supported sensors and
+    local perception features. Optional hardware and configuration determine
+    what is available; reported context includes availability and freshness
+    where supported.
+
+    [Explore capabilities](features.md)
+
+-   :material-connection: **React locally**
+
+    ---
+
+    PHOS runs its local eye animation and supported behaviors without an
+    external AI agent. Configured sensor responses, touch interaction and voice
+    commands depend on their corresponding hardware and services.
+
+    [See standalone operation](discover.md#standalone-operation)
+
+-   :material-account-voice: **Express**
+
+    ---
+
+    PHOS communicates through its expressive eyes. Configured speech playback
+    and optional controller-backed LED signals add other forms of output.
+
+    [See how PHOS works](how-phos-works.md)
+
+</div>
+
+## PHOS and AI agents
+
+**The agent reasons and decides. PHOS provides physical context, runs local
+behaviors and handles supported, authorized physical requests.**
+
+PHOS collects and interprets information from configured devices. A compatible
+MCP host or client makes supported context available to an external AI agent;
+the agent and its host decide how to use it. They may request an action PHOS
+supports. PHOS validates the request against the configured identity and
+permissions, then asks its local runtime to execute it. The agent does not
+access PHOS sensors, drivers or GPIO directly.
+
+```mermaid
+flowchart TD
+    inputs["Physical inputs"] -->|observations| phos["PHOS on Raspberry Pi"]
+    phos -->|supported output| outputs["Physical outputs"]
+    phos -->|physical context| client["Compatible MCP host / client"]
+    client -->|supported action request| phos
+    client <-->|agent interaction| agent["External AI agent"]
+```
+
+The diagram shows PHOS reading configured inputs and controlling supported
+outputs. PHOS shares physical context with a compatible client; action requests
+return through that client for PHOS to validate. A context update does not by
+itself make an external agent reason or act. For integration details, see
+[Connect AI Agents](mcp-overview.md) and
+[Technical Documentation](architecture.md).
+
+## Two ways to use PHOS
+
+### Standalone mode
+
+Run PHOS without connecting an AI agent. The local runtime renders animated
+eyes and supports local behaviors, including touch and configured sensor
+responses. Voice commands require a microphone and configured speech services;
+speech playback requires an output device and a configured provider. Optional
+peripherals add their corresponding capabilities. This does not mean every
+feature works offline.
+
+### Agent-connected mode
+
+A compatible MCP host or client can let an external AI agent read supported
+physical context and request actions PHOS exposes. PHOS remains responsible for
+permission checks, validation and local execution. Connecting an agent does not
+enable continuous conversation or listening, unrestricted hardware control, or
+automatic agent reasoning after every sensor update. Compatibility depends on
+the client and its supported MCP connection path.
+
+[Connect your first MCP client](developer-quickstart.md).
+For example workflows, see [Use cases](use-cases.md).
+
+## Start with the essentials
+
+The documented eyes-only baseline is a **Raspberry Pi 3**, an attached
+**800×600 display**, and an active graphical desktop. The repository does not
+establish Raspberry Pi 4 or 5 as supported replacements. You do not need to
+buy every optional component to begin.
+
+A camera, microphone, speaker or other audio output, environmental or motion
+sensors, external hardware controller and LED ring each enable additional
+features. Their support depends on the device, configuration and any required
+service. Browse [Hardware & Requirements](hardware-overview.md) and the
+[Hardware BOM](hardware-bom.md) before choosing components; find exact setup
+and wiring details in the guides.
+
+## See PHOS in action { #watch-phos-in-action }
+
+These existing demonstrations show PHOS with configured devices and a
+compatible external client. Availability depends on the hardware and services
+used in each setup.
 
 <div class="video-grid">
   <figure class="video-card">
@@ -43,8 +158,8 @@ physical context through MCP and analysis of recent environmental history.
       <iframe src="https://www.youtube-nocookie.com/embed/FeNdXLksbAA?rel=0" title="How to integrate Raspberry Pi with ChatGPT using MCP" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
     </div>
     <figcaption>
-      <strong>How to integrate Raspberry Pi with ChatGPT using MCP</strong>
-      <span class="video-description">ChatGPT reads available eCO₂, TVOC, temperature, and humidity through MCP without direct hardware access.</span>
+      <strong>Physical context through MCP</strong>
+      <span class="video-description">A demonstration of an external AI client reading available environmental measurements through PHOS.</span>
     </figcaption>
   </figure>
   <figure class="video-card">
@@ -52,123 +167,47 @@ physical context through MCP and analysis of recent environmental history.
       <iframe src="https://www.youtube-nocookie.com/embed/KMd93sneYoE?rel=0" title="Giving AI Agents Access to Real Sensor History | Raspberry Pi + ESP32 + MCP" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
     </div>
     <figcaption>
-      <strong>Giving AI Agents Access to Real Sensor History | Raspberry Pi + ESP32 + MCP</strong>
-      <span class="video-description">An AI agent queries available measurements from a three-hour window of bounded RAM telemetry from ESP32 and Raspberry Pi to analyze trends.</span>
+      <strong>Reading physical measurement history</strong>
+      <span class="video-description">A demonstration of an agent querying bounded recent sensor history from a PHOS and ESP32 setup.</span>
+    </figcaption>
+  </figure>
+  <figure class="video-card">
+    <div class="video-wrapper">
+      <iframe src="https://www.youtube-nocookie.com/embed/4wVs-dKRmZE?rel=0" title="Additional PHOS video" loading="lazy" referrerpolicy="strict-origin-when-cross-origin" allow="encrypted-media; picture-in-picture; fullscreen" allowfullscreen></iframe>
+    </div>
+    <figcaption>
+      <strong>Additional video</strong>
+      <span class="video-description">Watch this additional video on YouTube.</span>
     </figcaption>
   </figure>
 </div>
 
-[More Videos on @phosairobot](https://www.youtube.com/@phosairobot){ .md-button }
+[More videos on the PHOS YouTube channel](https://www.youtube.com/@phosairobot){ .md-button }
 
-## Perceive, react, express
+## Explore the documentation
 
-<div class="grid cards phos-purple-cards phos-entrance" markdown>
+<div class="grid cards phos-purple-cards" markdown>
 
--   :material-eye-outline: **Perceive**
-
-    ---
-
-    Read available environmental measurements, motion, human presence, and
-    attention as structured physical context, with availability and freshness.
-    Your agent uses PHOS interfaces instead of managing sensor drivers.
-
-    [Explore physical awareness](features.md)
-
--   :material-connection: **React**
+-   **User Guide**
 
     ---
 
-    Compatible clients subscribe to resource changes and retrieve updated
-    context without continuously polling for semantic transitions. Your agent
-    or host decides whether to respond.
+    Build, install, configure, personalize and use PHOS.
 
-    [Understand resource updates](mcp-overview.md#react-to-changes)
+    [Open the User Guide](discover.md)
 
--   :material-account-voice: **Express**
+-   **Technical Documentation**
 
     ---
 
-    Communicate activity through animated eyes, supported expressions, and a
-    temporary thinking state. Add configured speech or controller-backed LED
-    signals so people can notice agent activity away from a chat window.
+    Understand PHOS architecture, integrate hardware and AI agents, and extend
+    the software.
 
-    [See the interaction model](how-phos-works.md)
+    [Open Technical Documentation](architecture.md)
 
 </div>
 
-## How PHOS works
-
-```mermaid
-flowchart TD
-    sensors["Physical sensors and controllers"]
-    runtime["PHOS runtime and semantic context"]
-    resources["MCP resources and update notifications"]
-    agent["External MCP client and agent"]
-    tools["MCP tools and permission checks"]
-    outputs["Eyes, speech and LED signals"]
-    sensors -->|Pi adapters or phos-hw v1| runtime
-    runtime --> resources --> agent
-    agent --> tools --> runtime
-    runtime --> outputs
-```
-
-MCP connects agents to PHOS. The separate `phos-hw` v1 serial protocol connects
-compatible external controllers to the Pi. The official ESP32 firmware is a
-reference implementation; an external controller is optional. The local PHOS
-runtime is required for physical execution.
-
-## One physical interface, different agents
-
-PHOS works through MCP rather than a particular model or agent framework.
-Register independent agent identities, issue separate bearer credentials, and
-choose read-only `observer` or action-capable `standard` access. Multiple clients
-use the same runtime; physical outputs remain shared and subject to PHOS
-arbitration. PHOS provides no agent orchestration or isolated output devices.
-
-Resource reads and tool calls pass through application permissions and runtime
-checks. Camera snapshots require separate permission and are requested on
-demand. Resource notifications contain a URI, not images or sensor payloads;
-they are best-effort cues rather than a guaranteed event stream.
-
-[Explore agent access and security](mcp-overview.md#multiple-agents-and-controlled-access)
-
-## What will you build?
-
-- **A physical presence for an agent:** express activity or speak a concise reply.
-- **Coding feedback you can notice:** have your integration request a thinking
-  visual during a task and a supported expression or LED signal on completion.
-- **Presence-aware interactions:** let external logic read confirmed anonymous
-  presence and decide when a response is useful.
-- **Environmental context:** let an agent retrieve available measurements or
-  bounded history and explain them to a person.
-
-These are integration ideas using implemented interfaces. The external workflow
-and its decision logic are yours to build. [Explore use cases](use-cases.md).
-
-## Get started
-
-| Your goal | Start here |
-| --- | --- |
-| Connect an external agent to a running PHOS | [Connect your first MCP client](developer-quickstart.md) |
-| Build the physical interface | [Build PHOS](build-phos.md) · [Hardware BOM](hardware-bom.md) |
-| Connect or develop compatible hardware | [Hardware architecture](hardware-overview.md) · [Controller protocol](hardware-controller.md) |
-| Run PHOS locally without an external agent | [Standalone operation](discover.md#standalone-operation) |
-| Build integrations and contribute | [Contribution opportunities](contributing.md) |
-
-The reference runtime targets Raspberry Pi 3 with a 5-inch 800×600 display.
-Camera, sensors, voice, and external controllers are optional; setup guides
-explain each capability's requirements. Personalize the face with
-[skins](appearance/creating-skins.md) after setting up your interaction.
-
-## PHOS ecosystem
-
-| Repository | Responsibility |
-| --- | --- |
-| [phos](https://github.com/phosairobot/phos) | Raspberry Pi runtime, semantic services, MCP server, REST API, and Web Admin. |
-| [phos-mcp-bridge](https://github.com/phosairobot/phos-mcp-bridge) | Local stdio to remote Streamable HTTP transport adapter. |
-| [phos-esp32](https://github.com/phosairobot/phos-esp32) | Reference ESP32 firmware for controller-backed sensors and LED output. |
-
-Follow demonstrations on [YouTube](https://www.youtube.com/@phosairobot), share
-a build on [GitHub](https://github.com/phosairobot/phos), or follow updates on
-[Instagram](https://www.instagram.com/phosairobot/) and
-[X](https://x.com/phosairobot). See the [roadmap](roadmap.md) for future work.
+PHOS is open source. Explore the
+[PHOS repository](https://github.com/phosairobot/phos), the optional
+[MCP bridge](https://github.com/phosairobot/phos-mcp-bridge), and the
+[ESP32 reference firmware](https://github.com/phosairobot/phos-esp32).

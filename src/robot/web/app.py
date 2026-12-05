@@ -9,6 +9,8 @@ from pathlib import Path
 import secrets
 from threading import RLock
 import time
+import hashlib
+import hmac
 
 from flask import Flask, Response, abort, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_wtf.csrf import CSRFError, CSRFProtect
@@ -146,6 +148,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         }
         return handlers[operation]()
     csrf = CSRFProtect(app)
+
+    def wants_json_response():
+        """Recognize fetch clients on protected form routes as well as /api."""
+        return request.path.startswith("/api/") or request.accept_mimetypes.best == "application/json"
     if application_service is not None:
         from robot.web.api import create_api
         from robot.web.openapi import load_spec
@@ -187,12 +193,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 # An unrelated browser request must not erase a login form
                 # token (for example a favicon or another unauthenticated tab).
                 session.pop("sid", None)
-                if request.path.startswith("/api/"):
+                if wants_json_response():
                     return jsonify({"error": {"code": "unauthorized", "message": "Authentication required.",
                                                "details": {}}}), 401
                 return redirect(url_for("login"))
             if passwords.must_change and request.endpoint not in {"password", "logout"}:
-                if request.path.startswith("/api/"):
+                if wants_json_response():
                     return jsonify({"error": {"code": "forbidden", "message": "Complete the required password change first.",
                                                "details": {}}}), 403
                 return redirect(url_for("password"))
@@ -628,6 +634,283 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         """Runtime is navigation only; start with its focused Vision page."""
         return redirect(url_for("runtime_configuration", section="vision"))
 
+    @app.route("/api/admin/mqtt/explorer", methods=["GET", "POST"])
+    def mqtt_topic_explorer():
+        if application_service is None:
+            return jsonify({"error": "Topic Explorer requires the running PHOS application."}), 503
+        if request.method == "POST":
+            action = request.form.get("action", "")
+            if action not in {"start", "stop"}:
+                abort(400)
+            payload = {"action": action, "broker_id": request.form.get("broker_id", ""),
+                       "filter": request.form.get("filter", ""),
+                       "confirm_broad": request.form.get("confirm_broad") == "on"}
+        else:
+            payload = {"action": "status"}
+        try:
+            return jsonify(application_service.mqtt_explorer(payload))
+        except ApplicationError as error:
+            return jsonify({"error": error.message}), error.status
+        except Exception:
+            return jsonify({"error": "Topic Explorer is unavailable."}), 503
+
+    @app.post("/configuration/mqtt-discovery/review")
+    @app.post("/configuration/integrations/discovery")
+    def mqtt_discovery_review():
+        import json
+        wants_json = wants_json_response()
+        if application_service is None:
+            if wants_json:
+                return jsonify({"error": {"code": "service_unavailable", "message": "MQTT discovery requires the running PHOS application.", "details": {}}}), 503
+            abort(503)
+        try:
+            operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision", "provider_token")}
+            requested_action = operation["action"]
+            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete"}:
+                raise ApplicationError("invalid_request", "Invalid discovery action.")
+            if requested_action in {"edit", "approve", "save_approve"}:
+                if "mapping" in request.form:
+                    mapping = json.loads(request.form.get("mapping", ""))
+                else:
+                    from robot.web.discovery_form import mapping_from_form
+                    candidates = application_service.mqtt_discovery_candidates()
+                    candidate = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                    if candidate is None or candidate["revision"] != operation["revision"]:
+                        raise ApplicationError("stale_review", "Candidate changed. Reload before reviewing.", status=409)
+                    mapping = mapping_from_form(request.form, candidate)
+                if requested_action in {"edit", "save_approve"}:
+                    operation["action"] = "edit"
+                    operation["edit"] = {"mapping": mapping, "display_name": request.form.get("display_name") or None}
+                else:
+                    operation["mapping"] = mapping
+            if operation["provider_token"] and requested_action in {"edit", "save_approve"}:
+                candidates = application_service.mqtt_discovery_candidates()
+                current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                if (current is None or current["revision"] != operation["revision"] or
+                        current.get("provider_token", "") != operation["provider_token"]):
+                    raise ApplicationError("stale_review", "Broker or candidate changed. Reload before reviewing.", status=409)
+            result = application_service.mqtt_discovery_action(operation)
+            if requested_action == "save_approve":
+                # The existing edit operation validates and commits an in-memory
+                # proposal under the candidate revision lock. Re-read it before
+                # approval; the approval transaction independently rechecks the
+                # exact revision and mapping under the same provider lock.
+                candidates = application_service.mqtt_discovery_candidates()
+                saved = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                if (saved is None or saved["revision"] != operation["revision"] or
+                        saved.get("provider_token", "") != operation["provider_token"] or
+                        not saved.get("edit") or saved["edit"]["mapping"] != mapping):
+                    raise ApplicationError("stale_review", "Mapping was saved but the candidate changed. Review it again before approval.", status=409)
+                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token")}
+                approval.update(action="approve", revision=saved["revision"], mapping=mapping)
+                try:
+                    result = application_service.mqtt_discovery_action(approval)
+                except ApplicationError as error:
+                    raise ApplicationError(error.code, "Changes were saved for review, but approval failed: " + error.message,
+                                           status=error.status) from error
+            if wants_json:
+                candidates = application_service.mqtt_discovery_candidates()
+                current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
+                return jsonify({"result": result, "candidate": current})
+            flash("Discovery source " + result["status"] + ("; activation is pending." if result.get("activation") == "pending" else "."))
+        except ApplicationError as error:
+            if wants_json:
+                return jsonify({"error": error.message}), error.status
+            flash(error.message, "error")
+        except (ValueError, TypeError, KeyError):
+            message = "Mapping is incomplete or invalid. Check the required fields and numeric values."
+            if wants_json:
+                return jsonify({"error": message}), 400
+            flash(message, "error")
+        except Exception:
+            logger.exception("MQTT discovery review failed")
+            message = "Discovery action failed before it could be confirmed. Check MQTT status and retry."
+            if wants_json:
+                return jsonify({"error": {"code": "discovery_failed", "message": message, "details": {}}}), 503
+            flash(message, "error")
+        return redirect(url_for("configuration", area="mqtt_discovery"))
+
+    @app.post("/configuration/esphome/action")
+    def esphome_action():
+        if application_service is None:
+            abort(503)
+        action = request.form.get("action", "")
+        try:
+            if action == "manual":
+                application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
+                    "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
+            elif action == "manual_onboard":
+                candidate = application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
+                    "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
+                proposal = application_service.esphome_candidate_proposal({"candidate_id": candidate["candidate_id"]})
+                device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")),
+                              zone=request.form.get("zone", "").strip() or None)
+                result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
+                    "candidate_last_seen": proposal["candidate_last_seen"], "device": device,
+                    "encryption_key": request.form.get("encryption_key", ""), "revision": request.form.get("revision", "")})
+                flash("ESPHome device was added disabled with no authorized measurements." if result.get("saved") else "ESPHome device could not be applied.")
+            elif action in {"mdns_start", "mdns_stop", "dismiss"}:
+                payload = {"action": action, "candidate_id": request.form.get("candidate_id")}
+                application_service.esphome_discovery_action(payload)
+            elif action in {"device_enable", "device_disable", "device_remove", "device_edit"}:
+                payload = {"provider_id": request.form.get("provider_id", ""), "revision": request.form.get("revision", ""),
+                           "action": action.removeprefix("device_")}
+                if payload["action"] == "edit":
+                    payload["device"] = {"display_name": request.form.get("display_name", ""),
+                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0")),
+                                         "zone": request.form.get("zone", "").strip() or None}
+                result = application_service.esphome_device_action(payload)
+                if result.get("applied"):
+                    flash("Configuration saved.", "success")
+                elif action == "device_enable" and result.get("saved"):
+                    flash("Enable request was saved, but runtime did not apply it. Check ESPHome status and retry.", "error")
+                elif action == "device_enable":
+                    flash("Device could not be enabled. Check its configuration and retry.", "error")
+                else:
+                    flash("Configuration saved but runtime application is pending.", "error")
+            elif action == "device_test":
+                result = application_service.esphome_test_connection({"provider_id": request.form.get("provider_id", "")})
+                session["esphome_device_test"] = result
+                flash("Connection test " + ("succeeded." if result.get("ok") else "failed."), "success" if result.get("ok") else "error")
+            elif action == "replace_key":
+                payload = {"provider_id": request.form.get("provider_id", ""),
+                    "revision": request.form.get("revision", ""), "value": request.form.get("encryption_key", "")}
+                if request.form.get("confirmed_scope"):
+                    if request.form.get("confirm") != "yes":
+                        raise ApplicationError("confirmation_required", "Confirm every affected device before replacing this credential.")
+                    payload["confirmed_scope"] = request.form.get("confirmed_scope")
+                application_service.set_esphome_credential(payload)
+                flash("Encryption key replaced.")
+            elif action in {"mapping_approve", "mapping_reapprove", "mapping_revoke"}:
+                if action == "mapping_revoke" and request.form.get("confirm") != "yes":
+                    raise ApplicationError("confirmation_required", "Confirm revocation before continuing.")
+                operation = {"mapping_approve": "approve", "mapping_reapprove": "reapprove", "mapping_revoke": "revoke"}[action]
+                result = application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": request.form.get("mapping_id", ""), "revision": request.form.get("revision", ""), "action": operation})
+                if result.get("applied"):
+                    flash("Mapping authorization " + ("revoked." if operation == "revoke" else "applied."), "success")
+                else:
+                    flash("Configuration was saved but runtime authorization is pending.", "error")
+            elif action == "mapping_create":
+                mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
+                    "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
+                    "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
+                    "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")),
+                    "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
+                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping})
+                flash("Mapping saved for review. It is not authorized.")
+            elif action == "mapping_edit":
+                mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
+                    "entity_type": request.form.get("entity_type", ""), "display_name": request.form.get("mapping_name", ""),
+                    "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
+                    "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")), "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
+                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""), "mapping_id": mapping["id"], "action": "edit", "revision": request.form.get("revision", ""), "mapping": mapping})
+                flash("Mapping updated for review. Authorization was not restored.")
+            elif action == "mapping_batch":
+                provider_id = request.form.get("provider_id", "")
+                selected = set(request.form.getlist("selected_mapping"))
+                if not selected:
+                    raise ApplicationError("no_mappings_selected", "Select at least one supported entity to save.")
+                mappings = []
+                numeric = application_service.esphome_mapping_options()["numeric"]
+                for index in selected:
+                    prefix = f"mapping_{index}_"
+                    entity_key = int(request.form.get(prefix + "entity_key", "-1"))
+                    entity_type = request.form.get(prefix + "entity_type", "")
+                    quantity = request.form.get(prefix + "quantity", "")
+                    mappings.append({"id": request.form.get(prefix + "id", ""), "entity_key": entity_key,
+                        "entity_type": entity_type, "display_name": request.form.get(prefix + "name", ""),
+                        "quantity": quantity, "unit": numeric.get(quantity) if entity_type == "numeric_sensor" else None,
+                        "enabled": False, "stale_after_seconds": float(request.form.get(prefix + "freshness", "0")),
+                        "value_map": ({"true": request.form.get(prefix + "true", ""), "false": request.form.get(prefix + "false", "")} if entity_type == "binary_sensor" else None)})
+                result = application_service.esphome_mapping_batch({"provider_id": provider_id,
+                    "revision": request.form.get("revision", ""), "mappings": mappings})
+                flash(f"{result['updated']} mapping(s) saved for review; authorization was not restored.")
+            elif action == "proposal":
+                proposal = application_service.esphome_candidate_proposal({"candidate_id": request.form.get("candidate_id", "")})
+                session["esphome_proposal"] = proposal
+                session.pop("esphome_test", None); session.pop("esphome_test_context", None)
+            elif action in {"test", "save"}:
+                proposal = session.get("esphome_proposal")
+                if not isinstance(proposal, dict):
+                    raise ApplicationError("proposal_missing", "Review the candidate again before testing or saving.", status=409)
+                device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
+                key = request.form.get("encryption_key", "")
+                if action == "test":
+                    result = application_service.esphome_test_connection({"device": device, "encryption_key": key,
+                        "advertised_identity": proposal.get("advertised_identity")})
+                    session["esphome_test"] = result
+                    # One-way marker only: plaintext credentials never enter session state.
+                    context = device["host"] + ":" + str(device["port"]) + "\0" + key + "\0" + str(session.get("sid", ""))
+                    session["esphome_test_context"] = hmac.new(
+                        app.secret_key.encode() if isinstance(app.secret_key, str) else app.secret_key,
+                        context.encode(), hashlib.sha256).hexdigest()
+                    session["esphome_proposal"] = dict(proposal, device=device)
+                    flash("Connection test " + ("succeeded." if result.get("ok") else "failed."), "success" if result.get("ok") else "error")
+                else:
+                    result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
+                        "candidate_last_seen": proposal["candidate_last_seen"], "device": device, "encryption_key": key,
+                        "revision": request.form.get("revision", "")})
+                    session.pop("esphome_proposal", None); session.pop("esphome_test", None); session.pop("esphome_test_context", None)
+                    flash("ESPHome device was saved disabled with no authorized entities.")
+            else:
+                raise ApplicationError("invalid_action", "ESPHome action is unsupported.")
+            flash("ESPHome action completed.")
+        except (ApplicationError, ValueError) as error:
+            flash(getattr(error, "message", "ESPHome request is invalid."), "error")
+        return redirect(url_for("configuration", area="esphome"))
+
+    @app.get("/configuration/esphome/status")
+    def esphome_status():
+        if application_service is None:
+            return jsonify({"error": {"code": "service_unavailable", "message": "ESPHome status is unavailable."}}), 503
+        try:
+            devices = application_service.esphome_devices()
+            candidates = application_service.esphome_candidates()
+        except ApplicationError as error:
+            return jsonify(error.document()), error.status
+        view = []
+        for device in devices.get("devices", ()):
+            diagnostics = device.get("diagnostics") or {}
+            enabled = device.get("enabled") is True
+            connection = diagnostics.get("connection", "unavailable")
+            status_mappings = []
+            for mapping in device.get("mappings", ()):
+                observation = mapping.get("observation")
+                if observation is not None:
+                    observation = {key: observation.get(key) for key in
+                                   ("value", "unit", "status", "available", "fresh", "age_seconds",
+                                    "received_at", "authorization")}
+                    observable = (enabled and connection == "connected"
+                                  and mapping.get("authorization") == "authorized"
+                                  and observation.get("authorization") == "authorized"
+                                  and observation.get("status") == "available"
+                                  and observation.get("available") is True
+                                  and observation.get("fresh") is True
+                                  and observation.get("value") is not None)
+                    if not observable:
+                        observation["value"] = None
+                status_mappings.append({"id": mapping.get("id"), "authorization": mapping.get("authorization"),
+                                        "observation": observation})
+            view.append({"id": device.get("id"), "enabled": device.get("enabled"),
+                         "connection": connection,
+                         "inventory_count": len(device.get("inventory", ())),
+                         "authorized_count": sum(1 for item in device.get("mappings", ()) if item.get("enabled")),
+                         "mappings": status_mappings})
+        return jsonify({"summary": {"configured": len(view),
+                                     "connected": sum(item["enabled"] is True and item["connection"] == "connected" for item in view),
+                                     "candidates": len(candidates.get("candidates", ())),
+                                     "authorized": sum(item["authorized_count"] for item in view)},
+                        "revision": config.revision(config.read()),
+                        "discovery": {key: candidates.get("session", {}).get(key) for key in
+                                      ("state", "error", "services_seen", "services_resolved",
+                                       "candidates_registered", "resolution_failures", "rejected")},
+                        "candidates": [{key: candidate.get(key) for key in ("candidate_id", "display_name", "host", "port", "mechanism", "last_seen")}
+                                       for candidate in candidates.get("candidates", ())], "devices": view})
+
     @app.route("/configuration/runtime/<section>", methods=["GET", "POST"])
     def runtime_configuration(section):
         area = f"runtime_{section.replace('-', '_')}"
@@ -660,6 +943,50 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 if not auth.valid(session.get("sid")) or passwords.must_change:
                     return redirect(url_for("login"))
                 try:
+                    if area == "mqtt":
+                        if request.form.get("action") == "test":
+                            if application_service is None:
+                                raise ApplicationError("service_unavailable", "Connection testing requires the running PHOS application service.", status=503)
+                            result = application_service.mqtt_test_connection({"provider_id": request.form.get("original_id")})
+                            messages = {"connected": "Connection successful (MQTT handshake). Sensor availability is separate.",
+                                "connection_refused": "Connection refused.", "timeout": "Connection timeout.",
+                                "authentication_failed": "Authentication failure. Check stored credentials.",
+                                "tls_verification_failed": "TLS verification failure. Check CA and broker hostname.",
+                                "invalid_configuration": "Invalid configuration or missing credential.",
+                                "dependency_unavailable": "Optional MQTT dependency unavailable.",
+                                "connection_failed": "Connection failed. Check broker address and network."}
+                            flash(messages.get(result.get("status"), "Connection test unavailable."))
+                            return redirect(url_for("configuration", area=area))
+                        from robot.web.mqtt import prepare
+                        with config.lock:
+                            candidate, writes = prepare(config, request.form)
+                            written, dispatched = [], False
+                            try:
+                                for ref, value in writes:
+                                    web_secrets.set_mqtt_secret(ref, value)
+                                    written.append(ref)
+                                if application_service is not None:
+                                    dispatched = True
+                                    result = application_service.configure_mqtt({
+                                        "mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")})
+                                else:
+                                    config.repository.save(candidate)
+                                    result = {"saved": True, "applied": False}
+                            except Exception as exc:
+                                # A timed-out IPC operation may already have
+                                # persisted these references. Retain slots when
+                                # acceptance is uncertain; never break a save.
+                                rejected = isinstance(exc, ApplicationError) and exc.code in {
+                                    "stale_configuration", "invalid_configuration", "persistence_failed", "invalid_request"}
+                                if not dispatched or rejected:
+                                    for ref in written:
+                                        web_secrets.remove_mqtt_secret(ref)
+                                raise
+                        if result.get("applied"):
+                            flash("MQTT configuration applied. Broker connection and sensor availability are reported separately below.")
+                        else:
+                            flash(result.get("error") or "MQTT configuration saved; runtime application is pending or failed. Check status and retry Apply MQTT. No PHOS restart is required.")
+                        return redirect(url_for("configuration", area=area))
                     if area == "backgrounds" and application_service is not None:
                         assets = {item["name"] for item in application_service.background_assets()}
                         assignments = {}
@@ -757,6 +1084,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     error, status = str(exc), 400
                 except ApplicationError as exc:
                     error, status = exc.message, exc.status
+                except SecretsError:
+                    error, status = "MQTT credentials could not be saved.", 503
                 except OSError:
                     error, status = "Configuration could not be saved or applied. Check that PHOS is running and local filesystem permissions.", 503
                 except Exception:
@@ -772,7 +1101,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         # Sensors are a read-only status view just like System / Status.  The
         # lifecycle status service owns the cross-process, provider-neutral
         # runtime snapshot; the web worker must not reach into sensor adapters.
-        runtime_state = lifecycle.execute("status") if area in {"status", "sensors", "diagnostics", "voice"} and lifecycle is not None else None
+        runtime_state = lifecycle.execute("status") if area in {"status", "sensors", "diagnostics", "voice", "mqtt"} and lifecycle is not None else None
         mcp_status = None
         if area == "mcp" and application_service is not None:
             try:
@@ -795,6 +1124,33 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             except ApplicationError:
                 controller_status = {"state": "unavailable"}
         admin_network = None
+        mqtt_candidates, mqtt_diagnostics = [], []
+        esphome_devices = {"enabled": False, "devices": []}
+        esphome_mapping_options = {"numeric": {}, "binary": {}}
+        esphome_credential_impacts = {}
+        if area == "esphome" and application_service is not None:
+            try:
+                esphome_devices = application_service.esphome_devices()
+                esphome_mapping_options = application_service.esphome_mapping_options()
+                for item in esphome_devices.get("devices", ()):
+                    esphome_credential_impacts[item["id"]] = application_service.esphome_credential_impact(item["id"])
+            except (ApplicationError, AttributeError):
+                pass
+        esphome_summary = {"configured": len(esphome_devices.get("devices", ())),
+                            "connected": sum(1 for item in esphome_devices.get("devices", ())
+                                             if (item.get("diagnostics") or {}).get("connection") == "connected"),
+                            "authorized": sum(1 for item in esphome_devices.get("devices", ())
+                                              for mapping in item.get("mappings", ()) if mapping.get("enabled"))}
+        if area == "mqtt_discovery" and application_service is not None:
+            try:
+                mqtt_candidates = application_service.mqtt_discovery_candidates()
+            except (ApplicationError, AttributeError):
+                pass
+        if area == "mqtt" and application_service is not None:
+            try:
+                mqtt_diagnostics = application_service.mqtt_diagnostics()
+            except (ApplicationError, AttributeError):
+                pass
         if area in {"general", "network"} and application_service is not None:
             try:
                 admin_network = application_service.get_admin_network_info()
@@ -820,6 +1176,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         related_area, error_group = error_domain(document, error) if error else (None, None)
         related_page = DOMAINS.get(related_area) if related_area is not None else None
         from robot.iris_colors import IrisColorResolver
+        from robot.physical import MEASUREMENT_UNITS
+        from robot.mqtt_config import _ENUMS
+        discovery_units = {key: sorted({unit, *({'f'} if unit == 'c' else {'pa'} if unit == 'hpa' else {'cm'} if unit == 'm' else set())})
+                           for key, unit in MEASUREMENT_UNITS.items()}
+        from robot.web.mqtt import new_broker, broker_view
         return render_template("configuration.html", sections=domain_sections(document, area),
                                area=area, page=DOMAINS[area], related_area=related_area,
                                related_page=related_page,
@@ -837,6 +1198,18 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                pending=current is not None and document != current,
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
+                               mqtt_candidates=mqtt_candidates,
+                               discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
+                               discovery_units=discovery_units, discovery_states=_ENUMS,
+                               mqtt_diagnostics=mqtt_diagnostics,
+                               esphome_devices=esphome_devices,
+                               esphome_summary=esphome_summary,
+                               esphome_mapping_options=esphome_mapping_options,
+                               esphome_credential_impacts=esphome_credential_impacts,
+                               esphome_proposal=session.get("esphome_proposal"), esphome_test=session.get("esphome_test"),
+                               esphome_device_test=session.pop("esphome_device_test", None),
+                               esphome_quantities=sorted(MEASUREMENT_UNITS), esphome_units=MEASUREMENT_UNITS,
+                               mqtt_new_broker=new_broker(), mqtt_broker_view=broker_view,
                                iris_resolver=IrisColorResolver), status
 
     @app.post("/controller/diagnostics/clear")
@@ -926,14 +1299,17 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
     def csrf_error(error):
         # Framework-generated reasons contain no submitted credentials/tokens.
         app.logger.warning("Administration CSRF rejection: %s", error.description)
-        return render_template("error.html", error=(
-            "Login or form session expired or could not be verified. "
-            "Reload the page, allow cookies for this address, and try again."
-        )), 400
+        message = ("Login or form session expired or could not be verified. "
+                   "Reload the page, allow cookies for this address, and try again.")
+        if wants_json_response():
+            return jsonify({"error": {"code": "csrf_failed", "message": message, "details": {}}}), 400
+        return render_template("error.html", error=message), 400
 
     @app.errorhandler(400)
     @app.errorhandler(413)
     def bad_request(error):
+        if wants_json_response():
+            return jsonify({"error": {"code": "bad_request", "message": "Request rejected. Reload the page and try again.", "details": {}}}), error.code
         return render_template("error.html", error="Request rejected. Reload the page and try again."), error.code
 
     return app

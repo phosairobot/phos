@@ -1,13 +1,49 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Skins
 
-A PHOS skin is a reusable appearance definition for the physical interface your
-agents share. Choose iris colour and eye shape, state backgrounds, readability
-protection, visual effects, and an optional semantic LED palette. A skin can
-also select bounded idle blink and gaze timing through **Physical Personality**.
+A PHOS skin is a reusable visual design for the face and other supported PHOS
+outputs. A skin can define iris colour and eye shape, state backgrounds,
+readability protection, visual effects, an optional semantic LED palette, and
+bounded idle blink/gaze timing through **Physical Personality**.
 
 Skins make the same PHOS runtime recognisable in different settings or for
 different agents. They do not change an agent's model, reasoning, permissions,
 voice, or sensor interpretation.
+
+## Personalization terms
+
+| Term | What it means in PHOS |
+| --- | --- |
+| **Skin** | A saved appearance definition: supported eye styling, state backgrounds and effects, with optional LED colours and idle timing. |
+| **Expression** | A semantic face state such as curious or happy. It changes how the eyes communicate; it is not a skin. A manually requested expression remains until replaced, while local state and behavior can also affect the current face. |
+| **Animation** | Movement or transitions produced by PHOS's existing eye and state-effect systems. A skin chooses supported effect settings; it does not supply animation code. |
+| **Behavior** | Local PHOS logic that reacts to runtime state and observations and produces visual intent. A skin does not decide when PHOS reacts. |
+| **Agent appearance** | A skin assignment and selection policy associated with an external agent. It can affect the shared display only when **Follow Active Agent** selects that eligible agent. |
+| **Renderer** | PHOS software that turns the resolved visual state and appearance settings into the face shown on the display. It does not choose the robot's behavior. |
+
+## Choose and apply a skin
+
+1. In Web Admin, open **Appearance → Skins** and review **Available Skins**.
+2. To check a design temporarily, choose **Preview** on its card. Preview is
+   live and temporary; it does not save the skin, change its LED palette or
+   Physical Personality, and has no automatic timeout.
+3. To save a built-in or custom skin as the global appearance, choose **Apply**
+   on that skin's card. There is no separate selection control. PHOS saves the
+   appearance and requests an in-process configuration reload/reconciliation;
+   this action does not require restarting the PHOS process.
+4. If **Follow Active Agent** is selected, an eligible active agent's assigned
+   skin can be shown instead of the global skin. Choose **Global Appearance**
+   and **Save mode** when the global selection should remain in control.
+
+See [Installing and Activating Skins](installing.md) for mode selection,
+agent assignments, and restoring PHOS Default. The exact supported settings
+are in the [configuration reference](configuration.md).
 
 ## What a skin controls
 
@@ -24,7 +60,7 @@ voice, or sensor interpretation.
 
 **Skin** describes the presentation. **`RobotState`** describes what PHOS is
 currently doing. **`FaceState`** carries resolved expression, gaze, blink, and
-visual intent to `EyeRenderer`.
+visual intent to the renderer.
 
 A skin does not define new expressions or replace the animated eyes with an
 image. The existing expression profiles and robot-state priorities remain in

@@ -1,8 +1,53 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS Current State
 
 This file is an implementation handoff for coding agents. It records what is present in the checked-out repository and distinguishes implementation from hardware verification.
 
-## Identity and baseline
+## Current implementation summary
+
+PHOS keeps the `robot` namespace, Raspberry Pi 3 target, and existing Core,
+application-service, lifecycle, and MCP boundaries. See
+[Architecture](architecture.md) and [Development](development.md) for the
+canonical technical references.
+
+The provider-independent physical lifecycle supports the native serial
+controller, optional MQTT, and optional ESPHome Native API observations. MQTT
+and ESPHome measurements remain separate from native sensor snapshots and
+native retained history. Authorized current external observations are exposed
+through the existing MCP physical-context projection.
+
+ESPHome Native API uses explicitly configured encrypted devices, bounded
+inventory, numeric/binary mapping, separate authorization/revocation, and
+write-only credential handling. The Web Admin supports manual onboarding,
+device actions, per-device mapping batch save, and optional descriptive zone
+metadata. Zone comes from persisted device configuration and is included in
+authorized ESPHome observation output; it does not change identities or trigger
+a provider restart. Full operation, security, and projection details are in the
+[ESPHome Native API guide](esphome-native-api.md).
+
+The maintainer reports that the performed 1.10.0 essential real-device
+acceptance procedure completed successfully, including the implemented Native
+API workflow. This is maintainer-reported hardware evidence, not independent
+verification by the coding agent. It does not establish that every entity type,
+zone-propagation scenario, recovery path, or credential-rotation scenario was
+hardware-tested. Focused automated coverage exists; final automated regression
+evidence is recorded in the 1.10.0 release record. See the
+[roadmap](roadmap.md) for current limitations.
+
+The ESPHome UI intentionally exposes manual configured-device administration;
+internal candidate-registry and discovery services do not imply visible
+discovery or proposal controls in this UI.
+
+## Identity and hardware baseline
+
+### Hardware baseline
+
 - Project: PHOS.
 - Python namespace: `robot`.
 - Target: Raspberry Pi 3.
@@ -21,7 +66,9 @@ to enable the Pi-side serial connection and check advertised capabilities.
 
 ## Current source version
 
-`robot.__version__` and the release test report **`robot.__version__`**. 
+`robot.__version__` reports **1.10.0**. The current release candidate is not
+tagged, so this documentation does not by itself establish a published release.
+See the [1.10.0 release record](release-1.10.0.md) for its acceptance summary.
 
 ## Transient Overlay System v1
 
@@ -187,8 +234,13 @@ ElevenLabs TTS adapters feed `AudioOutputProvider` and the
 `SPEAKING` state through `/api/v1/speak`. YAML is the canonical editable
 configuration; YAML is the only supported runtime configuration file format.
 
-Transcript-to-intent/command interpretation, wake words, continuous listening,
-conversational LLM, Home Assistant and MCP events/subscriptions remain deferred.
+At the 1.4.0 snapshot, transcript-to-intent/command interpretation, wake words,
+continuous listening, conversational LLM, Home Assistant and MCP
+events/subscriptions remained deferred. Subsequent source implements bounded
+deterministic English/Italian commands and MCP event/resource subscriptions;
+wake words, continuous listening, conversational LLM and Home Assistant remain
+deferred. See the [voice command](voice-commands.md), [MCP](mcp.md), and
+[roadmap](roadmap.md) references for current status.
 
 ## PHOS 1.3.0 release candidate
 
@@ -245,7 +297,7 @@ from this startup test sequence.
   coverage is present. User-confirmed Raspberry Pi observations cover visible preset
   differences, persistence, manual application, and IMU integration; broader
   Vision/attention integration and performance testing remain planned work.
-- Environmental behavior is implemented through `EnvironmentalInterpreter`: confirmed, hysteretic temperature and CCS811 eCO2/TVOC context becomes `EnvironmentalState`, then a `BehaviorEngine` eye/LED accent. Missing, stale or unavailable data produces no alarm.
+- Environmental behavior is implemented through `EnvironmentalInterpreter`: confirmed, hysteretic temperature and ENS160 eCO2/TVOC context becomes `EnvironmentalState`, then a `BehaviorEngine` eye/LED accent. ENS160 is controller-backed; eCO2 is estimated equivalent CO2, not direct NDIR CO2. Missing, stale or unavailable data produces no alarm. CCS811 references below are historical; current source uses the controller ENS160 path.
 - Environmental overlays are additive display decoration: the interpreter also exposes independently confirmed temperature (`warm`/`cold`) and air-quality (`warning`/`bad`) intents, allowing sweat/snow and haze to coexist while the existing single priority `EnvironmentalState` continues to drive eyes and LEDs.
 - Behavior produces `FaceState` and handles blink/idle gaze.
 - Robot states include IDLE, LISTENING, THINKING, SPEAKING, SLEEPING and ERROR.
@@ -386,9 +438,12 @@ outstanding. No automatic provider fallback is implemented.
 configuration-relative paths and reusable atomic save. YAML is the sole
 editable configuration format; legacy JSON configuration requires explicit
 one-time migration. Runtime composition passes typed values for display,
-behavior, Vision, voice/audio providers, sensors and logging. The default file
-enables only eyes. No secrets are part of the model. `run_pi.sh` seeds configuration
-without overwriting existing Pi settings. The web interface reuses the model for
+behavior, Vision, voice/audio providers, sensors and logging. The default
+display starts with eyes; camera and optional sensor features are disabled. No
+secrets are part of the model. `run_pi.sh` seeds `phos.yaml` only when the
+destination has no `phos.yaml`, `phos.yml` or legacy `phos.json`; see the
+[migration warning](configuration-migration.md) for the `.yaml` service-path
+edge. The web interface reuses the model for
 structured settings and an advanced YAML editor that saves back to the active
 YAML source; see below. Startup flags remain deprecated overrides pending a
 separately announced removal after consumers migrate.
@@ -467,7 +522,8 @@ and [deferred roadmap](roadmap.md). Version is authoritative in
 `src/robot/__init__.py`, with package metadata, startup logs and Status using it.
 Camera failure/partial-start and cancellation cleanup are hardened. Source sync
 ships metadata, docs and the pinned web dependency snapshot while preserving
-deployed settings/credentials. Packaged installs include the canonical JSON.
+deployed settings/credentials. At this historical 1.0.0 snapshot, packaged
+installs included the then-canonical JSON configuration.
 
 ## Validated reload and managed restart
 
@@ -476,7 +532,7 @@ fixed status/reload/restart policy. The web worker uses a local process channel;
 it cannot submit commands or paths. Reload validates the entire saved file and
 applies logging level, iris appearance and camera preview through their application-service
 boundaries, preserving AWS SDK log suppression. Other changed fields are listed
-as restart-required, except supported Voice & Speech provider/output changes
+as restart-required, except MQTT broker reconciliation and supported Voice & Speech provider/output changes
 which use the live activation and persistence path described above. Authenticated restart requires CSRF and
 one-use explicit confirmation, then graceful runtime shutdown and exit 75.
 `deploy/phos.service` performs process replacement under the desktop user with
@@ -520,10 +576,11 @@ fields in `restart_required`. Invalid configuration applies nothing.
 
 ## Final release hardening
 
-The source version remains exactly **1.0.0**. Release status is **not ready to tag**
-until the remaining [release record verification](release-1.0.0.md#verification-and-limits) gates
-are verified. Earlier test counts are superseded by this audit; git history retains
-those historical records.
+At this historical 1.0.0 source snapshot, release status was **not ready to tag**
+until the remaining [release record verification](release-1.0.0.md#verification-and-limits)
+gates were verified. A 1.0.0 tag now exists; this note and its checklist record
+the then-open gates, not current release status. Earlier test counts are
+superseded by this audit; git history retains those historical records.
 
 Implemented fixes: preview defaults off; reload waits for camera lifecycle
 acceptance and preserves configuration-relative paths; failed/cancelled startup
@@ -645,7 +702,19 @@ run. Canonical JSON validation, Python compilation, `pip check` and
 sensor dependencies locally. No unresolved architectural conflicts were found.
 
 
-### CCS811 air-quality follow-on (2026-09-24)
+### Historical CCS811 air-quality implementation (2026-09-24; removed later)
+
+This feature record describes a prior implementation, not the current checkout.
+The direct Raspberry Pi CCS811 provider and `sensors.ccs811` configuration were
+removed in the ENS160 implementation change (`354062d`, “ENS160
+implementation”). Current air-quality behavior uses controller-supplied
+ENS160/AHT21 telemetry; current source, configuration and tests do not expose a
+CCS811 path. The historical implementation and verification details below are
+retained as project history and must not be read as current support evidence.
+
+This dated implementation record predates the JSON-to-YAML migration described
+in the current configuration guide; references below to canonical JSON describe
+the configuration format at the time of this change.
 
 The explicitly requested CCS811 capability extends the sensor services (ADR-023).
 `hardware.ccs811.CCS811Provider` uses smbus2, validates chip/application status,
@@ -749,3 +818,84 @@ The earlier `FaceState` LED consumer remains implemented and disabled by
 the current robot. The WS2812B ring connects to the ESP32; enable
 `hardware_controller` and require session LED capability for semantic output.
 See [controller setup](hardware-controller.md#ws2812b-ring-connection).
+
+
+## Dynamic MQTT broker administration
+
+Connectivity → MQTT now applies global enable/disable and broker, credential,
+TLS, connection and discovery changes through the existing application/lifecycle
+boundary, without a PHOS restart. Unchanged provider connections remain intact.
+Desired configuration is persisted before reconciliation; connection errors and
+partial application remain visible separately. Discovery trust does not transfer
+across broker security boundaries, and retired ingress is fenced. Details and
+remaining real-broker verification are documented in [MQTT](mqtt.md#broker-administration).
+
+## MQTT external observations through MCP
+
+The current development branch includes a bounded, thread-safe,
+protocol-independent latest-observation read model for accepted non-native
+`PhysicalObservation` events. `phos_get_physical_context` retains its native
+sections and adds `external_observations`; physical assessment reports the same
+sources as distinct current observations, not history or independent evidence.
+Authorization and availability are checked again at read time. Revoked,
+removed, suspended, or retired sources are excluded, and a reapproval cannot
+reveal the old authorization lifecycle’s value.
+
+Automated `aiomqtt`/`amqtt` coverage exercises Discovery approval, live ingress,
+freshness, offline state, revocation, and reapproval fencing. Separately, the
+maintainer reported a production check with a real ESPHome temperature sensor,
+real broker, approved active source, accepted canonical observation, stored
+external observation, and a fresh authorized MCP result. This is distinct from
+the automated broker suite and does not establish every MQTT lifecycle scenario.
+The earlier report of an empty external-observations array has no conclusively
+recorded root cause; it is not presented as resolved by this status note.
+
+## MQTT final acceptance status (04J)
+
+The MQTT provider architecture, canonical ingress, multiple broker lifecycle,
+Discovery review/approval/revocation/reapproval, dynamic activation, Topic
+Explorer, shared-topic subscription preservation, candidate removal, and MCP
+external-observation path are implemented. Focused automated coverage uses an
+isolated `amqtt` broker plus `aiomqtt`; it is distinct from a Mosquitto or
+physical-device result. The maintainer has separately reported real Mosquitto
+and ESPHome acceptance for scalar and JSON readings, multiple authorized
+entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
+candidate removal, MCP Inspector, and ChatGPT retrieval.
+
+Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
+current MQTT Web Admin supports explicit broker manual mappings and
+completion/edit of a Discovery candidate, but Topic Explorer does not create a
+mapping. ESPHome Native API is implemented as a separate provider; source fusion,
+spatial inference, distributed history, and provider-specific MCP tools remain
+outside this completed MQTT milestone.
+
+### Regression closure follow-up (04J.2)
+
+The complete-suite failures reported during MQTT closure were narrowed to three
+regressions: MQTT rejection logging read a nonexistent ingress-result attribute
+after a canonical rejection and could terminate the receive loop; the native
+ENS160 bridge forwarded canonical normalized integral readings as floats to the
+legacy integer-only aggregate; and a native-context test omitted the intentional
+`external_observations` response member. The implementation now uses the
+ingress result code, restores exact integers only at the ENS160 compatibility
+boundary, and verifies the complete native-plus-empty-external MCP shape. The
+maintainer completed the final full regression run successfully: **1765 passed,
+0 failed, 1 skipped, and 31 warnings in 748.51 seconds**.
+
+### Final MQTT baseline and next-step readiness
+
+MQTT milestones **04J**, **04J.1**, and **04J.2** are complete. The MQTT
+subsystem is accepted for its implemented read-only scope, based on its focused
+broker/lifecycle coverage, the historical complete automated regression result
+above, and maintainer-reported Mosquitto/ESPHome hardware acceptance. Guided
+Manual Mapping (**04L.3**) remains an open, non-blocking MQTT backlog item.
+ESPHome Native API milestones were implemented subsequently; current status and
+remaining work are in the [roadmap](roadmap.md).
+
+The accepted baseline was recorded at Git revision
+`0f8fc0fa246a4bbf1ba411cb5356c61fc10c2bef`
+(`0f8fc0f resolve MQTT and native sensor regressions and finalize MQTT
+acceptance`), using Python 3.11.6, pytest 9.1.1, aiomqtt 2.5.1, amqtt 0.12.2,
+MCP 2.3.0, Pydantic 2.14.0, and PyYAML 6.0.3. The 31 non-failing warnings,
+including dependency deprecation warnings, are future technical-maintenance
+work; they do not change runtime behavior or release versions.

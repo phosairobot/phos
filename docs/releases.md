@@ -1,11 +1,29 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Releases
 
-## PHOS 1.9.0
+## PHOS 1.10.0 (release candidate)
 
-**Physical Context & Object Awareness.** The checked-out commit is tagged
-**1.9.0**, but `robot.__version__` and its release test still report **1.8.0**.
-This must be resolved before treating 1.9.0 as the authoritative package
-release. The source includes bounded RAM-only temporal physical history, a
+**Physical Connectivity & Secure Agent Access.** `robot.__version__` reports
+**1.10.0**. This unpublished release candidate adds optional MQTT and encrypted
+ESPHome Native API observations through the provider-neutral physical context,
+Web Administration mapping/authorization controls, and fail-closed MCP bearer
+authentication. It does not rewrite the historical 1.9.1 tag or earlier release
+records.
+
+[Read the 1.10.0 release record](release-1.10.0.md){ .md-button .md-button--primary }
+
+## PHOS 1.9.0 (historical)
+
+**Physical Context & Object Awareness.** At the 1.9.0 release candidate,
+`robot.__version__` reported **1.9.0**. This historical record does not describe
+the current development version or alter the existing 1.9.0/1.9.1 tags. The
+source added bounded RAM-only temporal physical history, a
 documented agent composition pattern for physical context, and optional
 on-demand NanoDet object awareness through MCP. Object awareness remains
 disabled by default and requires an operator-supplied local model; no images,
@@ -52,20 +70,25 @@ Automated regression has passed.
 
 [Read the 1.3.0 release record](release-1.3.0.md){ .md-button .md-button--primary }
 
-## PHOS 1.2.0 — Remote API source release candidate
+## PHOS 1.2.0 — Remote API historical release
 
 The authoritative source version is **1.2.0**. It adds the authenticated,
 provider-neutral Remote API, capability discovery, temporary overlay control,
 local OpenAPI/Swagger documentation, and SSE event compatibility transport.
+The associated record preserves its release-candidate checklist from before
+the tag existed; the checklist is not evidence that every gate was later
+completed.
 
 [Read the 1.2.0 release record](release-1.2.0.md){ .md-button .md-button--primary }
 
-## PHOS 1.1.0 — historical source release candidate
+## PHOS 1.1.0 — historical source release
 
 The authoritative source version is **1.1.0**. It extends the 1.0 baseline with
 implemented optional environmental sensing, air-quality interpretation, motion
-awareness, WS2812B behavior, overlays and visual-source arbitration. It is **not
-ready to tag** until full-suite and Pi integration tests pass.
+awareness, WS2812B behavior, overlays and visual-source arbitration. The release
+record retains its original pre-tag readiness checklist; the repository now
+contains a 1.1.0 tag, but this page does not assert that every historical gate
+was subsequently completed.
 
 [Read the 1.1.0 release record](release-1.1.0.md){ .md-button }
 

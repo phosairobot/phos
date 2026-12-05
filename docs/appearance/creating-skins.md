@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Creating a Custom Skin
 
 Build a portable `.phos-skin` package using the implemented version-3 manifest.

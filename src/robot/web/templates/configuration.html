@@ -1,6 +1,82 @@
 {% extends 'base.html' %}
 {% block content %}
 <h2>{{ page.title }}</h2><p>{{ page.description }}</p>
+{% if area == 'mqtt_discovery' %}
+<section class="status" data-discovery-table data-status-url="/api/v1/mqtt/discovery/candidates" aria-label="Discovered Sensors">
+<h3>Discovered Sensors</h3>
+<p>Review sources before approval. Broker connectivity, availability and measurement freshness are separate from authorization.</p>
+<p>Discovery enablement and prefix are configured per broker in <a href="{{ url_for('configuration', area='mqtt') }}">Connectivity → MQTT</a>.</p>
+<div class="discovery-toolbar"><label>Search sensors or devices <input type="search" data-discovery-search></label><label>Filter by status <select data-discovery-filter><option value="">All statuses</option>{% for item in ('pending approval','approved','pending activation','activating','active','activation failed','unsupported','rejected','reapproval required','revoked') %}<option value="{{ item }}">{{ item | title }}</option>{% endfor %}</select></label><p data-discovery-count>{{ mqtt_candidates | length }} sensor(s)</p></div>
+<div class="discovery-table-scroll"><table class="discovery-table"><thead><tr><th scope="col"><span class="visually-hidden">Details</span></th><th scope="col">Sensor</th><th scope="col">Device</th><th scope="col">Broker</th><th scope="col">Quantity</th><th scope="col">Approval</th><th scope="col">Activation</th><th scope="col">Device availability</th><th scope="col">Actions</th></tr></thead><tbody>
+{% for candidate in mqtt_candidates %}
+{% set m = candidate.edit.mapping if candidate.edit else (candidate.mapping or {}) %}
+{% set approval = candidate.approval | default(none) %}
+{% set rejected = candidate.rejected | default(false) %}
+{% set runtime = candidate.runtime_status | default('pending_review') %}
+{% set current_approved = approval and not approval.get('invalidated', false) and approval.revision == candidate.revision and approval.mapping == m %}
+{% set approval_label = 'Approved' if current_approved else 'Reapproval required' if approval else 'Rejected' if rejected else 'Unsupported' if not m else 'Pending approval' %}
+{% set runtime_label = 'Reapproval required' if approval and (approval.get('invalidated', false) or runtime == 'reapproval_required') else ('Approved, pending activation' if current_approved and runtime in ('pending_activation', 'pending_review') else runtime | replace('_', ' ') | title) %}
+{% set sensor_name = (candidate.edit.display_name if candidate.edit and candidate.edit.display_name else candidate.metadata.name) or candidate.candidate_id %}
+{% set device_name = candidate.metadata.get('device_name') or m.get('device_id') or 'Unknown device' %}
+<tr class="discovery-row" data-discovery-row data-provider="{{ candidate.provider_id }}" data-candidate="{{ candidate.candidate_id }}" data-revision="{{ candidate.revision }}" data-approval-label="{{ approval_label }}" data-approved="{{ 'true' if current_approved else 'false' }}" data-has-approval="{{ 'true' if approval else 'false' }}" data-rejected="{{ 'true' if rejected else 'false' }}" data-mapping="{{ 'true' if m else 'false' }}" data-search="{{ (sensor_name ~ ' ' ~ device_name) | lower }}">
+<td><button type="button" class="discovery-expand agent-icon-action" data-discovery-expand data-tooltip="Expand details" aria-expanded="false" aria-controls="discovery-details-{{ loop.index }}" aria-label="Expand details for {{ sensor_name }}"><span aria-hidden="true">▸</span></button></td>
+<td data-label="Sensor"><strong>{{ sensor_name }}</strong></td><td data-label="Device">{{ device_name }}</td><td data-label="Broker">{{ candidate.provider_id }}</td><td data-label="Quantity" data-discovery-quantity>{{ m.get('quantity', 'Unknown') | replace('_', ' ') }}</td><td data-label="Approval" data-discovery-approval>{{ approval_label }}</td><td data-label="Activation" data-discovery-activation>{{ runtime_label }}</td><td data-label="Device availability" data-discovery-availability>{{ candidate.runtime_info.availability | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</td>
+<td class="discovery-actions" data-label="Actions"><span class="discovery-tooltip-anchor" data-discovery-tooltip data-tooltip="Approve sensor"><button type="submit" form="discovery-form-{{ loop.index }}" class="agent-icon-action" name="action" value="approve" {% if current_approved or not m %}disabled{% endif %} data-discovery-action="approve" aria-label="Approve {{ sensor_name }}"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button></span>
+<span class="discovery-tooltip-anchor" data-discovery-tooltip data-tooltip="Reject candidate"><button type="submit" form="discovery-form-{{ loop.index }}" class="agent-icon-action" name="action" value="reject" data-discovery-action="reject" aria-label="Reject {{ sensor_name }}" formnovalidate {% if rejected or approval %}disabled{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m9 9 6 6m0-6-6 6"/></svg></button></span>
+<span class="discovery-tooltip-anchor" data-discovery-tooltip data-tooltip="Save changes"><button type="submit" form="discovery-form-{{ loop.index }}" class="agent-icon-action" name="action" value="edit" data-discovery-action="edit" aria-label="Save changes for {{ sensor_name }}" disabled><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 4h13l3 3v13H4z M8 4v6h8V4 M8 20v-7h8v7"/></svg></button></span>
+<span class="discovery-tooltip-anchor" data-discovery-tooltip data-tooltip="Revoke approval"><button type="submit" form="discovery-form-{{ loop.index }}" class="agent-icon-action" name="action" value="revoke" data-discovery-action="revoke" aria-label="Revoke {{ sensor_name }}" formnovalidate {% if not approval %}disabled{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3 8 8 10 2-.8 3.5-1.8 4.7-3.1M20 14V6l-8-3M3 3l18 18"/></svg></button></span><span class="discovery-tooltip-anchor" data-discovery-tooltip data-tooltip="Delete candidate"><button type="submit" form="discovery-form-{{ loop.index }}" class="agent-icon-action" name="action" value="delete" data-discovery-action="delete" aria-label="Delete {{ sensor_name }}" formnovalidate {% if approval %}disabled{% endif %}><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M4 7h16M10 11v6m4-6v6M6 7l1 13h10l1-13M9 7V4h6v3"/></svg></button></span><span class="discovery-row-error" data-discovery-row-message role="alert"></span></td></tr>
+<tr id="discovery-details-{{ loop.index }}" class="discovery-details" data-discovery-details hidden><td colspan="9">
+<dl><dt>Discovery topic</dt><dd>{{ candidate.config_topic }}</dd><dt>Revision</dt><dd>{{ candidate.revision }}</dd><dt>Broker connection</dt><dd>{{ candidate.runtime_info.connection | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</dd><dt>Measurement freshness</dt><dd>{{ candidate.runtime_info.freshness | default('unknown') if candidate.runtime_info is defined else 'unknown' }}</dd></dl>
+<form method="post" id="discovery-form-{{ loop.index }}" action="{{ url_for('mqtt_discovery_review') }}" data-discovery-form>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="provider_id" value="{{ candidate.provider_id }}">
+<input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}">
+<input type="hidden" name="revision" value="{{ candidate.revision }}">
+<input type="hidden" name="provider_token" value="{{ candidate.provider_token | default('') }}">
+{% set m = candidate.edit.mapping if candidate.edit else (candidate.mapping or {}) %}
+<p>Compatibility: {% if candidate.edit %}Manually completed — review before approval{% elif candidate.mapping %}Supported{% elif candidate.diagnostic in ('missing_state_topic', 'ambiguous_semantics', 'unsupported_unit', 'invalid_availability', 'invalid_payload_mapping') %}Incomplete or partially supported — complete the fields and save an edit.{% else %}Unsupported — {{ candidate.diagnostic | default('unavailable', true) | replace('_', ' ') }}. Review the announcement before supplying a manual mapping.{% endif %}</p>
+<div class="fields discovery-fields">
+<label>Display name <input name="display_name" value="{{ candidate.edit.display_name or '' if candidate.edit else candidate.metadata.name or '' }}"></label>
+<label>Broker identity <input value="{{ candidate.provider_id }}" readonly></label>
+{% for key, label in [('device_id','Device identity'),('entity_id','Entity identity'),('topic','State topic'),('unit','Input unit')] %}
+<label>{{ label }} <input name="{{ key }}" value="{{ m.get(key) or '' }}" {{ 'readonly' if key in ('device_id', 'entity_id') and m.get(key) else '' }} {{ 'required' if key == 'topic' else '' }}><small>{% if key == 'topic' %}The MQTT topic that carries this measurement.{% elif key == 'unit' %}Use the unit published by the sensor, such as c or %rh.{% elif key == 'device_id' %}Identity reported by the device, when available.{% else %}Identity reported for this sensor, when available.{% endif %}</small></label>{% endfor %}
+<label>Semantic quantity <select name="quantity" required><option value="">Select quantity</option>{% for q in discovery_quantities %}<option value="{{ q }}" data-units="{{ discovery_units.get(q, []) | join(',') }}" data-states="{{ discovery_states.get(q, []) | sort | join(',') }}" {{ 'selected' if m.get('quantity') == q else '' }}>{{ q | replace('_', ' ') }}</option>{% endfor %}</select></label>
+<label>Payload format <select name="format" required><option value="">Select format</option>{% for f in ('scalar','json','mapped') %}<option value="{{ f }}" {{ 'selected' if m.get('format') == f else '' }}>{{ f }}</option>{% endfor %}</select></label>
+<label data-discovery-json>JSON extraction field <input name="field" value="{{ m.get('field') or '' }}"><small>For a JSON object, use a dotted field path such as readings.temperature.</small></label>
+{% set pairs = m.get('value_map', {}).items() | list %}
+{% for n in (0,1) %}<label data-discovery-binary>Binary payload {{ n + 1 }} <input name="payload_{{ 'one' if n == 0 else 'two' }}" value="{{ pairs[n][0] if pairs | length > n else '' }}"></label><label data-discovery-binary>Binary semantic state {{ n + 1 }} <select name="state_{{ 'one' if n == 0 else 'two' }}"><option value="">Select state</option>{% for state in ('present','absent','unknown','occupied','unoccupied','moving','stationary','open','closed','near','far') %}<option value="{{ state }}" {{ 'selected' if pairs | length > n and pairs[n][1] == state else '' }}>{{ state }}</option>{% endfor %}</select></label>{% endfor %}
+<details><summary>Advanced Settings</summary><div class="fields discovery-fields">
+{% for key, label in [('availability_topic','Availability topic'),('available_payload','Available payload'),('unavailable_payload','Unavailable payload')] %}<label>{{ label }} <input name="{{ key }}" value="{{ m.get(key) or '' }}"><small>{% if key == 'availability_topic' %}Optional topic reporting whether the sensor is online.{% else %}Optional exact status text published by the device.{% endif %}</small></label>{% endfor %}
+<label>Expected update interval (seconds) <input type="number" step="any" min="0.1" name="expected_interval_seconds" value="{{ m.get('expected_interval_seconds', '') }}"></label>
+<label>Freshness limit (seconds) <small>PHOS policy defaults to 120 seconds for discovery; it is not reported by the device. Review and adjust this value.</small><input type="number" step="any" min="0.1" max="86400" name="stale_after_seconds" value="{{ m.get('stale_after_seconds', '') }}" required></label>
+</div></details></div><p>Save a complete edit before approving it. No discovery candidate is approved automatically.</p><p>Delete removes this local candidate only; PHOS never deletes broker announcements. A retained announcement can be discovered again.</p>
+<p>Save changes stores a reviewed proposal; approval authorizes it separately.</p><p data-discovery-message role="status"></p></form></td></tr>
+{% else %}<tr data-discovery-empty><td colspan="9">No discovery candidates are currently available. Enable discovery on a configured MQTT broker to begin.</td></tr>{% endfor %}
+</tbody></table></div><p data-discovery-no-match hidden>No sensors match the current search and status filter.</p>
+</section>
+<section class="status" data-mqtt-explorer data-endpoint="{{ url_for('mqtt_topic_explorer') }}" aria-label="MQTT Topic Explorer">
+<h3>Topic Explorer</h3>
+<p>Inspect messages seen by a temporary read-only connection. Use a restricted filter such as <code>phos-lab/#</code>. A broad wildcard such as <code>#</code> can expose messages from all permitted topics and requires confirmation. Broker ACLs still apply.</p>
+<form data-explorer-form><input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<div class="fields discovery-fields"><label>Broker <select name="broker_id" required><option value="">Select a broker</option>{% for broker in document.mqtt.brokers %}<option value="{{ broker.id }}">{{ broker.id }}</option>{% endfor %}</select></label>
+<label>Topic filter <input name="filter" placeholder="phos-lab/#" required maxlength="256"></label>
+<label><input type="checkbox" name="confirm_broad"> I confirm unrestricted wildcard inspection</label></div>
+<div class="mqtt-actions"><button type="submit" name="action" value="start">Start inspection</button><button type="submit" name="action" value="stop" formnovalidate>Stop inspection</button></div></form>
+<p data-explorer-status role="status">Inspection is stopped.</p><p>Sessions expire after 60 seconds. Samples are temporary and are not physical observations.</p>
+<label>Observed topic <select data-explorer-topics><option value="">No topics observed yet</option></select></label>
+<dl><dt>Received (UTC)</dt><dd data-explorer-time>—</dd><dt>Retained</dt><dd data-explorer-retained>—</dd><dt>Detected format</dt><dd data-explorer-format>—</dd><dt>JSON fields</dt><dd data-explorer-fields>—</dd></dl>
+<label>Latest payload <textarea data-explorer-payload readonly rows="5"></textarea></label>
+</section>
+{% endif %}
+{% if area == 'mqtt' %}
+<section class="status" aria-label="MQTT provider diagnostics">
+<h3>Provider diagnostics</h3>
+{% for diagnostic in mqtt_diagnostics %}
+<details><summary>{{ diagnostic.provider_id }} — {{ diagnostic.state | default(diagnostic.connection | default('unknown')) | replace('_', ' ') }}</summary>
+<dl><dt>Configuration applied</dt><dd>{{ 'Yes' if diagnostic.configuration_applied else 'No' }}</dd><dt>Configuration error</dt><dd>{{ diagnostic.configuration_error or 'None' }}</dd><dt>Last connection</dt><dd>{{ diagnostic.last_connected_at or 'None' }}</dd><dt>Reconnection attempts</dt><dd>{{ diagnostic.reconnection_attempts }}</dd><dt>Active subscriptions</dt><dd>{{ diagnostic.active_subscription_count }}</dd><dt>Approved sources</dt><dd>{{ diagnostic.approved_source_count }}</dd><dt>Accepted / rejected</dt><dd>{{ diagnostic.accepted }} / {{ diagnostic.rejected }}</dd><dt>Last error</dt><dd>{{ diagnostic.last_error or 'None' }}</dd><dt>Discovery</dt><dd>{{ 'Enabled' if diagnostic.discovery_enabled else 'Disabled' }}</dd></dl>
+</details>{% else %}<p>MQTT is disabled, not running, or its optional dependency is unavailable. Its saved configuration remains editable below.</p>{% endfor %}
+</section>
+{% endif %}
 {% if area == 'controller' %}
 <p><a class="secondary-action" href="{{ url_for('configuration', area='controller') }}">Refresh Ports</a></p>
 <section class="status" aria-label="External hardware controller status"><h3>Connection status</h3><dl>
@@ -53,7 +129,7 @@
 <a href="{{ url_for('configuration', area=related_area) }}#{{ error_group }}">{{ related_page.title }}</a>.
 Your edits on this page have not been saved.</p>
 {% endif %}
-{% if area == 'general' %}
+{% if area in ('general', 'mqtt_discovery') %}
 {% elif area == 'controls' %}
 <p class="notice">Controls apply only supported semantic commands through the Remote API. Current runtime values are selected automatically; no command is sent when this page loads. Each action reports its result in its own section.</p>
 {% elif area == 'api' %}
@@ -63,6 +139,10 @@ Your edits on this page have not been saved.</p>
 <section class="status" aria-label="Runtime diagnostics"><h3>Runtime diagnostics</h3>
 {% if runtime_state and runtime_state.ok %}<dl><dt>Last successful startup/reload</dt><dd>{{ runtime_state.loaded_at }}</dd><dt>Changes requiring restart</dt><dd>{{ runtime_state.restart_required | join(', ') or 'None' }}</dd><dt>Reloadable changes</dt><dd>{{ runtime_state.reloadable | join(', ') or 'None' }}</dd></dl>{% else %}<p>Runtime diagnostics are unavailable. {{ runtime_state.error if runtime_state else 'The lifecycle service is not available.' }}</p>{% endif %}
 <p><a href="{{ url_for('system') }}">Open System actions and configuration diagnostics</a></p></section>
+{% elif area == 'mqtt' %}
+{% include 'mqtt_editor.html' %}
+{% elif area == 'esphome' %}
+{% include 'esphome_editor.html' %}
 {% elif area == 'status' %}
 <p class="notice">This operational overview contains semantic state and sensor health summaries. Detailed runtime diagnostics are available in Diagnostics; lifecycle actions have their own System Actions page.</p>
 {% else %}

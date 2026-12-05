@@ -1,4 +1,69 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS roadmap
+
+## Current connectivity status
+
+The [physical provider interface](architecture/physical-provider-interface.md)
+is implemented for the native controller, optional MQTT, and optional ESPHome
+Native API. ESPHome uses explicitly configured encrypted devices, bounded
+inventory, numeric/binary entity mappings, separate authorization, and the
+shared current `external_observations` projection in MCP physical context. It
+does not add device-control operations, source fusion, distributed history, or
+a spatial world model. See the [ESPHome Native API guide](esphome-native-api.md)
+for the current user, configuration, security, and projection contract.
+
+### MQTT acceptance closure — 04J complete
+
+- [x] **04J — MQTT Lifecycle Integration Verification and Final Acceptance**:
+  accepted for the implemented read-only MQTT scope, including focused automated
+  broker/lifecycle coverage and maintainer-reported Mosquitto/ESPHome hardware
+  acceptance.
+- [x] **04J.1 — MCP Regression Closure**: native context, authorized external
+  context, temporal assessment, and native-only history contracts are
+  differentiated.
+- [x] **04J.2 — Final Regression Closure**: historical maintainer full-regression
+  result was 1765 passed, 0 failed, 1 skipped, 31 warnings in 748.51 seconds.
+- [ ] **04L.3 — Guided Manual Mapping**: remains a non-blocking MQTT backlog
+  item; Topic Explorer does not create mappings.
+
+### ESPHome Native API — 05A–05C implementation status
+
+- [x] Encrypted explicit provider lifecycle, bounded entity inventory,
+  reconnection, replacement fencing, and shutdown (05A).
+- [x] Numeric and supported binary mappings, canonical semantics, freshness,
+  and explicit authorization (05B).
+- [x] Revision-checked application-service persistence, write-only encrypted
+  credential handling, onboarding and configured-device administration
+  (05C.1–05C.4A).
+- [x] Per-entity mapping editor and separate authorization/revocation with
+  fail-closed authorized physical-context projection (05C.4B).
+- [x] Device administration, native batch mapping save, responsive Web Admin,
+  status refresh, shared-credential impact confirmation, and zone metadata
+  propagation (05C.4C and later focused refinements).
+- [x] Maintainer-reported 1.10.0 essential real-device acceptance, including
+  the ESP32 Native API → mapping → authorization → MCP workflow.
+- [ ] Further hardware evidence: zone propagation on hardware, broader entity
+  types, reconnect/failure cases, and credential-rotation behavior are not
+  recorded as hardware-tested here.
+- [ ] Broader hardware evidence for zone propagation, every entity type,
+  reconnect/failure cases, and credential rotation remains unrecorded; it is
+  separate from the maintainer-reported essential 1.10.0 hardware acceptance.
+- [ ] A complete localhost-capable regression run is still required for release
+  closure. The restricted local sandbox ran 1,841 tests successfully but could
+  not bind the ten MCP, MQTT, and Web listener tests.
+
+The repository does not assign a “Milestone 06” number to work following
+ESPHome. A later feature-status note below names Semantic PHOS Capabilities as a
+next milestone in its own eye-expression context; this page does not infer that
+it is Milestone 06 or expand its scope. The separate
+[physical-intelligence vision](architecture/physical-intelligence-vision.md)
+remains a proposal and does not change milestone authorization.
 
 ## Current feature status — Expanded Eye Expressions
 
@@ -8,7 +73,9 @@
   share the same profile/geometry path; custom iris colors remain supported.
 - [x] Manual expression selection is persistent until explicitly replaced and
   remains separate from `RobotState`.
-- [ ] Next milestone: Semantic PHOS Capabilities.
+- [ ] Existing feature note: Semantic PHOS Capabilities is listed as next after
+  Expanded Eye Expressions; no milestone number or ESPHome dependency is
+  assigned here.
 
 FURIOUS and expression intensity are not implemented in this milestone.
 
@@ -128,7 +195,9 @@ air-quality physical validation is claimed.
   pre-roll, local Vosk STT, semantic lifecycle/voice status observability, and
   Raspberry Pi 3 physical validation.
 - [x] Provider-neutral TTS/audio output with local Piper, Cartesia and ElevenLabs adapters; live Voice & Speech provider/output activation through the application boundary.
-- [ ] Future voice work: command and intent interpretation, LLM integration, wake word, continuous listening, and Home Assistant.
+- [ ] Remaining voice work: conversational LLM integration, wake word and
+  continuous listening. Deterministic command interpretation/execution is
+  implemented and separately opt-in; Home Assistant remains deferred.
 - [x] Configuration evolution: YAML is the sole editable configuration;
   ConfigRepository owns validation and atomic YAML persistence. Legacy JSON
   requires explicit one-time migration. Supported Voice & Speech changes use the
@@ -151,13 +220,14 @@ regression has passed.
 - [x] Complete automated release regression and strict documentation validation.
 - [ ] Test camera, display, and LED integration on the Pi.
 
-## PHOS 1.2.0 — Remote API release candidate
+## PHOS 1.2.0 — Remote API historical release
 
 PHOS 1.2.0 adds the authenticated, provider-neutral Remote API with semantic
 status and commands, capability discovery, temporary overlay overrides, local
 OpenAPI/Swagger documentation and SSE events. See the
-[release record](release-1.2.0.md). Target-Pi and complete-suite release gates
-remain before tagging.
+[release record](release-1.2.0.md). Its release-candidate checklist is a
+historical snapshot; a 1.2.0 tag now exists, but this page does not assert that
+every historical gate was subsequently completed.
 
 - [x] Versioned 1.2.0 source, package metadata and documentation homepage.
 - [x] Remote API application-service boundary, local authentication, OpenAPI and
@@ -167,13 +237,16 @@ remain before tagging.
 
 PHOS 1.1.0 combines the established 1.0 baseline with the implemented optional
 environmental, air-quality, IMU, WS2812B and visual-arbitration capabilities.
-See the [release record](release-1.1.0.md). It is **not ready to tag** until the
-hardware and complete-suite release gates in that record are completed.
+See the [release record](release-1.1.0.md). Its readiness checklist is a
+preserved pre-tag snapshot; a 1.1.0 tag now exists, but this historical record
+does not establish that every listed release gate was later completed.
 
 - [x] Raspberry Pi runtime, animated eyes, visual state/behavior and independent rendering
 - [x] Camera face tracking and bounded gaze via BehaviorEngine
 - [x] Facial-expression observations/reactions with local ONNX or optional AWS
-- [x] Canonical JSON model, validation and atomic persistence
+- [x] Canonical JSON model, validation and atomic persistence at the 1.1.0
+  source baseline; current runtime configuration is YAML (see
+  [configuration migration](configuration-migration.md)).
 - [x] Authenticated web administration, mandatory bootstrap password change and external secrets
 - [x] Eight configuration domains with isolated page saves and read-only status
 - [x] Versioned 1.1.0 source, installation/user documentation and hardware-free regression tests
@@ -232,18 +305,18 @@ Environmental behavior and overlays are included in 1.1.0.
   application/SSE forwarding, and read-only Web Admin status.
 - [ ] Test camera/display/LED integration and calibrate the configured behaviors.
 
-## Post-1.0 — explicitly deferred
+## Current implementation and deferred scope
 
-| Area | Deferred work |
+| Area | Current status |
 | --- | --- |
-| Hardware integration & field testing | Wiring, power, level shifting, mounting and Pi testing for the optional sensors and WS2812B ring. CCS811 eCO2 must not be labeled direct CO2. |
-| Remote-control API | Authenticated service-mediated control, authorization and documented contracts. |
-| Advanced OS administration | Raspberry Pi reboot, if a future safe permission boundary is approved. |
-| MCP server | Service-mediated tools; no direct hardware or subsystem-internal access. |
-| STT | Completed Slice 3: physically validated explicit microphone capture, native-rate resampling, VAD, 300 ms pre-roll and provider-neutral local Vosk transcription. Small-model accuracy is a baseline, not a final quality target. |
-| TTS | Implemented provider-neutral synthesis/playback: local Piper, Cartesia and ElevenLabs. |
-| Conversational LLM | End-to-end conversation through LLMProvider; existing skeletons are not a delivered conversation feature. |
-| Home Assistant | Integration/tool layer and explicit permissions; not the reasoning core. |
+| Optional hardware field testing | Partial: validation exists for selected Pi/display, microphone and integration paths; optional sensor/LED wiring, full coexistence and broader failure cases still require hardware evidence. See [current state](current-state.md). |
+| REST API | Implemented as an authenticated, service-mediated `/api/v1` API; see [Remote API](remote-api.md). |
+| MCP server | Implemented over Streamable HTTP with permission-checked tools, Resources and resource-change cues; see [MCP reference](mcp.md). Notifications do not invoke external agent reasoning. |
+| Advanced OS administration | Raspberry Pi reboot remains unimplemented/deferred. |
+| STT | Implemented for explicit local Vosk capture; optional provider paths and physical audio requirements are described in [Voice](voice.md). This is not a conversational LLM pipeline. |
+| TTS | Provider-backed synthesis/playback is implemented for Local/Piper, Cartesia and ElevenLabs; see [TTS](tts.md). |
+| Conversational LLM | Deferred. Existing interfaces/scaffolding are not an end-to-end conversation runtime. |
+| Home Assistant | Deferred and not implemented as a native integration or robot-tool set. |
 
 Future Web/API/MCP/Voice adapters must reuse PHOS application services for
 validation, authorization, configuration and behavior commands. They must not

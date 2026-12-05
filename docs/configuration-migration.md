@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # JSON to YAML configuration migration
 
 PHOS uses YAML as its only supported runtime configuration format. Normal PHOS
@@ -23,3 +30,13 @@ PYTHONPATH=src .venv/bin/python -m robot.main --config config/phos.yaml
 
 JSON remains in PHOS API, MCP, and `phos-hw` JSON Lines protocol contracts;
 this migration applies only to the runtime configuration file.
+
+`run_pi.sh` is a site-specific development deployment utility, not the official
+end-user installer. It seeds `config/phos.yaml` only when none of
+`phos.yaml`, `phos.yml` or `phos.json` exists at the destination. Therefore a
+destination with only `phos.yml` or `phos.json` can be left without the
+`phos.yaml` selected by `deploy/phos.service`; the helper does not migrate or
+validate those files. It also does not install dependencies or restart PHOS.
+The explicit migration command above is available when the JSON source and PHOS
+checkout are together at the command location. No verified remote workaround
+for the development helper's JSON-only or YML-only destination case is recorded.

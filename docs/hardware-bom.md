@@ -1,137 +1,92 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Hardware Bill of Materials (BOM)
 
-Start with a Raspberry Pi and display for a desktop PHOS build, then add a
-camera, voice hardware, sensors, and an external controller as needed. The
-tables separate the core setup from optional capabilities and list the
-interfaces used by the current providers.
+This is the canonical purchasing and selection guide for the documented PHOS
+hardware paths. It separates the local eyes-only baseline from optional
+features. A listed part with automated test coverage is not thereby physically
+validated; validation status is stated per row.
 
-## Choose a build tier
+For the user-facing capability matrix and modular configuration examples, see
+[Hardware & sensors](hardware-overview.md). For exact wiring, addresses and
+electrical checks, see the [technical hardware reference](hardware.md).
 
-| Tier | Parts | Enables |
-| --- | --- | --- |
-| **1 — Core / minimal build** | Raspberry Pi, microSD, power supply, display and cables; camera for vision | Animated eyes and UI, plus camera observations when configured |
-| **2 — Voice & audio add-on** | Tier 1 plus microphone and audio output | Bounded STT/voice-command sessions and TTS playback |
-| **3 — Sensors & external controller** | Tier 1 plus your choice of I2C sensors, ESP32 and LEDs; add Tier 2 for speech | Environmental and motion context, air-quality telemetry, and semantic LED feedback |
+## Required base hardware
 
-<div class="grid cards phos-purple-cards phos-entrance" markdown>
+| Component | Required or optional | Supported specification or model | Quantity | Enables / dependency | Validation status and reference |
+|---|---|---|---:|---|---|
+| Raspberry Pi | Required | Raspberry Pi 3 is the documented target. Exact board revision is not recorded. Pi 4/5 are not established as supported. | 1 | Runs the local PHOS runtime. Requires a graphical desktop for the face display. | **HARDWARE VERIFIED** at project-baseline level; exact board revision and reproducible test record are not present. See [Build PHOS](build-phos.md). |
+| Display | Required | Reference display: 5-inch, 800×600. Exact model, interface and power arrangement are not recorded here. | 1 | Renders PHOS eyes and interface through the operating system graphical desktop; no panel-specific PHOS driver. | **HARDWARE VERIFIED** at project-baseline level; alternative display models/interfaces are **NOT VERIFIED**. See [Hardware & sensors](hardware-overview.md). |
+| Boot storage | Required | Raspberry Pi OS-compatible boot media. A 16 GB or larger Class 10 microSD is a planning recommendation, not an enforced or physically verified minimum. | 1 | Holds the OS and PHOS checkout/models. Capacity depends on installed packages and optional local models. | **UNKNOWN** minimum capacity; see [installation](installation.md). |
+| Power supply and required cables | Required | Supply and cable suitable for the selected Raspberry Pi and attached load. Exact rating/model is not recorded. A display may require separate power according to its own specification. | As required by selected Pi/display | Powers the base hardware. Do not infer the supply specification for an unidentified display or Pi revision. | **UNKNOWN** exact reference supply. Select from the actual board/display documentation. |
 
--   :material-monitor: **Start with the face**
+Network access is needed during the documented install/update process. Access
+from another host for Web Admin or an MCP client also needs a suitable local
+connection. After installation, local eyes do not require a continuous Internet
+connection. External services such as cloud speech providers do require their
+own network access.
 
-    ---
+## Optional hardware
 
-    Install Raspberry Pi OS with a graphical desktop and connect the display.
-    The camera is required for vision, but can be omitted for an eyes-only build.
+| Component | Required or optional | Supported specification or model | Quantity | Enables / connection or dependency | Validation status and reference |
+|---|---|---|---:|---|---|
+| Raspberry Pi Camera | Optional | Raspberry Pi Camera supported by Picamera2/libcamera. Exact module and ribbon revision are not recorded; arbitrary USB/CSI camera support is not established. | 1 camera; ribbon as required by selected parts | Configured Vision features such as face tracking, anonymous presence/attention, and camera observations. Vision must be enabled. | **HARDWARE VERIFIED** for the project-reported Pi Camera/face-tracking baseline; exact camera model and alternative compatibility **UNKNOWN**. See [Vision](vision.md). |
+| Touch-capable display/input | Optional | Input recognized by the graphical desktop; exact panel/touch controller is not recorded. | 1 if touch is wanted | Local touch gestures. Touch input is not required for eyes or base runtime. | Automated touch-path tests exist; exact physical touch panel is **NOT VERIFIED**. See [Build PHOS](build-phos.md). |
+| Microphone | Optional | USB microphone was used for the documented Raspberry Pi 3 capture validation; exact model is not recorded. Other audio input must be recognized by the configured capture provider. | 1 | Finite speech capture/STT. Local commands additionally need command execution enabled. Local Vosk requires its model; Cartesia STT requires the external service and credential. No continuous listening. | **HARDWARE VERIFIED** for a USB microphone capture path on Pi 3; device model not recorded. See [Voice](voice.md) and [Voice commands](voice-commands.md). |
+| Audio output device / speaker | Optional | Output recognized by the selected ALSA or PipeWire playback path. Exact speaker/device is not recorded. Passive speakers need a suitable amplifier as specified by their manufacturer. | 1 output path/device | TTS playback, independently configurable from microphone input. Local Piper needs its package and model; Cartesia/ElevenLabs need external services and credentials. | Current-state records physical TTS validations; exact output device/model and wiring are **UNKNOWN**. See [TTS](tts.md). |
+| BME280 breakout | Optional | BME280 on Pi I²C bus 1 at configured address `0x76` or `0x77`; use a breakout whose supply/logic is compatible with the Pi. | 1 | Temperature, relative humidity and station pressure. Requires I²C, selected BME280 provider and optional environmental dependencies. | **AUTOMATED TEST VERIFIED**; actual breakout, wiring, address, accuracy and Pi field operation are **NOT VERIFIED**. See [Hardware](hardware.md#environmental-sensors). |
+| BMP280 breakout | Optional | BMP280 on Pi I²C bus 1 at configured address `0x76` or `0x77`; use a breakout whose supply/logic is compatible with the Pi. | 1 | Temperature and station pressure; it has no humidity measurement. Requires I²C, selected BMP280 provider and optional dependencies. | **AUTOMATED TEST VERIFIED**; actual breakout, wiring, address, accuracy and Pi field operation are **NOT VERIFIED**. See [Hardware](hardware.md#environmental-sensors). |
+| MPU-6050 / GY-521 breakout | Optional | MPU-6050 on Pi I²C bus 1, configured at `0x68` or `0x69`; verify the specific breakout's supply and logic requirements. | 1 | Acceleration, angular velocity and PHOS-interpreted motion/tilt. Requires I²C, enabled IMU provider and `smbus2`. | **AUTOMATED TEST VERIFIED**; exact board, mounting and physical operation are **NOT VERIFIED**. See [Hardware](hardware.md#inertial-sensor). |
+| ESP32 controller and USB data cable | Optional | Controller running the supported PHOS companion firmware implementing `phos-hw` v1. The repository does not validate every ESP32 board or arbitrary firmware. | 1 controller; 1 cable | Required for the documented controller-backed ENS160/AHT21 sensors and WS2812B output. Configure the serial device and enable the controller. | Protocol/service paths are **AUTOMATED TEST VERIFIED**; selected board/firmware and field integration remain **NOT VERIFIED**. See [controller reference](hardware-controller.md). |
+| ENS160 + AHT21 | Optional | One sensor of each type on the ESP32 I²C bus; documented addresses are ENS160 `0x53` or `0x52`, AHT21 `0x38`. | 1 each | Controller-backed TVOC, AQI-UBA, estimated eCO₂, and temperature/humidity; requires the enabled ESP32 controller and reference firmware. eCO₂ is not direct CO₂. | **AUTOMATED TEST VERIFIED**; physical modules, bus wiring, compensation and readings are **NOT VERIFIED**. See [Hardware](hardware.md#ens160-and-aht21-through-the-esp32-controller). |
+| WS2812B addressable RGB LED ring | Optional | WS2812B ring advertised by the active controller firmware; firmware selects the data output, pixel count and channel mapping. | 1 ring | Controller-backed semantic LED output. Requires ESP32, compatible firmware, active serial session, and advertised LED capability. | **AUTOMATED TEST VERIFIED** for protocol/arbitration; exact ring, pin, count, power and physical behavior are **NOT VERIFIED**. See [Hardware](hardware.md#ws2812b-rgb-led-ring). |
 
--   :material-account-voice: **Add speech**
+## Conditional accessories
 
-    ---
+| Accessory | When needed | Selection notes | Validation status / reference |
+|---|---|---|---|
+| Display power adapter and cable | If required by the selected panel | Follow that display's manufacturer specification; its requirement cannot be determined without the exact panel. | Exact reference arrangement **UNKNOWN**. |
+| Camera ribbon/cable | If required by the selected supported Pi Camera | Match the connectors on the camera and selected Pi revision. The exact reference parts are not recorded. | Exact reference parts **UNKNOWN**. |
+| Breakout jumpers/connectors and mounting | For local I²C sensor add-ons | Match the exact board labels, schematic, connector and mounting orientation. Verify shared-bus address compatibility. | Assembly is installation-specific; physical configuration **NOT VERIFIED**. |
+| USB data cable for ESP32 | Only when using the external controller | A charge-only cable is insufficient; use a cable that exposes the controller's serial interface. | Protocol path automated-tested; selected cable **UNKNOWN**. |
+| LED supply, data level shifter and data-line protection | Only when required by the fitted ring/controller | Size and connect according to the actual ring and firmware/controller specifications. Keep LED current off Pi GPIO. Grounds and signal conditioning must follow the actual hardware documentation. | Exact ring supply and level-shifter configuration **NOT VERIFIED**; see [LED electrical considerations](hardware.md#electrical-considerations). |
+| Enclosure, mounts and additional power distribution | As needed for the chosen physical assembly | Choose for the exact display, boards, cables, ventilation and power arrangement. No official enclosure or kit is specified. | User-selected; no project validation claim. |
 
-    Connect a microphone and speaker, then select the STT and TTS providers in
-    [Voice & Speech](voice.md).
+## Modular build combinations
 
--   :material-chip: **Expand physical context**
+These combinations are examples, not named PHOS product editions. Add-ons are
+independent unless a dependency is stated.
 
-    ---
+| Configuration | Add to the required base | Dependency |
+|---|---|---|
+| Eyes-only base | Nothing beyond required base hardware | Active graphical desktop. No external AI agent, camera, microphone, speaker, sensor, ESP32 or LED ring is required. |
+| Vision | Supported Raspberry Pi Camera | Picamera2/libcamera software and the desired Vision setting enabled. |
+| Voice input | Microphone | Voice capture and STT configured; local Vosk model or external STT service as selected. Local command execution is separately opt-in. |
+| Voice output | Audio output device/speaker | TTS provider and playback configured; local Piper model or external synthesis provider as selected. |
+| Local environmental or motion sensing | BME280/BMP280 or MPU-6050/GY-521, independently or together | Pi I²C bus and each corresponding provider enabled; check actual breakout and address compatibility. |
+| Controller sensors | ESP32, compatible firmware, ENS160 and AHT21 | Controller serial enabled; both sensors attach to the ESP32 bus. |
+| Controller-backed LED output | ESP32, compatible firmware and WS2812B ring | Active `phos-hw` v1 serial connection and advertised LED capability; conditional LED power and signal accessories depend on the ring. |
 
-    Add local I2C modules or an ESP32 running the official
-    [phos-esp32 firmware](https://github.com/phosairobot/phos-esp32).
-    Enable one configured capability at a time.
+## What is not established
 
-</div>
+- No model-specific Raspberry Pi 4 or Pi 5 support is recorded. Broad installer
+  architecture checks do not establish board compatibility.
+- The exact Raspberry Pi 3 board revision, display model/interface, storage
+  minimum, base supply, camera model, microphone model and audio output device
+  are not captured as a reproducible reference parts list.
+- A software adapter or automated test does not establish physical support for
+  a breakout, wiring arrangement, sensor accuracy, long-term reliability or
+  simultaneous operation with the display.
+- The full installer is documented for Raspberry Pi OS with desktop and
+  Python 3.11+, and now enforces that baseline. The base package remains
+  Python 3.10+; MCP and ESPHome require Python 3.11+. The separate YAML
+  transfer issue PHOS-DOC-002 is unresolved. See the [installation guide](installation.md)
+  and the remediation report; do not treat this BOM as a fresh-install test.
 
-## Tier 1 — Core / minimal build
-
-| Component | Quantity | Interface / selection notes |
-| --- | --- | --- |
-| Raspberry Pi | 1 | Raspberry Pi 3 is the repository baseline; a 3 Model B+ is a build choice in that family. A Pi 4 or another Debian-based board is an alternative build target that needs its own OS, camera and display setup; installer architecture checks accept `armv7l` and `aarch64`, not arbitrary boards. |
-| microSD card | 1 | Suggested starting size: **16 GB or larger, Class 10**. This is a planning recommendation, not a runtime-enforced minimum; allow space for OS packages and local speech/vision models. |
-| Power supply | 1 | Use a regulated supply and cable appropriate to the selected Pi and the attached USB load. Account separately for display and LED power. |
-| Display | 1 | Reference size/resolution: **5-inch, 800×600**. Choose HDMI or DSI according to the Pi and panel, with matching display power and cables. PHOS renders through the local graphical desktop; it has no panel-specific driver. |
-| Raspberry Pi Camera Module and ribbon cable | 1 for vision | CSI camera supported by the installed Picamera2/libcamera stack. Select the ribbon/connector for your board; the reference camera model is unspecified. |
-| Network connection | 1 during setup | Ethernet or Wi-Fi for cloning, package installation, and optional LAN administration or agent access. |
-
-Follow [Build PHOS](build-phos.md) and the [installation guide](installation.md).
-Touch gestures additionally require touchscreen input recognized by the OS.
-
-## Tier 2 — Voice & audio add-on
-
-| Component | Quantity | Interface / purpose |
-| --- | --- | --- |
-| USB microphone or compatible audio input | 1 | Input device recognized by the configured capture stack; capture is resampled to canonical 16 kHz PCM16 mono for STT. |
-| Speaker with an audio output path | 1 | HDMI/display audio, supported USB audio, or the selected Pi's 3.5 mm output. A passive speaker needs an appropriate amplifier. Configure ALSA `aplay` or PipeWire `pw-play` output. |
-
-STT supports local Vosk and optional Cartesia. TTS supports local Piper,
-Cartesia, and ElevenLabs, with synthesis and playback configured separately.
-Install local model assets or configure the selected cloud provider's
-credentials through the external secrets boundary. See [Voice](voice.md) and
-[TTS](tts.md).
-
-## Tier 3 — Sensors & external microcontroller add-ons
-
-Select only the modules needed for your build. Pi I2C providers use bus 1;
-ENS160/AHT21 use the controller's I2C bus.
-
-| Component | Quantity | Interface / addresses | Measurements or function |
-| --- | --- | --- | --- |
-| ESP32 board and USB data cable | 1 for controller-backed hardware | USB/serial, `phos-hw` v1 UTF-8 JSONL; default host settings `/dev/ttyACM0`, 115200 baud | Sensor telemetry, capability discovery, heartbeat/reconnect, and semantic LED commands. Flash the official [phos-esp32 firmware](https://github.com/phosairobot/phos-esp32). |
-| Bosch BME280 **or** BMP280 breakout | 1 optional | Pi I2C bus 1, `0x76` or `0x77`; 3.3 V-compatible logic | Both: temperature and pressure. BME280 also measures humidity; BMP280 has no humidity output. Select the matching type in configuration. |
-| ENS160 + AHT21 combo module | 1 optional | ESP32 I2C: ENS160 `0x53` or `0x52`, AHT21 `0x38` | ENS160: estimated eCO2, TVOC, AQI-UBA 1–5, validity and compensation status. AHT21: temperature and humidity. No direct Pi I2C provider. |
-| MPU6050 / GY-521 breakout | 1 optional | Pi I2C bus 1, `0x68` or `0x69` | Six-axis acceleration and angular velocity, interpreted motion and tilt. Configure mounting axes. |
-| WS2812B addressable RGB LED ring | 1 optional | ESP32 firmware-selected output; `phos-hw` v1 semantic LED commands over Pi-to-ESP32 USB/serial | Firmware drives the ring. Set LED count, pin, channel ordering, and power to match the fitted hardware; an active controller connection and advertised LED capability are required. |
-| Jumper wires, connectors and mounting hardware | As needed | Match the breakout pinout and enclosure | Secure connections and consistent sensor orientation. |
-
-ENS160 eCO2 is an estimated CO2 equivalent, not a direct NDIR CO2 measurement.
-See [hardware wiring](hardware.md), [motion setup](motion-awareness.md), and the
-[controller protocol](hardware-controller.md).
-
-## Wiring map
-
-Flash the ESP32 using the build/upload instructions in
-[phosairobot/phos-esp32](https://github.com/phosairobot/phos-esp32). Select the
-sensor wiring and LED pin/count for your board to enable ENS160 + AHT21 telemetry
-and WS2812B semantic LED control, then follow the
-[PHOS controller setup](hardware-controller.md#flash-the-companion-firmware).
-
-```mermaid
-flowchart LR
-  storage[MicroSD and Pi power] --> pi[Raspberry Pi]
-  camera[Raspberry Pi Camera] -->|CSI / Picamera2| pi
-  pi -->|HDMI or OS-supported DSI| display[800x600 display]
-  mic[Microphone] -->|USB / audio capture| pi
-  pi -->|HDMI / USB / 3.5 mm audio| speaker[Speaker / audio output]
-  sensors[BME280 or BMP280 / MPU6050] <-->|Pi I2C bus 1| pi
-  pi <-->|USB serial / phos-hw v1 JSONL| esp[ESP32 controller]
-  air[ENS160 and AHT21] <-->|Controller I2C| esp
-  esp -->|Firmware LED output| leds[WS2812B addressable RGB LED ring]
-  style pi fill:#2e1065,stroke:#a855f7,color:#fff
-  style esp fill:#2e1065,stroke:#a855f7,color:#fff
-  style sensors fill:#1e293b,stroke:#8b5cf6,color:#fff
-  style air fill:#1e293b,stroke:#8b5cf6,color:#fff
-```
-
-## Wiring & configuration checklist
-
-1. Power off before wiring. Check each breakout's supply requirements, labels,
-   logic levels, and schematic; Pi GPIO/I2C uses **3.3 V logic**.
-2. Enable Pi I2C for local sensors and confirm their configured addresses. Keep
-   ENS160/AHT21 on the ESP32 bus and provide a common ground for connected hardware.
-3. Check display, camera and audio devices through the OS, then run PHOS from
-   the local graphical desktop.
-4. For ESP32, use a USB **data** cable, the correct serial device and permissions,
-   matching baud rate, and firmware implementing the documented v1 messages.
-5. Set the ESP32 firmware's actual LED pin/count and power requirements. Use a
-   suitable external LED supply and level shifting where required; do not power
-   a ring from a GPIO pin.
-6. Enable the selected provider, restart or reload as documented, then inspect
-   availability, freshness and readings in Web Admin before adding another module.
-
-!!! tip "Enable only the hardware you have connected"
-
-    Edit the canonical [`config/phos.yaml`](https://github.com/phosairobot/phos/blob/dev/config/phos.yaml)
-    after wiring. Optional sensors, the controller, LED ring, camera processing,
-    voice and TTS start disabled. Configure `sensors.environmental`,
-    `sensors.ens160`, `sensors.imu`, and `hardware_controller` for
-    the selected path. The ESP32 ring requires `hardware_controller.enabled: true`
-    and controller-advertised LED capability; keep legacy `led_ring.enabled: false`.
-    Controller-backed sensors use `provider: controller`
-    and an enabled controller. Keep credentials outside runtime configuration.
+The detailed technical wiring map is maintained in [Hardware](hardware.md).
+The modular overview diagram is in [Hardware & sensors](hardware-overview.md).

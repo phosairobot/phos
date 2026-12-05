@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import asyncio
+from copy import deepcopy
 import os
 import subprocess
 import shutil
@@ -18,6 +19,8 @@ from robot.hardware.environmental import environmental_provider_type
 from robot.hardware.mpu6050 import MPU6050Provider
 from robot.hardware.ws2812b import LEDRingProvider, LEDRingSocketProvider
 from robot.hardware.serial_controller import ControllerService
+from robot.hardware.native_provider import NativeSerialPhysicalProvider, NATIVE_MEASUREMENTS
+from robot.physical import PHYSICAL_OBSERVATION, ObservationKind, ObservationStatus, register_physical_provider
 from robot.motion import MotionSettings
 from robot.motion import MotionState
 from robot.sensors import (EnvironmentalSensorProvider, EnvironmentalSensorService,
@@ -61,6 +64,25 @@ from robot.admin_access import AdminOverlayState, NetworkInfoService, QRMatrixCa
 from robot.services.temporal_history import TemporalHistoryService
 
 logger = logging.getLogger(__name__)
+
+
+def _esphome_authorization_only(current, replacement):
+    """Whether a provider can retain its session while mapping approval changes."""
+    if not isinstance(current, dict) or not isinstance(replacement, dict):
+        return False
+    current_mappings, replacement_mappings = current.get("mappings"), replacement.get("mappings")
+    if not isinstance(current_mappings, list) or not isinstance(replacement_mappings, list):
+        return False
+    if {key: value for key, value in current.items() if key != "mappings"} != {key: value for key, value in replacement.items() if key != "mappings"}:
+        return False
+    if {item.get("id") for item in current_mappings} != {item.get("id") for item in replacement_mappings}:
+        return False
+    previous = {item["id"]: item for item in current_mappings}
+    for item in replacement_mappings:
+        before = previous[item["id"]]
+        if {key: value for key, value in before.items() if key != "enabled"} != {key: value for key, value in item.items() if key != "enabled"}:
+            return False
+    return True
 
 
 class PhosRuntime:
@@ -118,6 +140,15 @@ class PhosRuntime:
         self._agent_visual_state = agent_visual_state
         self._tts_provider, self._audio_output = tts_provider, audio_output
         self._object_awareness = object_awareness
+        self._mqtt_reconcile_lock = asyncio.Lock()
+        self._mqtt_providers = ()
+        self._mqtt_generation = 1
+        self._mqtt_applying = False
+        self._mqtt_errors = {}
+        self._esphome_reconcile_lock = asyncio.Lock()
+        self._esphome_providers = ()
+        self._esphome_generation = 1
+        self._esphome_errors = {}
         self._object_awareness_lock = asyncio.Lock()
         self._object_awareness_tasks = set()
         self._stt_enabled = bool(config.voice_enabled) if config else bool(voice_session)
@@ -137,6 +168,7 @@ class PhosRuntime:
         self._preview_tasks = set()
         self._stopping = False
         self._unsubscribers: list[Callable[[], None]] = []
+        self._physical_observation_handler: Callable[[Event], None] | None = None
         self._started_callbacks: list[Callable[[], None]] = []
         self._started = False
         self._vision_started = False
@@ -339,6 +371,164 @@ class PhosRuntime:
         if active is not None:
             settings = replace(settings, led_count=active.led_ring_led_count, gpio_pin=active.led_ring_gpio_pin)
         self._led_ring_controller.configure(settings)
+
+    def _bind_mqtt_invalidation(self, provider):
+        provider.set_invalidation_handler(lambda provider_id, candidate_id, revision:
+            self._application_service.invalidate_mqtt_approval(
+                provider_id, candidate_id, revision, provider=provider))
+        provider.set_esphome_announcement_handler(lambda broker_id, topic, payload, retained:
+            None if provider.retired or provider not in self._mqtt_providers else
+            self._application_service.ingest_esphome_mqtt_announcement(broker_id, topic, payload, retained))
+
+    async def _reconcile_mqtt(self, config):
+        """Reconcile only MQTT instances in Core's existing behavior registry."""
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.mqtt_config import mqtt_settings_equal, preserve_mqtt_authorization
+        from robot.physical import PhysicalProviderBehavior, ClockTrustPolicy
+        from robot.secrets import SecretsService
+
+        desired = config.to_dict()["mqtt"]
+        async with self._mqtt_reconcile_lock:
+            if self._stopping or not self._started:
+                raise RuntimeError("runtime_stopping")
+            self._mqtt_applying = True
+            self._mqtt_errors = {}
+            wanted = {b["id"]: b for b in desired["brokers"]} if desired["enabled"] else {}
+            try:
+                for provider in tuple(self._mqtt_providers):
+                    error = provider.snapshot().error
+                    unavailable = error is not None and not error.retryable
+                    if (mqtt_settings_equal(provider.configuration, wanted.get(provider.provider_id))
+                            and not provider.retired and not unavailable):
+                        continue
+                    broker = wanted.get(provider.provider_id)
+                    if broker is not None:
+                        fenced = preserve_mqtt_authorization({"brokers": [broker]},
+                            {"brokers": [broker]}, reviewed=True,
+                            runtime=[provider.retirement_configuration()])["brokers"][0]
+                        broker.clear()
+                        broker.update(fenced)
+                    provider.retire()
+                    behavior = self.core.behaviors.get("physical-provider:" + provider.provider_id)
+                    try:
+                        await self.core.behaviors.retire_provider(behavior)
+                    except Exception:
+                        self._mqtt_errors[provider.provider_id] = "provider_stop_failed"
+                        continue
+                    self._mqtt_providers = tuple(p for p in self._mqtt_providers if p is not provider)
+                for broker_id, broker in wanted.items():
+                    if self._stopping:
+                        self._mqtt_errors[broker_id] = "runtime_stopping"
+                        continue
+                    if any(p.provider_id == broker_id for p in self._mqtt_providers):
+                        continue
+                    self._mqtt_generation += 1
+                    provider = MqttPhysicalProvider(self.core, broker,
+                        secrets_factory=lambda: (self._secrets_service or SecretsService(
+                            config.resolve_path(Path(".")) / ".phos-secrets")),
+                        base_dir=config.resolve_path(Path(".")), generation=self._mqtt_generation,
+                        require_review_token=True)
+                    self._bind_mqtt_invalidation(provider)
+                    behavior = PhysicalProviderBehavior(self.core, provider,
+                        clock_policy=ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
+                                                      broker.get("max_clock_skew_seconds", 300)))
+                    # Publish ownership before start: invalidation callbacks must
+                    # be able to prove which live instance owns their approval.
+                    self._mqtt_providers = (*self._mqtt_providers, provider)
+                    try:
+                        await self.core.behaviors.activate_provider(behavior)
+                        if behavior.snapshot().error and behavior.snapshot().error.code == "provider_start_failed":
+                            raise RuntimeError("provider_start_failed")
+                    except BaseException as error:
+                        provider.retire()
+                        try:
+                            if self.core.behaviors.get(behavior.name) is behavior:
+                                await self.core.behaviors.retire_provider(behavior)
+                            self._mqtt_providers = tuple(p for p in self._mqtt_providers if p is not provider)
+                        except Exception:
+                            pass  # Retain ownership for cleanup retry/shutdown.
+                        self._mqtt_errors[broker_id] = "provider_start_failed"
+                        if isinstance(error, asyncio.CancelledError):
+                            raise
+                ok = not self._mqtt_errors
+                active = deepcopy(desired) if ok else {
+                    "enabled": bool(self._mqtt_providers),
+                    "brokers": [p.configuration for p in self._mqtt_providers]}
+                return {"ok": ok, "active": active, "fenced": desired, "errors": dict(self._mqtt_errors)}
+            finally:
+                self._mqtt_applying = False
+
+    def apply_mqtt(self, config):
+        """Lifecycle-thread handoff; connection success is reported separately."""
+        if self._loop is None or not self._started or self._stopping:
+            raise RuntimeError("runtime_unavailable")
+        try:
+            caller_loop = asyncio.get_running_loop()
+        except RuntimeError:
+            caller_loop = None
+        if caller_loop is self._loop:
+            raise RuntimeError("MQTT changes must use the lifecycle thread")
+        future = asyncio.run_coroutine_threadsafe(self._reconcile_mqtt(config), self._loop)
+        try:
+            return future.result(timeout=25)
+        except BaseException:
+            future.cancel()
+            raise
+
+    async def _reconcile_esphome(self, config):
+        """Reconcile explicit ESPHome providers without disturbing MQTT/native."""
+        from robot.esphome_config import esphome_settings_equal
+        from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+        from robot.physical import PhysicalProviderBehavior
+        from robot.secrets import SecretsService
+        desired = config.to_dict()["esphome"]
+        async with self._esphome_reconcile_lock:
+            if self._stopping or not self._started: raise RuntimeError("runtime_stopping")
+            self._esphome_errors = {}
+            wanted = {d["id"]: d for d in desired["devices"] if d["enabled"]} if desired["enabled"] else {}
+            for provider in tuple(self._esphome_providers):
+                replacement = wanted.get(provider.provider_id)
+                if not provider.retired and esphome_settings_equal(provider.configuration, replacement):
+                    continue
+                if not provider.retired and _esphome_authorization_only(provider.configuration, replacement):
+                    for mapping in replacement["mappings"]:
+                        provider.set_mapping_enabled(mapping["id"], mapping["enabled"])
+                    continue
+                provider.retire()
+                behavior = self.core.behaviors.get("physical-provider:" + provider.provider_id)
+                try: await self.core.behaviors.retire_provider(behavior)
+                except Exception: self._esphome_errors[provider.provider_id] = "provider_stop_failed"; continue
+                self._esphome_providers = tuple(p for p in self._esphome_providers if p is not provider)
+            for identifier, device in wanted.items():
+                if any(p.provider_id == identifier for p in self._esphome_providers): continue
+                self._esphome_generation += 1
+                provider = ESPHomeNativeAPIProvider(self.core, device,
+                    secrets_factory=lambda: self._secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets"),
+                    generation=self._esphome_generation)
+                behavior = PhysicalProviderBehavior(self.core, provider)
+                self._esphome_providers = (*self._esphome_providers, provider)
+                try: await self.core.behaviors.activate_provider(behavior)
+                except Exception:
+                    provider.retire(); self._esphome_providers = tuple(p for p in self._esphome_providers if p is not provider)
+                    self._esphome_errors[identifier] = "provider_start_failed"
+            return {"ok": not self._esphome_errors, "active": deepcopy(desired), "errors": dict(self._esphome_errors)}
+
+    def apply_esphome(self, config):
+        if self._loop is None or not self._started or self._stopping: raise RuntimeError("runtime_unavailable")
+        future = asyncio.run_coroutine_threadsafe(self._reconcile_esphome(config), self._loop)
+        try: return future.result(timeout=25)
+        except BaseException: future.cancel(); raise
+
+    def refresh_esphome_credentials(self, config, provider_ids):
+        async def refresh():
+            for provider in self._esphome_providers:
+                if provider.provider_id in provider_ids:
+                    provider.retire()
+            return await self._reconcile_esphome(config)
+        if self._loop is None or not self._started or self._stopping: raise RuntimeError("runtime_unavailable")
+        future = asyncio.run_coroutine_threadsafe(refresh(), self._loop)
+        try: return future.result(timeout=25)
+        except BaseException: future.cancel(); raise
 
     def apply_hardware_controller(self, config: RuntimeConfig) -> None:
         """Hand validated connection changes to the one running controller service."""
@@ -822,6 +1012,9 @@ class PhosRuntime:
         if self._started:
             raise RuntimeError("PHOS runtime is already running.")
         self._unsubscribers = [self.core.events.subscribe(STATE_CHANGED, self._log_state_transition)]
+        if self._physical_observation_handler is not None:
+            self._unsubscribers.append(self.core.events.subscribe(PHYSICAL_OBSERVATION,
+                                                                 self._physical_observation_handler))
         self._stopping = False
         self._loop = asyncio.get_running_loop()
         if self._semantic_led is not None and self._pending_semantic_led_palette is not None:
@@ -959,6 +1152,14 @@ class PhosRuntime:
 
     async def stop(self) -> None:
         self._stopping = True
+        # Wait for the current MQTT registry mutation before Core drains tasks
+        # and behaviors. New reconciliations observe _stopping and are rejected.
+        async with self._mqtt_reconcile_lock:
+            for provider in self._mqtt_providers:
+                provider.retire()
+        async with self._esphome_reconcile_lock:
+            for provider in self._esphome_providers:
+                provider.retire()
         freshness_task = self._sensor_freshness_task
         if freshness_task is not None and not freshness_task.done():
             freshness_task.cancel()
@@ -1165,6 +1366,11 @@ def build_runtime(
 
     controller_sensors = {}
     def accept_controller_sensor(name, value, generation=None):
+        # Canonical measurement normalization represents numbers as floats.
+        # ENS160 wire values are deliberately integer-only and its established
+        # aggregate reading contract retains that constraint.
+        if name in {"eco2", "tvoc", "aqi"} and isinstance(value, float) and value.is_integer():
+            value = int(value)
         if name in {"temperature", "pressure", "humidity"}:
             if config.environmental_provider == "controller":
                 controller_sensors["environmental"].accept_controller_update(name, value)
@@ -1268,10 +1474,36 @@ def build_runtime(
     core.add_behavior(presence)
     core.add_behavior(attention)
     core.add_behavior(behavior_engine)
-    core.add_behavior(eye_render_loop)
     core.add_behavior(semantic_led)
     core.add_behavior(semantic_overlay)
-    core.add_behavior(controller)
+    native_provider = NativeSerialPhysicalProvider(controller)
+    register_physical_provider(core, native_provider)
+    mqtt_providers = []
+    if config.mqtt_enabled:
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.physical import ClockTrustPolicy
+        def mqtt_secret_store():
+            return secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets")
+        for broker in config.mqtt_brokers:
+            provider = MqttPhysicalProvider(core, broker, secrets_factory=mqtt_secret_store,
+                                            base_dir=config.resolve_path(Path(".")))
+            mqtt_providers.append(provider)
+            policy = ClockTrustPolicy(tuple(broker.get("trusted_clock_domains", ())),
+                                      broker.get("max_clock_skew_seconds", 300))
+            register_physical_provider(core, provider, clock_policy=policy)
+    esphome_providers = []
+    if config.esphome_enabled:
+        from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+        def esphome_secret_store():
+            return secrets_service or SecretsService(config.resolve_path(Path(".")) / ".phos-secrets")
+        for device in config.esphome_devices:
+            if not device["enabled"]: continue
+            provider = ESPHomeNativeAPIProvider(core, device, secrets_factory=esphome_secret_store)
+            esphome_providers.append(provider)
+            register_physical_provider(core, provider)
+    # Provider lifecycle may yield during activation. Start rendering after
+    # those boundaries so its first frame sees completed Core startup.
+    core.add_behavior(eye_render_loop)
     runtime_holder = {}
     environmental_interpreter = EnvironmentalInterpreter(
         _environmental_settings(config),
@@ -1360,6 +1592,40 @@ def build_runtime(
                        tts_provider=tts_provider, audio_output=audio_output, tts_status=tts_status,
                        object_awareness=object_awareness)
     runtime._temporal_history = temporal_history
+    runtime._mqtt_providers = tuple(mqtt_providers)
+    runtime._esphome_providers = tuple(esphome_providers)
+    runtime._native_provider_id = native_provider.provider_id
+    native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
+
+    def accept_physical_observation(event: Event) -> None:
+        observation = event.data["observation"]
+        # Existing public snapshots have one canonical native source. Other
+        # registered instances must never overwrite it without an explicit
+        # source binding in a later configuration milestone.
+        if observation.provider_id != native_provider.provider_id:
+            return
+        if observation.generation != controller.status()["session_generation"]:
+            return
+        values, generation = observation.values, observation.generation
+        if observation.kind is ObservationKind.MEASUREMENT:
+            if observation.status is not ObservationStatus.AVAILABLE:
+                return
+            accept_controller_sensor(native_quantities[values["quantity"]], values["value"], generation)
+        elif observation.kind is ObservationKind.AVAILABILITY:
+            accept_controller_sensor_status({"sensor": "ens160", **values}, generation)
+        elif config.imu_provider == "controller" and observation.status is ObservationStatus.AVAILABLE:
+            imu = controller_sensors["imu"]
+            if observation.kind is ObservationKind.MOTION:
+                states = {"stationary": MotionState.STILL, "moving": MotionState.MOVING,
+                          "tilt_left": MotionState.TILT_LEFT, "tilt_right": MotionState.TILT_RIGHT,
+                          "tilt_forward": MotionState.TILT_FORWARD, "tilt_backward": MotionState.TILT_BACK,
+                          "shake": MotionState.SHAKE, "impact": MotionState.IMPACT}
+                imu.accept_controller_motion(states[values["state"]], values["intensity"], generation=generation)
+            elif observation.kind is ObservationKind.ORIENTATION:
+                imu.accept_controller_orientation(IMUReading(*values["acceleration_m_s2"],
+                                                             *values["angular_velocity_dps"]), generation=generation)
+
+    runtime._physical_observation_handler = accept_physical_observation
     runtime._secrets_service = secrets_service
     # Compose one canonical application service after the runtime exists.  It
     # owns the semantic Core-event observers as well as the permitted
@@ -1367,6 +1633,8 @@ def build_runtime(
     # reuse this instance so a semantic transition reaches history once.
     from robot.services.application import PhosApplicationService
     runtime._application_service = PhosApplicationService(runtime)
+    for mqtt_provider in mqtt_providers:
+        runtime._bind_mqtt_invalidation(mqtt_provider)
     # Retain the private interaction attribute while callers migrate to the
     # canonical runtime-owned service.
     runtime._interaction_application_service = runtime._application_service

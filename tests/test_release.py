@@ -11,12 +11,23 @@ from robot.web.openapi import load_spec
 
 
 def test_authoritative_version_and_package_metadata():
-    assert __version__ == "1.9.0"
     project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
     assert 'dynamic = ["version"]' in project
     assert 'version = {attr = "robot.__version__"}' in project
     assert '"share/phos/config" = ["config/phos.yaml"]' in project
     assert load_spec()["info"]["version"] == __version__
+
+
+def test_python_compatibility_declarations_match_the_supported_feature_matrix():
+    root = Path(__file__).resolve().parents[1]
+    project = (root / "pyproject.toml").read_text(encoding="utf-8")
+    installer = (root / "scripts" / "install-phos.sh").read_text(encoding="utf-8")
+
+    # PEP 604 union syntax in the base package requires Python 3.10. MCP and
+    # ESPHome deliberately remain Python 3.11+ optional features.
+    assert 'requires-python = ">=3.10"' in project
+    assert "python_version >= '3.11'" in project
+    assert "sys.version_info < (3, 11)" in installer
 
 
 def test_installed_package_uses_shipped_canonical_yaml(tmp_path, monkeypatch):

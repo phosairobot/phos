@@ -162,8 +162,10 @@ class BearerAgentAuthenticator(ConfiguredAgentAuthenticator):
     async def authenticate(self, request_context: object | None = None) -> AgentIdentity:
         registry = self._current_registry()
         if not registry.credential_refs:
-            logger.info("PHOS MCP auth compatibility_no_runtime_credential_refs=true")
-            return await super().authenticate(request_context)
+            # A listener may be reached through a local bridge or reverse proxy;
+            # bind address alone is not an authentication boundary.
+            logger.info("PHOS MCP auth failed reason=no_credential_references")
+            raise PermissionError("authentication_failed")
         headers = getattr(getattr(request_context, "request", None), "headers", None) or {}
         value = headers.get("authorization") or headers.get("Authorization")
         header_present = value is not None

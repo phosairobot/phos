@@ -1,6 +1,5 @@
 ---
 hide:
-  - navigation
   - toc
 classes:
   - phos-home
@@ -8,9 +7,9 @@ classes:
 
 # How PHOS works
 
-PHOS connects physical observations to external agents and turns authorized
-agent requests into physical expression. The agent decides what the context
-means for its task; PHOS owns the local runtime and execution.
+<strong class="phos-text-lilac">Through MCP, compatible AI agents can read available physical context and request supported actions from PHOS.</strong>
+PHOS validates each request and handles local execution; its display and
+configured local behaviors also run without an external agent.
 
 ## Perceive
 
@@ -24,54 +23,83 @@ The shared physical-context model includes environment, air quality, motion,
 presence, attention, observed expression, and robot state. Touch gestures are
 local input with separate REST/Admin telemetry, not a dedicated MCP resource.
 Raw orientation vectors are available through motion telemetry; MCP physical
-context exposes interpreted motion rather than those vectors.
+context exposes interpreted motion rather than those vectors. PHOS can also
+ingest supported, explicitly mapped MQTT observations from external devices;
+see [External Devices — MQTT & ESPHome](external-devices.md).
 
-## React
+## Connect an agent when useful
 
-An MCP client discovers tools and resources, then reads current context when
-needed. Clients supporting `subscriptions/listen` can also receive URI-only
-notifications for selected semantic changes and read the resource again. This
-avoids continuous polling for those changes, but is not raw telemetry delivery.
-The client or host decides whether to invoke agent reasoning.
+<strong class="phos-text-lilac">An AI agent connects to PHOS through MCP to read the physical context it is authorized to access and request supported actions.</strong>
+PHOS validates requests and handles local execution. Its local behaviors can
+continue when the agent or its AI model is unavailable.
+
+When the agent's MCP integration subscribes to supported updates, PHOS can send
+a cue that information may have changed. The cue does not contain measurement
+data or trigger an automatic model response. The agent decides whether to read
+the updated information or make a request.
 
 ## Express
 
-The agent can call tools for supported expressions, temporary thinking visuals,
-speech, sleep/wake, and user-attention LED signals. Application services check
-permissions and availability before asking the runtime to act. Local state and
-behavior arbitration still apply. Optional outputs require their configured
-hardware and providers.
+An authorized client can request supported expressions, temporary thinking
+visuals, configured speech, sleep/wake and supported signals. PHOS checks the
+agent profile, request and current capability before passing it to the local
+runtime. PHOS does not expose GPIO, device drivers or firmware controls.
+Optional hardware and providers are still required for their outputs.
 
 ```mermaid
 flowchart TD
-  sensors["Sensors and camera"] --> adapters["Pi adapters and Vision"]
-  controller["Compatible external controller"] -->|phos-hw v1 serial JSONL| adapters
-  adapters --> context["PHOS semantic context"]
-  context -->|MCP resources and update cues| client["External MCP client / agent"]
-  client -->|MCP tools| services["Identity-bound application services"]
-  services -->|Validated requests| behavior["Local runtime and BehaviorEngine"]
-  behavior --> face["FaceState and eye renderer"]
-  behavior --> voice["TTS and separate playback"]
+  agent[AI Agent]
+  subgraph phos[PHOS]
+    mcp[PHOS MCP server]
+    adapters[Pi adapters and Vision]
+    context[PHOS semantic context]
+    services[Identity-bound application services]
+    behavior[Local runtime and BehaviorEngine]
+    face[FaceState and eye renderer]
+    voice[TTS and separate playback]
+    adapters --> context
+    context -->|Authorized physical context| mcp
+    mcp -->|Identity-bound tool request| services
+    services -->|Validated supported requests| behavior
+    behavior --> face
+    behavior --> voice
+  end
+  inputs[Available sensors and camera] -->|Measurements / observations| adapters
+  controller[Optional compatible external controller] -->|phos-hw v1 serial JSONL observations| adapters
   behavior -->|Resolved LED intent| controller
+  face --> display[Display]
+  voice --> speaker[Configured audio output]
+  mcp -->|Authorized data / action result| agent
+  agent -.->|MCP read / supported action request| mcp
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef external fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  classDef protocol fill:#312E81,stroke:#818CF8,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  class agent external
+  class mcp protocol
+  class adapters,context,services,behavior,face,voice phos
+  class inputs,controller,display,speaker hardware
+  style phos fill:transparent,stroke:#49E7FF,stroke-width:3px,stroke-dasharray:6 4,color:#49E7FF
 ```
 
-Local gaze, blink, and visual behavior are resolved by `BehaviorEngine` into
-UI-neutral `FaceState`; the renderer does not interpret Vision observations.
-MCP does not expose direct gaze, GPIO, or serial commands. Web Admin, REST,
-and local voice commands also use shared application services rather than
-owning separate hardware control logic.
+The MCP host and client may be local or on another computer, but the network
+must actually reach the configured PHOS endpoint. The default listener accepts
+local loopback connections; it is not automatically reachable from a cloud
+service. MCP does not expose direct gaze, GPIO or serial commands. Web Admin,
+REST and local voice commands also use PHOS application services.
 
 ## Keep the boundaries clear
 
-| Boundary | Responsibility |
-| --- | --- |
-| Physical device / controller | Acquire observations and execute supported physical output. |
-| `phos-hw` v1 | Carry controller capabilities, validated observations, and resolved LED commands over serial. |
-| PHOS runtime | Own devices, interpret context, apply state and output arbitration. |
-| MCP adapter | Expose semantic resources, notifications, and tools through identity and permission checks. |
-| External host / agent | Choose context, reason about it, coordinate workflows, and request actions. |
+| Boundary                     | Responsibility                                                                                                           |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| User                         | Chooses whether to connect an agent, configures its access, and decides which actions to allow.                          |
+| External host and AI model   | Supplies the model, general reasoning and workflow decisions.                                                            |
+| MCP client                   | Connects the host to PHOS, reads resources and invokes permitted tools.                                                  |
+| PHOS runtime and MCP server  | Produces available semantic context, validates permissions and requests, and owns local behavior and physical execution. |
+| Physical device / controller | Supplies installed observations or carries out supported physical output.                                                |
 
-The runtime is required for both agent-connected and
-[standalone operation](discover.md#standalone-operation). For deeper contracts,
-read [MCP integration](mcp-overview.md), the [controller protocol](hardware-controller.md),
-and the [runtime architecture](architecture.md).
+The PHOS runtime is required for both agent-connected and
+[standalone operation](discover.md#standalone-operation). Start with the
+[agent integration guide](mcp-overview.md); technical contracts are in the
+[MCP reference](mcp.md), [controller protocol](hardware-controller.md), and
+[runtime architecture](architecture.md).

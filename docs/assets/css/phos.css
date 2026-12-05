@@ -13,6 +13,63 @@
   --phos-muted: #a9bbd2;
 }
 
+.md-typeset .phos-text-lilac {
+  color: #c084fc;
+}
+
+/***/
+/* PHOS — Unified background: header, content and footer */
+
+[data-md-color-scheme='slate'] {
+  --md-default-bg-color: #10172f;
+  --md-default-bg-color--light: #151d3a;
+  --md-primary-fg-color: #10172f;
+  --md-primary-fg-color--dark: #10172f;
+}
+
+/* Shared background */
+[data-md-color-scheme='slate'] .md-container {
+  background-color: #10172f !important;
+
+  background-image:
+    radial-gradient(
+      ellipse at 100% 100%,
+      rgba(65, 28, 105, 0.48) 0%,
+      rgba(48, 25, 82, 0.22) 30%,
+      transparent 58%
+    ),
+    radial-gradient(
+      ellipse at 85% 10%,
+      rgba(27, 67, 117, 0.18),
+      transparent 48%
+    ),
+    linear-gradient(115deg, #10172f 0%, #111a35 45%, #101a35 75%, #0c172e 100%) !important;
+
+  background-attachment: fixed;
+  background-repeat: no-repeat;
+  background-size: cover;
+}
+
+/* Header */
+[data-md-color-scheme='slate'] .md-header,
+[data-md-color-scheme='slate'] .md-tabs {
+  background: transparent !important;
+  box-shadow: none !important;
+}
+
+/* Main content */
+[data-md-color-scheme='slate'] .md-main,
+[data-md-color-scheme='slate'] .md-main__inner {
+  background: transparent !important;
+}
+
+/* Footer */
+[data-md-color-scheme='slate'] .md-footer,
+[data-md-color-scheme='slate'] .md-footer-meta {
+  background: transparent !important;
+}
+/***************/
+
 /* Purple accents extend the existing palette without replacing base tokens. */
 .phos-purple-hero {
   isolation: isolate;
@@ -25,7 +82,11 @@
   position: absolute;
   inset: 0;
   z-index: -1;
-  background: radial-gradient(ellipse at 50% 30%, rgba(139, 92, 246, 0.24), transparent 65%);
+  background: radial-gradient(
+    ellipse at 50% 30%,
+    rgba(139, 92, 246, 0.24),
+    transparent 65%
+  );
   pointer-events: none;
   animation: phos-breathe 7s ease-in-out infinite;
 }
@@ -55,7 +116,12 @@
   position: absolute;
   inset: auto 0 -0.08em;
   height: 0.035em;
-  background: linear-gradient(90deg, transparent, var(--phos-purple-bright), transparent);
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--phos-purple-bright),
+    transparent
+  );
   transform: scaleX(0.65);
   transition: transform 250ms ease;
 }
@@ -66,7 +132,10 @@
 }
 
 .md-typeset .grid.cards > ul > li {
-  transition: transform 220ms ease, border-color 220ms ease, box-shadow 220ms ease;
+  transition:
+    transform 220ms ease,
+    border-color 220ms ease,
+    box-shadow 220ms ease;
 }
 
 .md-typeset .grid.cards > ul > li:hover,
@@ -78,6 +147,63 @@
 
 .md-typeset .phos-purple-cards .twemoji {
   color: var(--phos-purple-bright);
+}
+
+/* Home page Material cards keep their content in one flexible card column. */
+.md-typeset .grid.cards.phos-home-cards {
+  align-items: stretch;
+  grid-auto-rows: 1fr;
+  gap: 0.75rem;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  text-align: center;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > .twemoji {
+  display: flex;
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 0.65rem;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > .twemoji svg {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  object-fit: contain;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > strong {
+  display: block;
+  text-align: center;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > hr {
+  width: 100%;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:last-child {
+  margin-top: auto;
+  padding-top: 0.75rem;
 }
 
 .phos-entrance,
@@ -114,17 +240,32 @@
 }
 
 @keyframes phos-breathe {
-  0%, 100% { opacity: 0.55; transform: scale(1); }
-  50% { opacity: 1; transform: scale(1.06); }
+  0%,
+  100% {
+    opacity: 0.55;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.06);
+  }
 }
 
 @keyframes phos-shimmer {
-  to { background-position: 200% center; }
+  to {
+    background-position: 200% center;
+  }
 }
 
 @keyframes fadeInUp {
-  from { opacity: 0; transform: translateY(0.5rem); }
-  to { opacity: 1; transform: translateY(0); }
+  from {
+    opacity: 0;
+    transform: translateY(0.5rem);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -152,7 +293,6 @@
    ========================================================= */
 
 [data-md-color-scheme='slate'] {
-  --md-default-bg-color: var(--phos-bg);
   --md-default-fg-color: var(--phos-text);
   --md-default-fg-color--light: var(--phos-muted);
 
@@ -819,8 +959,16 @@
   border: 1px solid rgba(73, 231, 255, 0.19);
   border-radius: 1rem;
   background:
-    radial-gradient(circle at 18% 12%, rgba(73, 231, 255, 0.12), transparent 30%),
-    radial-gradient(circle at 84% 82%, rgba(25, 118, 255, 0.16), transparent 37%),
+    radial-gradient(
+      circle at 18% 12%,
+      rgba(73, 231, 255, 0.12),
+      transparent 30%
+    ),
+    radial-gradient(
+      circle at 84% 82%,
+      rgba(25, 118, 255, 0.16),
+      transparent 37%
+    ),
     linear-gradient(135deg, rgba(11, 27, 56, 0.96), rgba(5, 11, 24, 0.96));
   box-shadow: 0 1.25rem 3.5rem rgba(0, 0, 0, 0.18);
 }
@@ -832,9 +980,21 @@
 /* Static corner glows are limited to the homepage Hero. */
 .phos-landing-hero.phos-purple-hero {
   background:
-    radial-gradient(ellipse 65% 60% at 0% 100%, rgba(139, 92, 246, 0.20), transparent 72%),
-    radial-gradient(ellipse 65% 60% at 100% 100%, rgba(168, 85, 247, 0.18), transparent 72%),
-    radial-gradient(circle at 18% 12%, rgba(73, 231, 255, 0.08), transparent 35%),
+    radial-gradient(
+      ellipse 65% 60% at 0% 100%,
+      rgba(139, 92, 246, 0.2),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 65% 60% at 100% 100%,
+      rgba(168, 85, 247, 0.18),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at 18% 12%,
+      rgba(73, 231, 255, 0.08),
+      transparent 35%
+    ),
     linear-gradient(180deg, #0b1b38 0%, #080f24 58%, #14122e 100%);
 }
 
@@ -844,9 +1004,21 @@
 
 [data-md-color-scheme='default'] .phos-landing-hero.phos-purple-hero {
   background:
-    radial-gradient(ellipse 65% 60% at 0% 100%, rgba(139, 92, 246, 0.14), transparent 72%),
-    radial-gradient(ellipse 65% 60% at 100% 100%, rgba(168, 85, 247, 0.12), transparent 72%),
-    radial-gradient(circle at 18% 12%, rgba(73, 231, 255, 0.06), transparent 35%),
+    radial-gradient(
+      ellipse 65% 60% at 0% 100%,
+      rgba(139, 92, 246, 0.14),
+      transparent 72%
+    ),
+    radial-gradient(
+      ellipse 65% 60% at 100% 100%,
+      rgba(168, 85, 247, 0.12),
+      transparent 72%
+    ),
+    radial-gradient(
+      circle at 18% 12%,
+      rgba(73, 231, 255, 0.06),
+      transparent 35%
+    ),
     linear-gradient(180deg, #f8faff 0%, #f4f5fc 58%, #f1edfb 100%);
 }
 
@@ -896,9 +1068,7 @@
 .phos-mode-card,
 .phos-capability-card,
 .phos-discover-grid > h3,
-.phos-discover-grid > p,
-.phos-use-case-grid > h2,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   min-width: 0;
 }
 
@@ -907,7 +1077,11 @@
   padding: 1.3rem;
   border: 1px solid rgba(73, 231, 255, 0.18);
   border-radius: 0.85rem;
-  background: linear-gradient(145deg, rgba(16, 31, 62, 0.9), rgba(7, 15, 31, 0.92));
+  background: linear-gradient(
+    145deg,
+    rgba(16, 31, 62, 0.9),
+    rgba(7, 15, 31, 0.92)
+  );
   box-shadow: 0 0.8rem 2rem rgba(0, 0, 0, 0.15);
 }
 
@@ -946,14 +1120,11 @@
 }
 
 .phos-discover-grid > h3,
-.phos-discover-grid > p,
-.phos-use-case-grid > h2,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   grid-column: 1 / -1;
 }
 
-.phos-discover-grid > h3,
-.phos-use-case-grid > h2 {
+.phos-discover-grid > h3 {
   margin: 0;
   padding: 1.1rem 1.25rem 0;
   border: 1px solid rgba(73, 231, 255, 0.18);
@@ -962,14 +1133,58 @@
   background: rgba(16, 31, 62, 0.7);
 }
 
-.phos-discover-grid > p,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   margin: -1rem 0 0;
   padding: 0 1.25rem 1.2rem;
   border: 1px solid rgba(73, 231, 255, 0.18);
   border-top: 0;
   border-radius: 0 0 0.8rem 0.8rem;
   background: rgba(16, 31, 62, 0.7);
+}
+
+.md-typeset .phos-use-case-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  align-items: stretch;
+}
+
+.md-typeset .phos-use-case-card {
+  min-width: 0;
+  padding: 1.2rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.85rem;
+  background: var(--md-default-bg-color);
+  box-shadow: var(--md-shadow-z1);
+}
+
+.md-typeset .phos-use-case-card h2 {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0 0 0.9rem;
+  border: 0;
+  font-size: 1.2rem;
+  line-height: 1.35;
+}
+
+.md-typeset .phos-use-case-card h2 .twemoji {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: #c084fc;
+}
+
+.md-typeset .phos-use-case-card h2 .twemoji svg {
+  display: block;
+  width: 1.35rem;
+  height: 1.35rem;
+  object-fit: contain;
+}
+
+.md-typeset .phos-use-case-card p {
+  margin-block: 0.7rem;
 }
 
 .phos-media-callout {
@@ -1096,7 +1311,9 @@
 [data-md-color-scheme] .md-nav__link,
 [data-md-color-scheme] .md-footer__link,
 [data-md-color-scheme] .md-tabs__link {
-  transition: color 0.2s ease, text-shadow 0.2s ease;
+  transition:
+    color 0.2s ease,
+    text-shadow 0.2s ease;
 }
 
 [data-md-color-scheme] .md-typeset a:not(.md-button):is(:hover, :focus-visible),
@@ -1106,7 +1323,9 @@
   color: var(--phos-link-hover);
 }
 
-[data-md-color-scheme] .md-typeset a:not(.md-button):is(:hover, :focus-visible) {
+[data-md-color-scheme]
+  .md-typeset
+  a:not(.md-button):is(:hover, :focus-visible) {
   text-shadow: 0 0 0.65rem var(--phos-link-glow);
   text-decoration: underline;
   text-decoration-color: var(--phos-link-hover);
@@ -1129,7 +1348,9 @@
   border: 1px solid rgba(168, 85, 247, 0.35);
   border-radius: 12px;
   background: var(--md-default-bg-color);
-  transition: transform 0.2s ease, box-shadow 0.2s ease;
+  transition:
+    transform 0.2s ease,
+    box-shadow 0.2s ease;
 }
 
 .video-wrapper {

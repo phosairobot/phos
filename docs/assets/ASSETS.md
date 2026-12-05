@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Site asset sources
 
 `img/neon_phos_logo.png` at the repository root is the sole branding source.

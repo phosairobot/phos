@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Contributing and project status
 
 PHOS welcomes issue reports, documentation improvements, hardware evidence, and
@@ -10,10 +17,18 @@ and PHOS is licensed under the
 
 - Use the [GitHub issue tracker](https://github.com/phosairobot/phos/issues) to
   report reproducible defects or propose a bounded improvement.
-- Include PHOS version, Raspberry Pi/OS details, configuration with secrets
-  removed, exact steps, logs with credentials removed, and the observed result.
-- Do not post bearer credentials, Web Admin passwords, cloud credentials, raw
-  camera frames, or audio in an issue.
+- Include PHOS version or commit, relevant Raspberry Pi/OS and optional-hardware
+  details, provider/configuration state without secrets, the observable symptom,
+  expected behavior, reproduction steps, relevant sanitized errors, recent
+  configuration changes, and whether standalone operation or an external
+  integration is affected.
+- Redact credentials and personal data from logs. Do not post bearer credentials,
+  Web Admin passwords, cloud credentials, voice transcripts, raw camera frames,
+  audio, or debug audio files in an issue.
+- Report a suspected security vulnerability through the private process in the
+  repository [Security Policy](https://github.com/phosairobot/phos/blob/main/SECURITY.md),
+  not the public issue tracker. Keep exploit details and affected private data
+  out of public reports.
 
 ## Before opening a change
 

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Built-in Skins
 
 PHOS defines three built-in skins in `robot.ui.skins.built_in_skins()`. They
@@ -10,12 +17,15 @@ is configured and available.
 
 ## Compare the supplied appearances
 
-| Name / ID | Iris and shape | Eye Safe Layer | State Effects | Physical Personality |
-| --- | --- | --- | --- | --- |
-| **PHOS Default** / `phos-default` | Cyan `#28CEEB`; `classic_oval` | Enabled, `balanced` | Disabled; `balanced`, `phos`, reduced motion off | Omitted; effective fallback `analytical` |
-| **Minimal** / `minimal` | White `#DAECF6`; `classic_oval` | Enabled, `subtle` | Disabled; `balanced`, `phos`, reduced motion off | Omitted; effective fallback `analytical` |
-| **Ambient** / `ambient` | Violet `#A670F5`; `classic_oval` | Enabled, `balanced` | Enabled; `balanced`, `aqua`, reduced motion off | Omitted; effective fallback `analytical` |
-| **Aurora** / `aurora` | Custom violet `#B38CFF`; inherited `classic_oval` | Inherited enabled, `balanced` | Inherited disabled; `balanced`, `phos`, reduced motion off | Explicit `calm` |
+| Skin / ID | Appearance | Availability | Details |
+| --- | --- | --- | --- |
+| **PHOS Default** / `phos-default` | Cyan iris; classic oval eyes; no backgrounds or state effects | Code-defined built-in | [PHOS Default](#phos-default) |
+| **Minimal** / `minimal` | White iris; subtle Eye Safe mode; no backgrounds or state effects | Code-defined built-in | [Minimal](#minimal) |
+| **Ambient** / `ambient` | Violet iris; aqua State Effects; optional semantic LED palette | Code-defined built-in | [Ambient](#ambient) |
+| **Aurora** / `aurora` | Violet iris inherited over PHOS Default; calm Physical Personality | Supplied YAML catalog entry; available when the catalog is configured and present | [Aurora](#aurora-the-supplied-catalog-example) |
+
+For exact defaults, presets, shapes and palette values, see the
+[configuration reference](configuration.md).
 
 All four have backgrounds disabled and all six background assignments `null`.
 With no usable background image, the Eye Safe Layer has no image to analyse and
@@ -69,10 +79,13 @@ Aurora inherits `phos-default`, replaces only its iris colour, and selects
 
 ![Aurora catalog skin, neutral idle frame](../assets/images/skins/aurora.svg)
 
-These images are static 800×600 neutral/idle SVGs generated through PHOS's
-existing `render_preview` function. They are not recordings of animation and
-do not illustrate Physical Personality timing. Use the running face display to
-assess transitions and idle behavior.
+The checked-in images are static 800×600 SVG illustrations of neutral/idle
+appearances. They are not screenshots of a running robot, recordings of
+animation, or physical validation evidence. PHOS has a static `render_preview`
+path, but these files were not regenerated or compared with live hardware for
+this documentation review. The static preview also has documented shape and
+catalog limitations; use the running display to assess transitions and idle
+behavior.
 
 ## Customise a supplied skin
 

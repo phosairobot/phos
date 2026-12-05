@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.4.0 — Voice & Interaction Foundation
 
 The authoritative version is `robot.__version__` in `src/robot/__init__.py`.

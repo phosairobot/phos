@@ -56,3 +56,16 @@ def test_bearer_auth_logs_missing_secret_without_treating_it_as_a_match(caplog):
 
     assert "secret_present=False match=False" in caplog.text
     assert "reason=secret_missing" in caplog.text
+
+
+def test_bearer_auth_fails_closed_when_no_credentials_are_configured(caplog):
+    registry = AgentRegistry("standard", (AgentIdentity("standard", "standard"),))
+    caplog.set_level(logging.INFO, logger="robot.services.agent_identity")
+    auth = BearerAgentAuthenticator(registry, Secrets({}))
+
+    for value in (None, "Bearer arbitrary-token"):
+        context = (SimpleNamespace(request=SimpleNamespace(headers={})) if value is None else _context(value))
+        with pytest.raises(PermissionError, match="authentication_failed"):
+            asyncio.run(auth.authenticate(context))
+
+    assert "reason=no_credential_references" in caplog.text

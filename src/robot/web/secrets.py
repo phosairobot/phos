@@ -27,3 +27,17 @@ class WebSecretsService:
         if name not in dict(SLOTS):
             raise ValueError("Unsupported credential slot.")
         return self._service.remove_secret(name)
+
+    def set_mqtt_secret(self, name: str, value: str) -> None:
+        self._check_mqtt_slot(name)
+        self._service.set_secret(name, value)
+
+    def remove_mqtt_secret(self, name: str) -> bool:
+        self._check_mqtt_slot(name)
+        return self._service.remove_secret(name)
+
+    @staticmethod
+    def _check_mqtt_slot(name):
+        import re
+        if not re.fullmatch(r"mqtt\.credential_[0-9a-f]{32}\.(username|password)", name):
+            raise ValueError("Unsupported MQTT credential slot.")

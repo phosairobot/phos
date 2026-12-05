@@ -1,22 +1,71 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS installation on Raspberry Pi
 
 > **Current air-quality installation:** ENS160 and AHT21 are wired to the ESP32 I2C bus, not Raspberry Pi I2C. ENS160 uses `0x53` or `0x52`; AHT21 uses `0x38`. Verify supply, logic levels, common ground and serial JSONL telemetry. The controller publishes estimated eCO2, TVOC, AQI-UBA 1–5, ENS160 validity/compensation and AHT21 temperature/humidity. After reconnect, the Pi requires fresh usable telemetry; historic readings are not revived.
 
 ## Reproducible installation from this checkout
 
-Use Raspberry Pi OS **with a graphical desktop**, Python 3.11+ and an 800×600
-HDMI display on the Pi 3. Tk needs an active X display (XWayland on a Wayland
-desktop). Raspberry Pi OS Lite alone is insufficient. The recommended production
-launch is the user systemd service below; terminal launch is for diagnostics.
+The documented full-install baseline is Raspberry Pi OS **with a graphical
+desktop**, Python 3.11 or newer and an 800×600 display on a Raspberry Pi 3.
+Tk needs an active graphical display (XWayland on a Wayland desktop). Raspberry
+Pi OS Lite alone is insufficient for the eye renderer. The exact Raspberry Pi
+OS release is not pinned in this repository. The installer checks a Debian-like
+OS and `armv7l` or `aarch64`, but those broad checks do not establish support for
+every accepted distribution, board or Python version. CI uses Python 3.11;
+repository hardware reports do not establish a complete Python-version matrix.
+Package metadata declares Python 3.10 or newer because the base source uses
+Python 3.10 syntax. MCP and ESPHome extras require Python 3.11 or newer. The
+unified installer installs all extras and therefore enforces Python 3.11+ before
+creating or reusing its virtual environment. Its smoke check imports
+`aioesphomeapi` and `zeroconf` because that complete installation includes
+ESPHome. The recommended production launch is the user systemd service below;
+terminal launch is for diagnostics.
 These instructions use the desktop user's `~/phos` (`/home/pi/phos` for user `pi`).
+The physical reference build also documents a microphone, but audio hardware is
+optional for the eyes-only baseline.
+
+For the eyes-only baseline, the required physical components are the Raspberry
+Pi 3 and an attached 800×600 display; the operating system must provide an
+active graphical desktop. A network connection is needed for installation and
+updates, but not for local eyes after installation. These additional components
+are optional and are needed only for the corresponding feature:
+
+| Optional component | Feature that needs it |
+|---|---|
+| Pi Camera | Face tracking, expression observation, camera snapshots and other configured camera features. |
+| Microphone | Voice capture, VAD and STT. |
+| Speaker/audio output | Audible TTS playback. |
+| BME280 or BMP280 | Local I²C temperature/pressure observations. |
+| MPU-6050 / GY-521 | Acceleration and angular velocity interpreted as supported motion/tilt states. |
+| ESP32 controller; ENS160/AHT21 sensors as fitted | Controller-backed air-quality, temperature and humidity observations. |
+| WS2812B LED ring | Optional semantic light output through the ESP32 controller. |
+
+This checkout has no active CCS811 provider or configuration, although
+historical records and the installer completion summary still mention CCS811.
+Do not select a CCS811 based on those references. PHOS-DOC-009 remains
+unresolved pending reconciliation of the implementation history and current
+source. See the [hardware capability matrix](hardware-overview.md#hardware-capability-matrix),
+[hardware BOM](hardware-bom.md) and [hardware reference](hardware.md) for
+current components, wiring, power and feature-specific prerequisites. Python packages
+for optional features may still be installed by the unified `.[all]` installer;
+physical hardware remains optional.
 
 This is a reproducible source/dependency procedure for the checked-out source,
-not a frozen OS image. 
-`cat /etc/os-release`, `uname -m`, `python3 --version` and apt package versions
-with your setup notes. See [current state](current-state.md) and the
+not a frozen OS image. Record `cat /etc/os-release`, `uname -m`,
+`python3 --version` and apt package versions with your setup notes. See
+[current state](current-state.md) and the
 [roadmap](roadmap.md) for implementation details and planned work.
 
 ## Recommended: unified installer
+
+This is the official end-user installation procedure. `run_pi.sh`, described
+below, is a separate development deployment helper.
 
 On the Pi, as the desktop user:
 
@@ -27,26 +76,51 @@ cd ~/phos
 ./scripts/install-phos.sh
 ```
 
-Use an audited commit when one is available. The source checkout already contains
-`config/phos.yaml`; do not create
-an incomplete configuration file. The installer validates Raspberry Pi OS/Debian ARM,
-installs required APT packages, creates/reuses `.venv`, installs canonical
-`.[all]` runtime extras, prepares the local ONNX model, and performs
-software-only smoke checks. It does not require connected hardware. OpenCV DNN
-loads ONNX directly: **onnxruntime, TensorFlow and PyTorch are not required**.
+Use an audited commit when one is available. The source checkout already
+contains `config/phos.yaml`; do not create an incomplete configuration file.
+The installer checks for a Debian-like platform and supported ARM architecture,
+installs APT packages, creates `.venv` only when it does not already exist,
+installs `.[all]`, downloads and verifies the local ONNX model, runs a fixed
+import smoke check and runs `pip check`. It does not initialize or merge user
+configuration and does not start the service. `RuntimeConfig.from_file()` in
+the smoke check fails if the canonical config is missing or invalid, so the
+script does not print its completion message in that case. These are
+software-only checks; they do not require connected hardware. OpenCV DNN loads
+ONNX directly: **onnxruntime, TensorFlow and PyTorch are not required**.
+
+The smoke check imports `tkinter`, `RPi.bme280`, `boto3`, `bmp280`, `cv2`,
+`flask`, `rpi_ws281x`, `smbus2`, `aioesphomeapi`, `zeroconf` and `Picamera2`
+without checking whether their corresponding features are enabled. This can
+block a minimum eyes-only setup when an optional module is unavailable.
 
 The APT packages are `build-essential`, `ca-certificates`, `git`, `i2c-tools`,
 `libcap-dev`, `opencv-data`, `python3-dev`, `python3-opencv`,
 `python3-picamera2`, `python3-pyaudio`, `python3-smbus`, `python3-tk`, `python3-venv`,
 `rpicam-apps`, and `wget`.
 `.[all]` includes Web Admin/Remote API, Vision, voice (Vosk, Piper, Cartesia,
-and ElevenLabs integrations), AWS, environmental sensing, IMU, LED-ring, and
-USB/serial controller Python support.
+and ElevenLabs integrations), AWS, environmental sensing, IMU, LED-ring,
+USB/serial controller Python support, and optional ESPHome Native API/mDNS
+support (`aioesphomeapi` and `zeroconf`). ESPHome remains disabled unless it is
+explicitly configured.
 
 The optional controller transport uses `pyserial` (included by `.[all]`; install
 `.[hardware-controller]` for that dependency alone). It is disabled by default;
 configure a specific serial device path in `hardware_controller.serial.device`.
 PHOS does not perform USB-device discovery or poll controller sensors.
+
+For a constrained installation that needs only ESPHome support in addition to
+the base package, install the existing optional extra into the PHOS environment:
+
+```bash
+.venv/bin/python -m pip install -e '.[esphome]'
+```
+
+This installs both the Native API client and the optional mDNS discovery library;
+without the extra, ESPHome remains optional and reports dependency unavailability
+rather than preventing PHOS from starting. The Web Admin currently supports
+manual ESPHome onboarding; installing the discovery library does not expose
+dynamic ESPHome discovery controls in the UI. See the
+[ESPHome Native API guide](esphome-native-api.md).
 
 ### OpenCV provider invariant
 
@@ -60,8 +134,10 @@ is Tk.
 The accepted PHOS runtime range is OpenCV `>=4.10,<5`; it is enforced by the
 installer smoke check because the Debian package, rather than PyPI metadata,
 owns that version selection. NumPy remains system/package-manager compatible;
-PHOS does not pin or downgrade it. Python 3.13 remains supported, with the
-separate voice extra retaining `audioop-lts`; voice does not depend on OpenCV.
+PHOS does not pin or downgrade it. Python 3.13 satisfies the package's declared
+base minimum, and the voice extra declares `audioop-lts` for that interpreter.
+CI and the documented full Raspberry Pi installation baseline use Python 3.11;
+Python 3.13 has not been established here as a complete hardware baseline.
 
 If an earlier installation ran an affected `.[all]`, recreate the virtual
 environment rather than uninstalling overlapping files in place:
@@ -88,46 +164,65 @@ sudo apt update
 sudo apt install -y build-essential ca-certificates git i2c-tools libcap-dev opencv-data python3-dev python3-opencv python3-picamera2 python3-pyaudio python3-smbus python3-tk python3-venv rpicam-apps wget
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip setuptools wheel
-.venv/bin/pip install -e '.[all]'
+.venv/bin/python -m pip install -e '.[all]'
 ```
 
-Then prepare the model below and run the installer smoke-check commands. The
-script remains the recommended path because it performs those steps consistently.
+Then validate the canonical configuration and installed dependencies:
 
 ```bash
 .venv/bin/python -c "import robot; from robot.config import RuntimeConfig; RuntimeConfig.from_file(); print('PHOS configuration ready')"
-.venv/bin/pip check
+.venv/bin/python -m pip check
 ```
 
-Alternative source transfer: review the destination in `run_pi.sh` and run it
-from your development checkout. It copies release scripts,
-seeds a missing configuration and preserves existing Pi
-settings/models/administrator data; it neither installs dependencies nor restarts
-PHOS. Upgrades must merge new required fields from the complete
-canonical schema. The script has a site-specific destination, not auto-discovery.
+## Development deployment helper
 
-## Camera and display check
+`run_pi.sh` is a site-specific development utility, not the official end-user
+installer. It uses SSH and rsync to transfer source, scripts, metadata,
+deployment files, documentation and protocol-test files to a fixed Pi host. It
+does not install dependencies, validate the deployed configuration or restart
+PHOS. It seeds the checkout's `config/phos.yaml` only when the destination has
+none of `phos.yaml`, `phos.yml` or `phos.json`. Thus a destination containing
+only `phos.yml` or `phos.json` skips YAML seeding, while `deploy/phos.service`
+starts with `config/phos.yaml`. It neither migrates nor chooses among those
+legacy formats. The fresh-template copy fails if the source template is
+missing. No remote workaround for the legacy-only case has been verified; the
+explicit JSON migration tool applies when the source JSON and PHOS checkout are
+available together, and preserves the JSON source.
 
-Before starting PHOS, run this from the Pi desktop with the camera connected:
+## Display check
+
+The display demo needs the graphical desktop and display, but does not need a
+camera. Run it before starting the service:
 
 ```bash
-rpicam-hello --timeout 5000
 .venv/bin/python src/robot/ui/demo.py
 ```
 
-Close the camera test before PHOS acquires it. In the eye demo use `1`–`5` for
-expressions, arrows for gaze and `q` to exit. Resolve camera connection/desktop
-permission problems before proceeding. Camera packages and setup follow
+In the eye demo use `1`–`5` for expressions, arrows for gaze and `q` to exit.
+
+## Optional camera check
+
+Skip this section for an eyes-only installation. If a camera is connected and
+you plan to enable face tracking or another camera feature, test it from the Pi
+desktop before enabling that feature:
+
+```bash
+rpicam-hello --timeout 5000
+```
+
+Close the camera test before PHOS acquires the camera. Resolve camera
+connection/desktop permission problems only when configuring camera features;
+they do not block an eyes-only startup. Camera packages and setup follow
 [Raspberry Pi's supported camera documentation](https://www.raspberrypi.com/documentation/computers/camera_software.html).
 
 ## Configure PHOS and Web Admin
 
-Edit `~/phos/config/phos.yaml`. Release defaults start only eyes: tracking,
-expressions, camera preview, environmental sensors and Web Admin are disabled. Keep this complete file;
-all required sections (`web`, `display`, `led_ring`, `presence`, `attention`,
-`behavior`, `vision`, `expression`, `expression_reactions`, `voice`, `tts`,
-`sensors`, `logging`)
-are required, including inactive provider fields and `vision.camera_preview`.
+Edit `~/phos/config/phos.yaml`. The default display shows animated eyes;
+face tracking, expression processing, camera preview, environmental sensors
+and Web Admin are disabled. Keep the complete canonical file, including
+inactive provider settings and
+`vision.camera_preview`. The loader provides only specific compatibility
+defaults for selected older files; it is not a general partial-file merge.
 Paths inside the active configuration resolve relative to its directory. YAML uses
 spaces for indentation; scalar values must retain their intended types. YAML is
 the sole supported editable format. Migrate a legacy configuration explicitly
@@ -195,9 +290,9 @@ cd ~/phos
 PYTHONPATH=src .venv/bin/python -m robot.main --config config/phos.yaml
 ```
 
-Check that the startup version matches `robot.__version__`  and that the logged configuration path is the file you
-edited. The checked-out commit is tagged `1.9.0`; do not treat that mismatch as
-resolved release metadata. Escape leaves fullscreen; Ctrl+C stops PHOS. Stop
+Check that the startup version matches `robot.__version__` and that the logged configuration path is the file you
+edited. A source version does not by itself establish a published release; check
+the repository's release/tag history when that distinction matters. Escape leaves fullscreen; Ctrl+C stops
 this process before installing/starting the production service below.
 
 When web is enabled, open `http://<PI-LAN-IP>:8080/`, enter `phos`, set a different

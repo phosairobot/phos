@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.3.0 — Presence, Attention & Expression Awareness
 
 The authoritative version is `robot.__version__` in `src/robot/__init__.py`.

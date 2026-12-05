@@ -1,110 +1,87 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Web Admin
 
-Web Admin is PHOS’s optional, single-administrator configuration editor for a
-trusted LAN. Configure the robot and inspect its semantic runtime status through
-the shared application and lifecycle services.
-
-## Configure with boundaries
-
-```mermaid
-flowchart TD
-  browser[Authenticated Web Admin] --> services[Application and lifecycle services]
-  services --> config[Canonical config/phos.yaml validation and atomic persistence]
-  services --> status[Semantic runtime snapshots and supported lifecycle operations]
-  style services fill:#2e1065,stroke:#a855f7,color:#fff
-  style config fill:#1e293b,stroke:#8b5cf6,color:#fff
-  style status fill:#1e293b,stroke:#8b5cf6,color:#fff
-```
-
-Web Admin uses the same canonical `config/phos.yaml` model, validation and
-atomic persistence as startup. It does not access the camera, hardware drivers
-or renderer directly.
+Web Admin is PHOS’s optional, single-administrator control and configuration
+page for a trusted local network. Use it to check whether PHOS is running,
+inspect available sensors, request a supported expression, and change
+configuration. An external AI agent is not required.
 
 ## First access and safety
 
-When enabled, browse to the configured Pi address. The bootstrap password is
-`phos`, must be changed on first login, and there is no username. Password
-hashes live outside runtime JSON; sessions expire and all forms use CSRF
-protection.
+If Web Admin is already enabled, open its configured address in a browser on
+the same trusted network. The [administration manual](web-administration.md)
+describes the first login, password change, local display access and the
+available pages. There is no username. The bootstrap password must be changed
+before administration is available. If Web Admin is not enabled, refer to the
+existing [Web Admin setup reference](web-administration.md#install-and-enable);
+this overview does not replace deployment instructions.
 
 !!! warning "Trusted LAN access"
 
     Web Admin uses HTTP for a trusted LAN. It is not a public Internet service.
 
-## Configuration domains
+## What to do in Web Admin
 
-The sidebar exposes Dashboard, PHOS Status, Controls, Sensors, API, Diagnostics,
-System Actions and focused Settings pages.
+The sidebar is grouped into **Basic**, **Advanced** and **Settings**. Dashboard
+is the starting page. **PHOS Status** and **Sensors** are read-only views;
+**Controls** contains explicit Robot State, Expression, Visual Source and
+Overlay actions. Connectivity pages configure Native Controller, MQTT, MQTT
+Discovery and ESPHome. Settings pages cover credentials, agents, configuration,
+appearance, network/MCP, runtime Vision/Camera Preview/Expression/Logging,
+Voice & Speech, Behavior and Integrations. The exact menu labels are in the
+[manual](web-administration.md#navigation).
 
-<div class="grid cards phos-purple-cards phos-entrance" markdown>
+### Check status and readings
 
--   :material-monitor-dashboard: **Dashboard & status**
+Dashboard, PHOS Status and Sensors show the latest available status. A
+connection or update warning means the browser may not have received a fresh
+snapshot; a last valid value can remain visible during reconnect. Check the
+field’s availability and freshness before treating a value as current. An
+unavailable value is not a zero reading. The page reports PHOS observations and
+configured state; it does not prove that every physical device is healthy.
 
-    ---
+Sensors can show local BME280/BMP280 readings, controller-backed ENS160/AHT21
+readings, and motion status when the corresponding hardware is configured.
+ENS160 eCO₂ is an estimate, not direct CO₂ measurement. BME280 measures
+humidity; BMP280 does not. Read the [sensor guide](environmental-awareness.md)
+for interpreting readings and [hardware guide](hardware-overview.md) for
+requirements.
 
-    Inspect semantic runtime snapshots. Status does not claim live hardware
-    health or probe AWS credentials.
+### Request a visual change
 
--   :material-tune: **Runtime controls**
+Open **Controls → Expression**, choose one of the expressions offered by the
+page, and select **Apply expression**. Robot State, Visual Source and Overlay
+are separate controls. Loading the Controls page does not itself send a command.
+Current values and a result message appear with each control. Local or higher
+priority behavior can temporarily affect the displayed face.
 
-    ---
+### Change settings safely
 
-    Controls is the only writable runtime action page. Robot State, Expression,
-    Visual Source and Overlay appear as separate, responsive cards.
-
--   :material-stethoscope: **Diagnostics**
-
-    ---
-
-    Compare saved and active configuration, including differences that require
-    reload or restart.
-
--   :material-cog-outline: **System actions**
-
-    ---
-
-    Use only the supported lifecycle operations. Focused Settings pages edit
-    the canonical configuration domains.
-
-</div>
-
-## Live runtime dashboard
-
-Dashboard, PHOS Status and Sensors show a current semantic snapshot, then keep
-it updated through the authenticated Remote API event stream. The default
-Waitress deployment uses Server-Sent Events at `/api/v1/events` (rather than a
-WebSocket upgrade), preserving the same application-service event contract.
-The connection indicator reports connected, reconnecting or disconnected. Last
-valid values remain visible while reconnecting; a bounded reconnect backoff uses
-a conservative 30-second snapshot fallback and always obtains a fresh snapshot
-after reconnection.
-
-The Sensors dashboard presents each optional BMP280/environmental sensor,
-controller-backed ENS160/AHT21 and MPU6050 independently, including freshness and unavailable, stale,
-warming-up or degraded conditions. It displays PHOS's interpreted environment,
-motion, visual source and overlay intent without reimplementing sensor
-interpreters in the browser. Runtime controls and overlay choices are populated
-from Remote API capabilities on Controls, not browser-maintained enum lists.
-
-The Sensors view presents canonical controller-backed `sensors.ens160` and
-`sensors.aht21` records: ENS160 estimated eCO2, TVOC, AQI-UBA, validity and
-compensation; AHT21 controller-provenance temperature/humidity. BMP280/BME280
-ambient readings remain separate, and unusable historic values are not shown
-as current.
-
-The same read-only status cards show face-display touch telemetry: enabled
-state, the last completed semantic gesture, position, normalized position,
-duration and timestamp. Raw pointer input is neither retained nor streamed.
+Use the focused Settings page for the feature you need. **Save** validates and
+stores changes; it does not automatically restart PHOS. Some settings apply
+immediately, while others are listed as pending restart in Diagnostics. Use
+**System Actions → Reload configuration** only for settings documented as
+reloadable. **Restart PHOS** is available only under the supported managed
+service and interrupts the runtime; it does not reboot the Pi. See
+[Save, reload, restart](web-administration.md#save-vs-reload-vs-restart-phos).
 
 ## Save, reload, restart
 
-| Operation | Effect |
-| --- | --- |
-| **Save** | Validates and atomically persists the complete active configuration file; it does not change the running process. |
-| **Reload configuration** | Can apply logging level, iris appearance, legacy LED-ring visual settings and camera-preview settings. Configure the ESP32 ring through [Hardware Controller](hardware-controller.md#ws2812b-ring-connection). Other valid changes remain explicitly restart-required. |
-| **Restart PHOS** | Available only through the managed user systemd service, with confirmation. It never reboots the Pi. |
+Save validates and persists configuration; activation depends on the setting's
+documented policy. Reload applies only registered reload-safe settings.
+Restart PHOS is available through the supported managed service and requires
+confirmation; it does not reboot the Pi. For the authoritative operation
+effects and exceptions, see [Save vs Reload vs Restart](web-administration.md#save-vs-reload-vs-restart-phos).
 
-## Next steps
+## Security and limitations
 
-Use the [canonical Web Admin manual](web-administration.md) for the full domain
-map, recovery steps and security limits.
+Use Web Admin only on a trusted local network. It uses HTTP, is not intended for
+public Internet access, and does not provide encrypted transport. Sessions and
+form actions are protected by the administrator login and CSRF checks. See the
+[manual](web-administration.md) for password, security and recovery details.

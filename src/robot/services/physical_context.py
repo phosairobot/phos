@@ -21,19 +21,21 @@ class SemanticPhysicalContext:
     presence: Mapping[str, object]
     attention: Mapping[str, object]
     observed_expression: Mapping[str, object]
+    external_observations: tuple[Mapping[str, object], ...] = ()
 
     def document(self) -> dict:
         """Return a detached, serializable copy; never expose canonical state."""
         return deepcopy({"robot": dict(self.robot), "environment": dict(self.environment),
                          "air_quality": dict(self.air_quality), "motion": dict(self.motion),
                          "presence": dict(self.presence), "attention": dict(self.attention),
-                         "observed_expression": dict(self.observed_expression)})
+                         "observed_expression": dict(self.observed_expression),
+                         "external_observations": [dict(item) for item in self.external_observations]})
 
 
 class SemanticPhysicalContextService:
     """Build on read from existing semantic snapshots without polling providers."""
     def build(self, *, robot: dict, sensors: dict, presence: dict, attention: dict,
-              observed_expression: dict) -> SemanticPhysicalContext:
+              observed_expression: dict, external_observations=()) -> SemanticPhysicalContext:
         environmental = sensors.get("environmental", {})
         air = sensors.get("ens160", {})
         imu = sensors.get("imu", {})
@@ -68,4 +70,5 @@ class SemanticPhysicalContextService:
         return SemanticPhysicalContext(
             _section({"state": robot.get("state", "idle")}), _section(environment), _section(air_quality),
             _section(motion), _section({key: presence.get(key) for key in ("state", "people_count", "confidence")}),
-            _section(attention_view), _section(expression))
+            _section(attention_view), _section(expression),
+            tuple(dict(item) for item in external_observations if isinstance(item, dict)))

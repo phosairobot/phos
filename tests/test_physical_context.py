@@ -13,7 +13,8 @@ def test_complete_context_is_semantic_provider_independent_and_copy_safe():
                             attention={"state": "tracking", "target": {"id": "face-1", "x": .2, "y": -.1, "confidence": .9}},
                             observed_expression={"available": True, "label": "happy", "confidence": .8, "provider": "local", "model": "x", "observed_at": 2.0, "unavailable_reason": None})
     document = context.document()
-    assert set(document) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression"}
+    assert set(document) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression", "external_observations"}
+    assert document["external_observations"] == []
     assert document["environment"]["temperature_c"] == 22.5 and document["air_quality"]["eco2_ppm"] == 500
     assert document["motion"]["motion_state"] == "moving" and document["attention"]["target"] == {"x": .2, "y": -.1, "confidence": .9}
     assert "provider" not in document["environment"] and "serial_port" not in document["motion"]

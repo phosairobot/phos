@@ -1,6 +1,5 @@
 ---
 hide:
-  - navigation
   - toc
 classes:
   - phos-home
@@ -12,26 +11,22 @@ classes:
 
 <span class="phos-kicker">CAPABILITY MAP</span>
 
-Perceive physical context, react through compatible external clients, and
-express agent activity through a local interface. Capabilities depend on the
-hardware and providers enabled in your build. Start with
-[connecting an agent](developer-quickstart.md), then use the subsystem guides
-below for setup and limits.
+<strong class="phos-text-lilac">Through MCP, compatible AI agents can read available physical
+context and request supported actions from PHOS.</strong> PHOS checks permissions,
+validates requests, and manages local execution. <strong class="phos-text-lilac">PHOS also runs
+its display and configured local behaviors without an external AI agent.</strong>
+Optional cameras, sensors, voice, controller outputs, and external providers add
+capabilities when their hardware and settings are available. See
+[MCP & AI agent integration](mcp-overview.md) for connected-agent workflows, or
+[standalone operation](discover.md#standalone-operation) for local use.
+Networked MQTT sensors are one supported external observation path; see
+[External Devices — MQTT & ESPHome](external-devices.md). ESPHome devices can
+also connect directly over the encrypted Native API without an MQTT broker;
+see the [ESPHome Native API guide](esphome-api.md).
 
 </div>
 
-## Agent-facing capabilities
-
-| Capability | Practical value | Details |
-| --- | --- | --- |
-| Physical awareness | Read measurements and semantic context without managing device drivers. | [MCP resources and tools](mcp-overview.md#ask-phos-or-request-an-action) |
-| Event-driven interaction | Receive selected semantic-change cues, then read current context. | [Subscriptions and lifecycle](mcp-overview.md#react-to-changes) |
-| Physical expression | Request supported expressions, temporary thinking visuals, speech, and available LED signals. | [MCP tool catalog](mcp-overview.md#tool-and-resource-catalog) |
-| Hardware extensibility | Connect supported Pi peripherals or protocol-compatible controllers. | [Hardware architecture](hardware-overview.md) |
-| Agent independence and multiple identities | Give separate agents credentials and permission profiles on a shared runtime. | [Controlled access](mcp-overview.md#multiple-agents-and-controlled-access) |
-
 ## Local runtime capabilities
-
 
 <div class="phos-grid" markdown>
 
@@ -130,6 +125,21 @@ PHOS exposes a versioned local REST API for robot status, health, environmental 
 </article>
 
 </div>
+
+## Optional agent-facing capabilities
+
+An external client can read authorized physical context and request supported
+actions through MCP. This connection is not required for local eyes, Web Admin,
+or configured local behavior. See [MCP & AI Agent Integration](mcp-overview.md)
+for the integration boundary and [agent access](mcp-overview.md#multiple-agents-and-controlled-access).
+
+| Capability                                 | Practical value                                                                               | Details                                                                    |
+| ------------------------------------------ | --------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------- |
+| Physical awareness                         | Read measurements and semantic context without managing device drivers.                       | [MCP resources and tools](mcp-overview.md#ask-phos-or-request-an-action)   |
+| Event-driven interaction                   | Receive selected semantic-change cues, then read current context.                             | [Subscriptions and lifecycle](mcp-overview.md#react-to-changes)            |
+| Physical expression                        | Request supported expressions, temporary thinking visuals, speech, and available LED signals. | [MCP tool catalog](mcp-overview.md#tool-and-resource-catalog)              |
+| Hardware extensibility                     | Connect supported Pi peripherals or protocol-compatible controllers.                          | [Hardware architecture](hardware-overview.md)                              |
+| Agent independence and multiple identities | Give separate agents credentials and permission profiles on a shared runtime.                 | [Controlled access](mcp-overview.md#multiple-agents-and-controlled-access) |
 
 ## Explicitly planned, not delivered
 

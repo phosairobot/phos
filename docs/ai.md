@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # AI and LLM Strategy
 
 ## Goal
@@ -15,17 +22,22 @@ Application code talks to `LLMProvider`:
 
 ## Provider adapters
 
-Initial adapter locations:
+Current adapter locations:
 
-- `ai/providers/openai_provider.py`
-- `ai/providers/anthropic_provider.py`
-- `ai/providers/local_provider.py`
+- `src/robot/ai/providers/openai_provider.py`
+- `src/robot/ai/providers/anthropic_provider.py`
+- `src/robot/ai/providers/local_provider.py`
 
 Only these adapters may import vendor SDKs.
 
-## Runtime model strategy
+## Proposed model strategy — not delivered as a conversation runtime
 
-### Normal mode
+The provider contracts and adapters are scaffolding for future conversational
+integration. The current production runtime does not compose a general
+conversation loop through `RobotAgent` and `LLMProvider`. Configured local
+voice-command behavior is separate; see [voice commands](voice-commands.md).
+
+### Normal mode (proposed)
 Use a fast, relatively inexpensive remote model for ordinary dialogue and tool selection.
 
 ### Complex mode (future)
@@ -34,9 +46,10 @@ A routing policy may escalate selected tasks to a stronger model. Routing must t
 ### Offline mode (future)
 A small model may handle limited offline tasks. Raspberry Pi 3 performance constraints mean a LAN-hosted model is also considered a local/offline-capable backend when the local network is available.
 
-## Speech
+## Speech pipeline (proposed composition)
 
-Initially keep these stages independent:
+The diagram describes a possible composition, not an end-to-end feature in the
+current runtime. Keep these stages independently testable:
 
 ```text
 microphone -> STT -> RobotAgent/LLMProvider -> TTS -> speaker
@@ -44,6 +57,11 @@ microphone -> STT -> RobotAgent/LLMProvider -> TTS -> speaker
 
 This is easier to debug and permits changing each component independently. Realtime end-to-end voice can be evaluated later.
 
-## Home Assistant tools
+## Home Assistant — deferred
 
-Home Assistant actions are exposed as robot tools rather than direct model API access. Maintain an allow-list for permitted actions. High-impact actions such as locks, alarms or garage access must not become available merely because a provider supports tool calling.
+PHOS does not currently implement a native Home Assistant integration or expose
+Home Assistant actions as robot tools. Home Assistant support is deferred; the
+presence of provider/tool abstractions does not mean this integration exists.
+Any future integration must use PHOS application services and explicit
+authorization. A model provider's tool-calling support alone does not grant
+access to physical actions.
