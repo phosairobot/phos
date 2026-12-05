@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.7.0 — External Hardware Controller & Semantic LED Control
 
 The authoritative application version is `robot.__version__` in

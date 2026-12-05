@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Skin Architecture
 
 Skins reuse the existing appearance configuration, lifecycle services, render
@@ -34,7 +41,8 @@ flowchart TD
   custom[Managed skins.json and assets] --> repository
   package[Imported skin package] --> custom
   repository --> services[Application and agent-management services]
-  activity[Global mode or MCP agent activity] --> services
+  global_mode[Global appearance mode] --> services
+  activity[Optional Follow Active Agent identity lease selects assigned skin] -.-> services
   services --> lifecycle[LifecycleService validation and reconciliation]
   lifecycle --> queue[Existing display-loop update queue]
   queue --> renderer[EyeRenderer and appearance resolvers]
@@ -42,6 +50,13 @@ flowchart TD
   renderer --> display[Tk display composition]
   lifecycle --> palette[SemanticLedService palette]
   palette --> controller[Optional controller LED output]
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef aiAgent fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  class builtin,catalog,custom,package,repository,global_mode,services,lifecycle,queue,renderer,behavior,display,palette phos
+  class activity aiAgent
+  class controller hardware
+  style activity stroke-dasharray: 5 4
 ```
 
 - **`PhosApplicationService`** lists, imports, exports, previews, applies, and

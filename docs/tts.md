@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Text-to-Speech
 
 ## Decision

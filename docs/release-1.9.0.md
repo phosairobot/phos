@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.9.0 release candidate
 
 This release-candidate record describes the Physical Context and Object

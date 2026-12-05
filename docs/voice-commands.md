@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Voice Commands
 
 PHOS can resolve a small, local set of deterministic voice commands. These
@@ -6,16 +13,43 @@ an LLM to determine their intent. A phrase outside this exact catalog remains
 unresolved and does not trigger an action.
 
 To execute a command from a microphone transcript, enable `voice.enabled`,
-`interaction.enabled`, and `interaction.execution_enabled`. The last option is
-off by default: with it disabled, PHOS may record a resolved intent but does not
-perform the command.
+`interaction.enabled`, and `interaction.execution_enabled`. Voice and command
+execution are disabled by default. Voice & Speech settings are available in Web
+Admin, but the interaction switches are not in its structured settings page;
+configure them in the advanced configuration editor. Save, then restart PHOS
+for these settings. Keep `interaction.response_tts_enabled` false unless spoken
+sensor-query replies are wanted and TTS is configured.
+
+For example, the advanced configuration needs these command settings:
+
+```yaml
+interaction:
+  enabled: true
+  execution_enabled: true
+  response_tts_enabled: false
+```
+
+Configure `voice.enabled`, the microphone and the STT provider separately in
+**Settings → Voice & Speech**. The local Vosk option also needs an installed
+model. Save the complete configuration and restart for the interaction
+settings; the Voice & Speech page reports whether STT is active and available.
 
 ## How voice commands work
 
-Start a finite listening session, speak one supported phrase, then let the
-session finish. PHOS transcribes the utterance, resolves it locally, validates
-the canonical action, and invokes the application-service boundary. Commands
-cannot directly access hardware or the renderer.
+1. Enable voice, interaction resolution and command execution as described
+   above; confirm a microphone and available STT provider in Web Admin.
+2. Log in to Web Admin, then start a finite session through the authenticated
+   `POST /api/v1/voice/listen` endpoint. Web Admin has no Listen button. See the
+   [Voice capture API](remote-api.md#voice-capture) for session status and
+   stopping/cancelling.
+3. Speak one exact phrase from this page and wait for the session to finish.
+   PHOS transcribes it, resolves the phrase locally and performs a supported
+   action. Expression and state commands are silent; sensor queries may speak
+   only when response speech and TTS are enabled.
+
+An unavailable microphone or STT provider cannot produce a command. An empty or
+unrecognized transcript produces no action. Commands cannot directly access
+hardware or the renderer.
 
 Matching ignores surrounding whitespace, letter case, and terminal `.`, `!`, or
 `?`; the remaining words must match a documented phrase exactly. There is no

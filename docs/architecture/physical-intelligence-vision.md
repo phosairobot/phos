@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Physical intelligence vision and architecture audit
 
 Status: proposed evolution; documentation only. Audited on 2026-11-26 against
@@ -125,11 +132,19 @@ flowchart TD
   events --> app
   app --> permissions[AgentApplicationService and request identity]
   permissions --> mcp[MCP reads and change cues]
-  agent[External AI agent] -->|Authorized semantic actions| permissions
+  agent[External AI agent] -.->|Authorized semantic action request| permissions
   permissions --> app
   app --> behavior[Behavior and expressive arbitration]
   behavior --> eyes[Eyes and visual signals]
   behavior --> speech[TTS provider and separate playback]
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef aiAgent fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  class native hardware
+  class mqtt,esp,vision,config,ingress,domains,history,world,assessment,app,events,permissions,mcp,behavior,eyes,speech phos
+  class agent aiAgent
+  style mqtt stroke-dasharray: 5 4
+  style esp stroke-dasharray: 5 4
 ```
 
 Ingress is a validation/dispatch boundary, **not** a parallel sensor manager or

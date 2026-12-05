@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Releases
 
 ## PHOS 1.9.0
@@ -52,20 +59,25 @@ Automated regression has passed.
 
 [Read the 1.3.0 release record](release-1.3.0.md){ .md-button .md-button--primary }
 
-## PHOS 1.2.0 — Remote API source release candidate
+## PHOS 1.2.0 — Remote API historical release
 
 The authoritative source version is **1.2.0**. It adds the authenticated,
 provider-neutral Remote API, capability discovery, temporary overlay control,
 local OpenAPI/Swagger documentation, and SSE event compatibility transport.
+The associated record preserves its release-candidate checklist from before
+the tag existed; the checklist is not evidence that every gate was later
+completed.
 
 [Read the 1.2.0 release record](release-1.2.0.md){ .md-button .md-button--primary }
 
-## PHOS 1.1.0 — historical source release candidate
+## PHOS 1.1.0 — historical source release
 
 The authoritative source version is **1.1.0**. It extends the 1.0 baseline with
 implemented optional environmental sensing, air-quality interpretation, motion
-awareness, WS2812B behavior, overlays and visual-source arbitration. It is **not
-ready to tag** until full-suite and Pi integration tests pass.
+awareness, WS2812B behavior, overlays and visual-source arbitration. The release
+record retains its original pre-tag readiness checklist; the repository now
+contains a 1.1.0 tag, but this page does not assert that every historical gate
+was subsequently completed.
 
 [Read the 1.1.0 release record](release-1.1.0.md){ .md-button }
 

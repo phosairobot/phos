@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Skin Structure
 
 PHOS has two authoring formats: a portable **skin package** and a local **YAML

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS Current State
 
 This file is an implementation handoff for coding agents. It records what is present in the checked-out repository and distinguishes implementation from hardware verification.
@@ -225,8 +232,13 @@ ElevenLabs TTS adapters feed `AudioOutputProvider` and the
 `SPEAKING` state through `/api/v1/speak`. YAML is the canonical editable
 configuration; YAML is the only supported runtime configuration file format.
 
-Transcript-to-intent/command interpretation, wake words, continuous listening,
-conversational LLM, Home Assistant and MCP events/subscriptions remain deferred.
+At the 1.4.0 snapshot, transcript-to-intent/command interpretation, wake words,
+continuous listening, conversational LLM, Home Assistant and MCP
+events/subscriptions remained deferred. Subsequent source implements bounded
+deterministic English/Italian commands and MCP event/resource subscriptions;
+wake words, continuous listening, conversational LLM and Home Assistant remain
+deferred. See the [voice command](voice-commands.md), [MCP](mcp.md), and
+[roadmap](roadmap.md) references for current status.
 
 ## PHOS 1.3.0 release candidate
 
@@ -283,7 +295,7 @@ from this startup test sequence.
   coverage is present. User-confirmed Raspberry Pi observations cover visible preset
   differences, persistence, manual application, and IMU integration; broader
   Vision/attention integration and performance testing remain planned work.
-- Environmental behavior is implemented through `EnvironmentalInterpreter`: confirmed, hysteretic temperature and CCS811 eCO2/TVOC context becomes `EnvironmentalState`, then a `BehaviorEngine` eye/LED accent. Missing, stale or unavailable data produces no alarm.
+- Environmental behavior is implemented through `EnvironmentalInterpreter`: confirmed, hysteretic temperature and ENS160 eCO2/TVOC context becomes `EnvironmentalState`, then a `BehaviorEngine` eye/LED accent. ENS160 is controller-backed; eCO2 is estimated equivalent CO2, not direct NDIR CO2. Missing, stale or unavailable data produces no alarm. CCS811 references below are historical; current source uses the controller ENS160 path.
 - Environmental overlays are additive display decoration: the interpreter also exposes independently confirmed temperature (`warm`/`cold`) and air-quality (`warning`/`bad`) intents, allowing sweat/snow and haze to coexist while the existing single priority `EnvironmentalState` continues to drive eyes and LEDs.
 - Behavior produces `FaceState` and handles blink/idle gaze.
 - Robot states include IDLE, LISTENING, THINKING, SPEAKING, SLEEPING and ERROR.
@@ -424,9 +436,12 @@ outstanding. No automatic provider fallback is implemented.
 configuration-relative paths and reusable atomic save. YAML is the sole
 editable configuration format; legacy JSON configuration requires explicit
 one-time migration. Runtime composition passes typed values for display,
-behavior, Vision, voice/audio providers, sensors and logging. The default file
-enables only eyes. No secrets are part of the model. `run_pi.sh` seeds configuration
-without overwriting existing Pi settings. The web interface reuses the model for
+behavior, Vision, voice/audio providers, sensors and logging. The default
+display starts with eyes; camera and optional sensor features are disabled. No
+secrets are part of the model. `run_pi.sh` seeds `phos.yaml` only when the
+destination has no `phos.yaml`, `phos.yml` or legacy `phos.json`; see the
+[migration warning](configuration-migration.md) for the `.yaml` service-path
+edge. The web interface reuses the model for
 structured settings and an advanced YAML editor that saves back to the active
 YAML source; see below. Startup flags remain deprecated overrides pending a
 separately announced removal after consumers migrate.
@@ -505,7 +520,8 @@ and [deferred roadmap](roadmap.md). Version is authoritative in
 `src/robot/__init__.py`, with package metadata, startup logs and Status using it.
 Camera failure/partial-start and cancellation cleanup are hardened. Source sync
 ships metadata, docs and the pinned web dependency snapshot while preserving
-deployed settings/credentials. Packaged installs include the canonical JSON.
+deployed settings/credentials. At this historical 1.0.0 snapshot, packaged
+installs included the then-canonical JSON configuration.
 
 ## Validated reload and managed restart
 
@@ -558,10 +574,11 @@ fields in `restart_required`. Invalid configuration applies nothing.
 
 ## Final release hardening
 
-The source version remains exactly **1.0.0**. Release status is **not ready to tag**
-until the remaining [release record verification](release-1.0.0.md#verification-and-limits) gates
-are verified. Earlier test counts are superseded by this audit; git history retains
-those historical records.
+At this historical 1.0.0 source snapshot, release status was **not ready to tag**
+until the remaining [release record verification](release-1.0.0.md#verification-and-limits)
+gates were verified. A 1.0.0 tag now exists; this note and its checklist record
+the then-open gates, not current release status. Earlier test counts are
+superseded by this audit; git history retains those historical records.
 
 Implemented fixes: preview defaults off; reload waits for camera lifecycle
 acceptance and preserves configuration-relative paths; failed/cancelled startup
@@ -683,7 +700,19 @@ run. Canonical JSON validation, Python compilation, `pip check` and
 sensor dependencies locally. No unresolved architectural conflicts were found.
 
 
-### CCS811 air-quality follow-on (2026-09-24)
+### Historical CCS811 air-quality implementation (2026-09-24; removed later)
+
+This feature record describes a prior implementation, not the current checkout.
+The direct Raspberry Pi CCS811 provider and `sensors.ccs811` configuration were
+removed in the ENS160 implementation change (`354062d`, “ENS160
+implementation”). Current air-quality behavior uses controller-supplied
+ENS160/AHT21 telemetry; current source, configuration and tests do not expose a
+CCS811 path. The historical implementation and verification details below are
+retained as project history and must not be read as current support evidence.
+
+This dated implementation record predates the JSON-to-YAML migration described
+in the current configuration guide; references below to canonical JSON describe
+the configuration format at the time of this change.
 
 The explicitly requested CCS811 capability extends the sensor services (ADR-023).
 `hardware.ccs811.CCS811Provider` uses smbus2, validates chip/application status,

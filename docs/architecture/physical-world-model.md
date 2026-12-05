@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Physical world model and semantic evidence
 
 Status: proposed build-on-read projection; no world-state runtime or database is

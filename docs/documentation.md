@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Documentation
 
 The public overview pages explain PHOS at a glance. The documents below are the

@@ -1,6 +1,15 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.1.0 release record
 
-**Status: NOT READY — source release candidate; complete integration tests before tagging.**
+**Historical status:** this record preserves the pre-tag release-candidate
+checklist. The repository now contains a 1.1.0 tag. The historical checklist
+below is not evidence that every release gate was subsequently completed.
 
 The authoritative version is `robot.__version__` in `src/robot/__init__.py`,
 set to `1.1.0`. Packaging, startup logging and Web Admin status derive from that

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # License audit inventory
 
 This is a repository inventory prepared for the Apache-2.0 adoption. It is not

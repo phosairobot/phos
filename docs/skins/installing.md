@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Installing and Activating Skins
 
 Skin management uses the existing PHOS application and lifecycle services. The
@@ -7,6 +14,13 @@ start it or change the display.
 ## Web Administration
 
 Open **Appearance → Skins** after signing in.
+
+For a supplied design, find it under **Available Skins** and choose **Apply**
+on its card. The action saves that skin as the global skin and requests an
+in-process reload/reconciliation; a separate PHOS process restart is not
+required. If the page is in **Follow Active Agent** mode, the active eligible
+agent skin can still become the effective appearance. To keep the saved global
+skin in control, set **Global Appearance** and choose **Save mode**.
 
 | Operation | Result |
 | --- | --- |
@@ -26,6 +40,38 @@ Repeated imports create distinct IDs rather than updating a previous skin.
 trigger normal reconciliation, or restart to replace it. After Apply, verify
 runtime status; saving and the currently effective agent appearance are distinct.
 
+Other global appearance controls are separate from skin cards:
+
+| Web Admin page | Supported controls | Apply behavior |
+| --- | --- | --- |
+| **Appearance → Eyes** | Base iris colour, visual source, and environmental eye overlays | **Save & Apply** updates the running display live. |
+| **Appearance → Backgrounds** | Enable state backgrounds and assign managed images to supported robot states | Saves and applies through the running PHOS configuration reload. |
+| **Appearance → Eye Safe Layer** | Enable local contrast protection and choose subtle, balanced, or expressive mode | Saves and applies through the running PHOS configuration reload. |
+| **Appearance → State Effects** | Enable state effects; choose preset, palette, and reduced motion | Saves and applies through the running PHOS configuration reload. |
+
+These pages change global display configuration; they do not edit a skin
+package. For a reusable set of skin options, export a custom skin, edit only
+documented package fields, and import it again. A selected Follow Active Agent
+skin can temporarily replace the global visual settings.
+
+## Other supported selection methods
+
+- **Authenticated REST API:** `PATCH /api/v1/config` accepts a partial canonical
+  runtime-configuration document, validates it, saves it, and applies
+  reloadable settings. For example, to make the built-in Ambient skin the
+  global selection, send `{"appearance":{"mode":"global","global_skin_id":"ambient"}}`.
+  The response reports applied and pending fields. This API does not import a
+  skin package or edit the YAML skin catalog; see the
+  [configuration API reference](../remote-api.md#configuration).
+- **Advanced configuration editor:** edit `appearance.mode` and
+  `appearance.global_skin_id` in the canonical configuration, validate and
+  save, then use the existing **Restart PHOS** action to apply the saved
+  configuration. Preserve other runtime settings. The editor is a full
+  configuration surface, not a skin-package editor.
+- **MCP:** there is no MCP skin-selection tool or resource. In
+  **Follow Active Agent** mode, accepted agent activity can select only the
+  skin already assigned to that agent by an administrator.
+
 ## Manual local catalog
 
 For a stable, source-controlled ID, use the supported catalog rather than
@@ -36,9 +82,10 @@ copying arbitrary skin folders into the runtime.
    `appearance` and any supported optional blocks.
 2. Put referenced background files under that directory's `backgrounds/`.
 3. Set `appearance.config_file` in the existing full runtime configuration.
-4. Select the catalog skin in Web Admin and use **Apply**. For manual selection,
-   merge the following appearance section into the full configuration and
-   restart through the normal deployment workflow.
+4. In Web Admin, find the catalog skin under **Available Skins** and choose
+   **Apply** on its card. For manual configuration instead, merge the following
+   appearance section into the full configuration and restart through the
+   normal deployment workflow.
 
 ```yaml
 appearance:
@@ -80,7 +127,8 @@ For **Follow Active Agent**:
 2. Enable its appearance participation and choose priority/timeout.
 3. In **Appearance → Skins**, select **Follow Active Agent** and save the mode.
 4. Use the agent's normal MCP credential and perform accepted semantic work.
-   The activity tracker renews that agent's appearance lease.
+   The activity tracker renews that agent's appearance lease. Merely connecting
+   or authenticating does not select the skin.
 5. Inspect current activation and **Active LED Palette**. On expiry, PHOS selects
    another eligible active agent or the global fallback.
 
@@ -89,6 +137,13 @@ window. Higher priority wins; existing winners are retained on a tie where
 possible. The complete ranges and optional anonymous default-agent fallback are
 in the [configuration reference](configuration.md#runtime-selection-and-per-agent-policy).
 A configured legacy presentation owner does not override this mode authority.
+
+Disconnecting a client does not immediately clear its appearance lease. The
+selection changes after the configured inactivity timeout unless another
+eligible agent wins first. Revoking the agent's credential blocks future
+authenticated requests, but the already-recorded appearance lease can remain
+until that timeout expires; revocation does not itself force an immediate
+visual reset.
 
 These appearance leases are distinct from `phos_set_state`'s bounded thinking
 visual lease. Assigning a skin does not change permissions or give an agent

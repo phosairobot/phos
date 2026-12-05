@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS Architecture
 
 For the documentation-only audit and proposed source-aware evolution, see
@@ -28,31 +35,188 @@ spatial public views remain deferred.
 - **[phos-esp32](https://github.com/phosairobot/phos-esp32)** — owns the companion
   `phos-hw` v1 firmware: ESP32 sensor acquisition and WS2812B physical execution.
 
-## Remote application boundary
+## System context and implemented boundaries
 
-Remote control is mediated by **`robot.services.PhosApplicationService`**.
-
-- **REST, Web Admin, event-stream, MCP, and Voice adapters** — Use semantic commands and
-  read models from this boundary; they do not access camera, GPIO, I2C sensors, LED
-  providers, or renderer internals.
-- **`RobotCore` / `BehaviorEngine`** — Receive state changes delegated by the service.
-- **Lifecycle** — Receives configuration work delegated by the service.
-
-The following diagram shows the Core, subsystem, and provider boundaries.
+PHOS is a local runtime that can operate its configured display, local behaviors,
+and available sensors without an external model or agent. It also exposes selected
+semantic reads and actions through separate adapters. The AI provider interfaces under
+`robot.ai` are not composed into a conversational agent loop by `robot.main`.
 
 ```mermaid
 flowchart TD
-  core["Robot Core<br/>Lifecycle, state and events"]
-  core --> voice[Voice]
-  core --> ai["AI interfaces"]
-  core --> ui[UI]
-  voice --> mic[Microphone] --> speech["STT / TTS"]
-  ai --> agent["Agent / tools"] --> llm[LLMProvider] --> adapters[Provider adapters]
-  ui --> display["Display / eyes"]
-  vision[Vision] -->|Observations and events| core
-  hardware[Hardware adapters] -->|Typed observations| core
-  style core fill:#2e1065,stroke:#a855f7,color:#fff
+  user[Local user] -->|touch / voice| local[PHOS runtime<br/>robot.main + robot.runtime]
+  hw[Pi sensors, camera, display] <-->|configured device I/O| local
+  ctl[External hardware controller] <-->|phos-hw serial JSONL| local
+  local -->|semantic rendering / LED commands| hw
+  admin[Web Admin] <-->|authenticated administration| app[PHOS application services]
+  rest[REST clients] <-->|authenticated API operations| app
+  mcp[Optional MCP host and client] -.->|Supported tool request| mserver[PHOS MCP adapter]
+  mserver -->|Resource data, tool results and URI cues| mcp
+  mserver --> agent[AgentApplicationService]
+  agent --> app
+  app --> local
+  service[Optional external STT / TTS / expression providers] <-->|provider-specific requests| local
+  model[External AI model / host reasoning] -. decisions remain external .-> mcp
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef aiAgent fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  classDef protocol fill:#312E81,stroke:#818CF8,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  classDef externalService fill:#78350F,stroke:#FBBF24,color:#fff
+  classDef interface fill:#1E40AF,stroke:#60A5FA,color:#fff
+  class user,admin,rest interface
+  class mcp protocol
+  class model aiAgent
+  class local,app,mserver,agent phos
+  class hw,ctl hardware
+  class service externalService
+  style model stroke-dasharray: 5 4
+  style service stroke-dasharray: 5 4
+  style mcp stroke-dasharray: 5 4
 ```
+
+The system context shows supported categories of interaction, not an assertion that
+every deployment enables every provider. Local sensor/display operations do not require
+an external AI service; selected STT, TTS, expression-analysis and remote-client paths
+can. An external model does not receive a GPIO, driver, renderer or firmware interface.
+PHOS validates and executes only its implemented semantic operations. See [How PHOS
+works](how-phos-works.md) for the user-level context and [MCP overview](mcp-overview.md)
+for agent-host responsibilities.
+
+## Logical software architecture
+
+The following are responsibility groupings across the implementation, not strict
+Python layers. The event bus is used for selected in-process state/observation changes;
+ordinary service calls remain direct calls. Dependency direction is mixed by design:
+composition in `robot.runtime` constructs concrete providers and services, while
+adapters call application services and providers report typed data to runtime-owned
+services.
+
+```mermaid
+flowchart TD
+  adapters["Interface adapters<br/>robot.web / robot.mcp / robot.interaction"]
+  app["Application services<br/>PhosApplicationService / AgentApplicationService"]
+  lifecycle["Configuration lifecycle<br/>LifecycleService / ConfigRepository"]
+  runtime["Runtime composition and coordination<br/>build_runtime / PhosRuntime"]
+  core["Core state, events and local behavior<br/>RobotCore / EventBus / BehaviorEngine"]
+  semantic["Typed sensor and semantic services<br/>robot.sensors / robot.services / robot.physical"]
+  vision[Vision pipeline]
+  voice[Voice and interaction]
+  ui["UI and output arbitration<br/>FaceState / EyeRenderLoop / SemanticLedService"]
+  providers["Hardware and external-provider adapters<br/>robot.hardware / robot.vision / robot.voice"]
+  external["Physical devices and external services"]
+  adapters --> app
+  adapters --> lifecycle
+  app --> runtime
+  runtime --> core
+  runtime --> semantic
+  runtime --> vision
+  runtime --> voice
+  runtime --> ui
+  providers --> semantic
+  providers --> vision
+  providers --> voice
+  semantic -->|typed observations / selected events| core
+  core -->|FaceState and semantic intent| ui
+  ui --> providers
+  providers <--> external
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  class adapters,app,lifecycle,runtime,core,semantic,vision,voice,ui,providers phos
+```
+
+`robot.runtime.build_runtime()` is the main composition root: it validates the typed
+`RuntimeConfig`, creates the Core, behavior engine, services and configured providers,
+and returns `PhosRuntime`. `robot.main.async_main()` adds application-service, MCP,
+lifecycle and optional Web Admin ownership around that runtime. The Web Admin server
+runs in a separate process/thread boundary and requests parent-owned runtime state
+through the lifecycle/application channel.
+
+## Application-service boundaries
+
+`PhosApplicationService` in `robot.services.application` supplies semantic operations
+and read models over a running `PhosRuntime`; it is not the transport parser or the
+only validation/security boundary. REST request parsing and bearer authentication live
+in `robot.web.api` and `robot.web.auth`; Web Admin session authentication, CSRF,
+form parsing and HTML rendering live in `robot.web.app` and its domain/template code.
+MCP protocol registration and request adaptation live in `robot.mcp.server`; MCP agent
+identity authentication and permission checks wrap the shared semantic service through
+`AgentApplicationService`. Voice has its own transcript, intent-resolution and
+execution path in `robot.interaction`; when execution is enabled its `CommandExecutor`
+delegates supported commands through `PhosApplicationService`.
+
+The shared service does not make all interfaces identical: authentication, permission
+profiles, input parsing, error mapping and available operations differ by adapter. The
+Web Admin also has administration operations which are deliberately not MCP actions.
+See [Remote API](remote-api.md), [MCP reference](mcp.md), [Web Administration](web-administration.md),
+and [Voice](voice.md) for those contracts.
+
+## State and physical-context flow
+
+There is no single persisted runtime-state store. `RobotCore` owns the explicit
+`RobotState` state machine and event bus; `BehaviorEngine` owns evolving presentation
+intent; sensor services own current typed snapshots and freshness metadata; `PhosRuntime`
+coordinates subsystem lifecycle and aggregates operational status; configuration is
+persisted separately by `ConfigRepository`; semantic agent identity and activity leases
+have their own services. `FaceState` is UI-neutral output intent, while renderer and
+display state remain in `robot.ui`.
+
+Physical providers produce measurements/events that update their typed services. The
+application service builds semantic physical-context read models from current snapshots
+and accepted external observations; it does not expose every raw provider reading.
+Each sensor section reports its own availability and age/freshness. Missing or stale
+snapshots can have no current value. Presence, attention, observed facial-expression
+classification and motion are semantic/derived views with different evidence and
+retention rules. Temporal history is a separate bounded in-memory service, not durable
+configuration. See [Environmental awareness](environmental-awareness.md), [Motion
+awareness](motion-awareness.md), [Vision](vision.md), and the [physical observation
+model](architecture/physical-observation-model.md).
+
+```mermaid
+flowchart LR
+  physical["Pi devices / camera / configured external providers"] --> adapters["Provider adapters"]
+  adapters --> typed["Typed snapshots and observations"]
+  typed --> interpretations["Interpretation / freshness / availability"]
+  interpretations --> state["Core and subsystem-owned state"]
+  state --> context["SemanticPhysicalContextService"]
+  context --> app[PhosApplicationService]
+  app --> interfaces["Authorized REST / MCP / Web read models"]
+```
+
+## External action flow: visual expression
+
+For MCP, `robot.mcp.server` registers and adapts the tool call. Authentication resolves
+an agent identity, then `AgentApplicationService` checks the operation permission and
+delegates to `PhosApplicationService`. The service validates the expression and submits
+semantic intent to the runtime/Core and `BehaviorEngine`; the resulting `FaceState` is
+consumed by `EyeRenderLoop` on its render cadence. The adapter returns a semantic result
+or a sanitized error; it does not wait for a display write. REST has its own route and
+auth wrapper but delegates supported semantic actions to the application service; it
+does not use MCP's agent permission adapter. Neither path sends drawing or GPIO commands.
+
+```mermaid
+sequenceDiagram
+  participant C as MCP client
+  participant M as MCP server adapter
+  participant A as AgentApplicationService
+  participant P as PhosApplicationService
+  participant R as PhosRuntime / Core
+  participant B as BehaviorEngine
+  participant D as EyeRenderLoop / EyeRenderer / display
+  C->>M: semantic expression tool request
+  M->>M: authenticate identity
+  M->>A: operation and validated arguments
+  A->>A: authorize CONTROL_EXPRESSION
+  A->>P: request expression
+  P->>R: semantic runtime operation
+  R->>B: update visual intent
+  P-->>M: operation result or application error
+  M-->>C: protocol result
+  Note over B,D: EyeRenderLoop consumes current FaceState asynchronously at render cadence
+  B-->>D: FaceState read for next frame
+```
+
+Rendering is scheduled independently of request handling; a successful semantic request
+is not proof of a physical display write. Detailed operation schemas and result
+semantics belong to the [MCP reference](mcp.md) and [REST API](remote-api.md).
 
 ## Core principles
 
@@ -163,10 +327,9 @@ For controller-backed sensors:
 
 1. Set `hardware_controller.enabled: true`.
 2. Set the corresponding canonical provider to `controller`:
-
-    - `sensors.environmental.provider`
-    - `sensors.ens160.provider`
-    - `sensors.imu.provider`
+   - `sensors.environmental.provider`
+   - `sensors.ens160.provider`
+   - `sensors.imu.provider`
 
 3. Retain `enabled: true`.
 
@@ -182,7 +345,10 @@ Controller IMU telemetry uses two validated v1 messages:
 **`motion_update`** has exactly:
 
 ```json
-{"state": "stationary|moving|tilt_left|tilt_right|tilt_forward|tilt_backward|shake|impact", "intensity": "low|medium|high"}
+{
+  "state": "stationary|moving|tilt_left|tilt_right|tilt_forward|tilt_backward|shake|impact",
+  "intensity": "low|medium|high"
+}
 ```
 
 Intensity is semantic movement intensity, never linear velocity.
@@ -216,7 +382,7 @@ request.
 flowchart LR
   error[error] --> warning[warning] --> sensor[sensor_alert]
   sensor --> attention[attention] --> success[success] --> info[info]
-  style error fill:#2e1065,stroke:#a855f7,color:#fff
+  style error fill:#991B1B,stroke:#F87171,color:#fff
 ```
 
 The renderer receives only an immutable visible intent/message view, never
@@ -247,7 +413,8 @@ flowchart TD
   n3["PhosApplicationService"]
   n4["Agent / MCP / REST adapters"]
   n0 --> n1 --> n2 --> n3 --> n4
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  class n1,n2,n3,n4 phos
 ```
 
 `SemanticPhysicalContext` is a read-only, build-on-read perception model. It combines
@@ -269,27 +436,30 @@ flowchart TD
   n2["PhosApplicationService"]
   n3["Behavior / Voice / Physical Context / Semantic Signals"]
   n0 --> n1 --> n2 --> n3
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef aiAgent fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  class n0 aiAgent
+  class n1,n2,n3 phos
 ```
 
 `AgentApplicationService` is a small, provider-independent facade for future trusted
-agent adapters.  It checks an immutable `AgentAccess` set before delegating to the
+agent adapters. It checks an immutable `AgentAccess` set before delegating to the
 existing `PhosApplicationService`; it never grants access to providers, renderers,
-controller transports, or configuration internals.  The canonical operation mapping is:
+controller transports, or configuration internals. The canonical operation mapping is:
 
-| Operation | Permission |
-| --- | --- |
-| `status` | `READ_STATUS` |
+| Operation              | Permission              |
+| ---------------------- | ----------------------- |
+| `status`               | `READ_STATUS`           |
 | `get_physical_context` | `READ_PHYSICAL_CONTEXT` |
-| `presence` | `READ_PERCEPTION` |
-| `attention` | `READ_PERCEPTION` |
-| `observed_expression` | `READ_PERCEPTION` |
-| `set_expression` | `CONTROL_EXPRESSION` |
-| `speak` | `CONTROL_VOICE` |
-| `sleep` | `CONTROL_SLEEP` |
-| `wake` | `CONTROL_SLEEP` |
-| `signal_user` | `SIGNAL_USER` |
-| `set_visual_state` | `CONTROL_VISUAL_STATE` |
+| `presence`             | `READ_PERCEPTION`       |
+| `attention`            | `READ_PERCEPTION`       |
+| `observed_expression`  | `READ_PERCEPTION`       |
+| `set_expression`       | `CONTROL_EXPRESSION`    |
+| `speak`                | `CONTROL_VOICE`         |
+| `sleep`                | `CONTROL_SLEEP`         |
+| `wake`                 | `CONTROL_SLEEP`         |
+| `signal_user`          | `SIGNAL_USER`           |
+| `set_visual_state`     | `CONTROL_VISUAL_STATE`  |
 
 #### State transitions and visual leases
 
@@ -300,6 +470,17 @@ An agent visual-state request is an identity-scoped, expiring presentation lease
 lifecycle transition: only `thinking` may be acquired and `idle` releases the caller's
 lease. The effective visual state preserves Core priority for error, sleeping, speaking,
 and listening, and never mutates `RobotCore.state`.
+
+This temporary visual-state lease is distinct from the `AgentAppearanceActivityTracker`
+used by the administrator-selected **Follow Active Agent** skin mode. The latter records
+accepted MCP activity for a configured identity, filters candidates by configured
+participation and assigned-skin eligibility, then selects the highest configured
+priority; ties retain the previous winner when possible and otherwise use a stable
+identity ordering. A configured activity timeout expires the lease. Ordinary MCP client
+disconnection and credential revocation do not themselves call the tracker's `forget()`;
+agent deletion does. Therefore an existing activity lease may continue to select a skin
+until timeout after disconnect or revocation. Neither lease grants additional agent
+permissions or extends the agent's MCP authentication.
 
 #### Permission profiles and excluded controls
 
@@ -337,7 +518,10 @@ flowchart TD
   n3["PhosApplicationService"]
   n4["PHOS runtime / services"]
   n0 --> n1 --> n2 --> n3 --> n4
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef protocol fill:#312E81,stroke:#818CF8,color:#fff
+  class n0 protocol
+  class n1,n2,n3,n4 phos
 ```
 
 Stage 1 uses the official Python `mcp` SDK (the bounded 2.x line) over Streamable HTTP.
@@ -493,7 +677,7 @@ flowchart TD
   events --> core[Robot Core] --> behavior[BehaviorEngine] --> face[FaceState]
   face --> renderer[EyeRenderer] --> display[EyeDisplay composition]
   vision --> preview[Latest preview snapshot] --> runtime[PhosRuntime] --> display
-  style behavior fill:#2e1065,stroke:#a855f7,color:#fff
+  style behavior fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 - **Vision** — Observes.
@@ -515,11 +699,11 @@ Vision classifies an uncertain **visible facial expression**, not a person's int
 emotional state. `BehaviorEngine` gives PHOS its own response and produces the
 UI-neutral `FaceState`; Vision never selects renderer geometry or colors directly.
 
-| Stable visible-expression observation | PHOS behavior | `FaceExpression` | `VisualAccent` |
-| --- | --- | --- | --- |
-| neutral | calm acknowledgement | neutral | neutral |
-| happiness / happy | warm, friendly response | happy | warm |
-| surprise / surprised | alert, open response | surprised | alert |
+| Stable visible-expression observation             | PHOS behavior                  | `FaceExpression`        | `VisualAccent`          |
+| ------------------------------------------------- | ------------------------------ | ----------------------- | ----------------------- |
+| neutral                                           | calm acknowledgement           | neutral                 | neutral                 |
+| happiness / happy                                 | warm, friendly response        | happy                   | warm                    |
+| surprise / surprised                              | alert, open response           | surprised               | alert                   |
 | unknown (including rejected/negative FER classes) | preserve and decay to baseline | unchanged, then neutral | unchanged, then neutral |
 
 Vision publishes semantic evidence, not individual negative FER labels. UNKNOWN is an
@@ -545,14 +729,14 @@ Its optional signed `eye_asymmetry` is provider-neutral visual intent:
 
 The renderer maps accents to its own color palette:
 
-| Accent | Color |
-| --- | --- |
+| Accent  | Color            |
+| ------- | ---------------- |
 | Neutral | Light cyan/white |
-| Warm | Turquoise |
-| Curious | Cyan/blue |
-| Alert | Amber |
-| Sleepy | Muted violet |
-| Error | Red |
+| Warm    | Turquoise        |
+| Curious | Cyan/blue        |
+| Alert   | Amber            |
+| Sleepy  | Muted violet     |
+| Error   | Red              |
 
 Strength blends the neutral and accent colors, as well as the existing eye-shape
 profile.
@@ -600,8 +784,12 @@ flowchart LR
   arbiter --> controller[ControllerService]
   controller -->|phos-hw v1 serial JSONL| esp[ESP32 controller]
   esp --> ring[WS2812B ring]
-  style arbiter fill:#2e1065,stroke:#a855f7,color:#fff
-  style esp fill:#1e293b,stroke:#8b5cf6,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  classDef interface fill:#1E40AF,stroke:#60A5FA,color:#fff
+  class behavior,face,eyes,arbiter,controller phos
+  class display interface
+  class esp,ring hardware
 ```
 
 ### External-controller semantic LED arbitration
@@ -613,11 +801,10 @@ controller executes only the resolved realtime animation. The intent sources are
 - **`RobotState`** — Contributes one persistent intent.
 - **Environmental context** — Contributes a lower-priority ambient intent.
 - **`signal_user`** — Contributes the bounded semantic signals:
-
-    - `success`
-    - `warning`
-    - `error`
-    - `attention`
+  - `success`
+  - `warning`
+  - `error`
+  - `attention`
 
 #### Transient signals and persistent errors
 
@@ -640,40 +827,87 @@ flowchart LR
   n3["ESP32 controller LED executor"]
   n4["WS2812B ring"]
   n0 --> n1 --> n2 --> n3 --> n4
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  class n0,n1,n2 phos
+  class n3,n4 hardware
 ```
 
 ## Runtime
 
-`PhosRuntime` is the current application coordinator. It supervises Core/UI and optional
-Vision tasks and handles lifecycle/failure boundaries.
+The process entry point is `robot.main.main()`. It parses the selected YAML path and
+deprecated compatibility overrides, loads and validates the canonical `RuntimeConfig`,
+configures logging, creates the optional `WebServer` (which owns `LifecycleService`),
+then runs `async_main()` with `asyncio.run()`. `async_main()` composes the runtime,
+application services and—when enabled and configured—the MCP manager. It registers
+runtime/lifecycle callbacks before starting the runtime. The MCP server is started from
+the runtime-started callback, after the runtime event loop is available.
 
-Keep orchestration thin. Do not move expression classification, rendering geometry or
-model-provider logic into the runtime. Camera/inference/render/audio work must not
-collapse into a single blocking loop.
-
-The existence of the integrated runtime does not override milestone discipline: each
-capability still needs independent runnable verification.
-
-## AI provider architecture
-
-Model access stays behind the provider-neutral interface:
+`build_runtime()` validates settings and paths, creates Core, `BehaviorEngine`,
+provider-neutral sensor services, configured hardware and optional subsystem adapters,
+and the display/render loop. It constructs but does not start those runtime components.
+`PhosRuntime.start()` starts Core (which starts registered behaviors, including the
+render loop and runtime-owned behaviors), then sensor services and optional controller
+outputs, followed by Vision when configured and available. It records optional component
+readiness as ready or unavailable. Some provider factories (for example STT/TTS) catch
+initialization failures and expose an unavailable status; failures escaping required
+runtime startup are recorded as failure, move Core to `ERROR` where possible, trigger
+cleanup and propagate.
 
 ```mermaid
-flowchart TD
-  agent["RobotAgent / behaviors / tools"] --> llm[LLMProvider]
-  llm --> openai[OpenAI adapter]
-  llm --> anthropic[Anthropic adapter]
-  llm --> local[Local / LAN adapter]
-  style llm fill:#2e1065,stroke:#a855f7,color:#fff
+sequenceDiagram
+  participant E as robot.main.main
+  participant C as ConfigRepository / RuntimeConfig
+  participant W as WebServer / LifecycleService
+  participant R as build_runtime / PhosRuntime
+  participant K as RobotCore / behaviors
+  participant O as optional services and providers
+  participant M as MCP manager
+  E->>C: load YAML, validate settings and paths
+  E->>W: start isolated Web Admin worker
+  E->>R: asyncio.run(async_main)
+  R->>K: construct Core and behavior graph
+  R->>O: construct enabled adapters and services
+  R->>K: start Core and registered behaviors
+  R->>O: start sensor, controller, and configured Vision components
+  R-->>M: runtime-started callback
+  M->>M: attach to runtime loop and serve if enabled
+  E->>R: stop signal / supervised failure
+  R->>O: cancel tasks and stop services/providers
+  R->>K: stop Core and behaviors
+  E->>W: stop Web Admin worker
 ```
 
-- **`LLMProvider`** — Is the only model interface visible to the rest of the robot.
-- **Provider adapters** — Translate neutral messages/tools/tool calls to and from
-  vendor-specific formats.
+`PhosRuntime.run()` supervises the required BehaviorEngine and eye-render tasks and the
+Vision supervisor when a pipeline exists. A normal stop request cancels supervisor
+waits and calls `stop()`. A supervised task that exits unexpectedly transitions Core to
+`ERROR` and then shuts down. `stop()` retires external providers, cancels owned tasks,
+stops services and Vision, stops Core/behaviors, closes ephemeral leases and unsubscribes
+events. Startup cleanup is also attempted after exceptions. Web Admin and MCP have
+their own lifecycle managers coordinated by `main`; they are not display-loop tasks.
 
-The primary conversational model is not assumed to run on Raspberry Pi 3. Cloud API or
-LAN-hosted models are valid; a deliberately small local fallback may be explored later.
+The main async runtime is not one blocking loop: Vision, rendering, service freshness,
+MCP serving, and selected speech/preview work use asyncio tasks. Some hardware services
+use worker threads, MCP/Web Admin span server/process boundaries, speech synthesis and
+playback use `asyncio.to_thread`, and agent presentation expiry uses timers. This is not
+a hard real-time or universal thread-safety guarantee. Individual components define
+their own locks, queues, cancellation and cleanup behavior.
+
+## AI interfaces and implemented agent adapters
+
+`robot.ai.provider.LLMProvider`, message/tool models, `RobotAgent` and provider adapter
+classes exist in source, but `robot.runtime.build_runtime()` and `robot.main.async_main()`
+do not construct a conversational `RobotAgent` or call an LLM provider. The source
+therefore contains reusable AI abstractions and provider scaffolding, not an integrated
+general-purpose model reasoning loop. External AI hosts decide their own workflow and
+invoke PHOS through the authenticated MCP boundary; the configured MCP identity and
+permission services are separate from `robot.ai`.
+
+The OpenAI, Anthropic and local adapter modules should not be read as proof of currently
+configured production model access. The [AI strategy](ai.md) identifies conversational
+composition and model policy as proposed/future work. This distinction also applies to
+the presence of modules under `robot.ai`: repository presence alone does not establish
+runtime activation.
 
 ## Voice architecture
 
@@ -703,7 +937,7 @@ flowchart TD
   n18["InteractionResponseRenderer"]
   n19["InteractionResponse"]
   n0 --> n1 --> n2 --> n3 --> n4 --> n5 --> n6 --> n7 --> n8 --> n9 --> n10 --> n11 --> n12 --> n13 --> n14 --> n15 --> n16 --> n17 --> n18 --> n19
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  style n0 fill:#334155,stroke:#94A3B8,color:#fff
 ```
 
 ### Capture and processing rates
@@ -726,14 +960,14 @@ stateDiagram-v2
 VAD confirmation takes time, so its bounded 300 ms pre-roll preserves audio preceding
 speech-start confirmation. The validated baseline is:
 
-| Parameter | Baseline value |
-| --- | --- |
-| Threshold | 50 |
-| Speech start | 120 ms |
-| Silence end | 700 ms |
-| Minimum utterance | 300 ms |
-| Maximum utterance | 12000 ms |
-| Pre-roll | 300 ms |
+| Parameter         | Baseline value |
+| ----------------- | -------------- |
+| Threshold         | 50             |
+| Speech start      | 120 ms         |
+| Silence end       | 700 ms         |
+| Minimum utterance | 300 ms         |
+| Maximum utterance | 12000 ms       |
+| Pre-roll          | 300 ms         |
 
 These are validated baseline values, not universal calibration values.
 
@@ -784,7 +1018,7 @@ the application speech boundary and the existing synthesis/playback path:
 ```mermaid
 flowchart LR
   synthesis[TTSProvider] --> playback[AudioOutputProvider]
-  style synthesis fill:#2e1065,stroke:#a855f7,color:#fff
+  style synthesis fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 This includes `SPEAKING`; actions and unresolved input remain silent.
@@ -798,8 +1032,10 @@ TTS adapters are implemented for:
 - Cartesia.
 - ElevenLabs.
 
-Phrase resolution, command routing/execution, wake words, continuous listening, LLM
-conversation, and Home Assistant remain future work.
+Deterministic phrase resolution and command routing/execution are implemented
+through the local interaction path, with execution opt-in. Conversational LLM
+integration, wake words, continuous listening, and Home Assistant remain future
+work.
 
 ### Physical voice validation
 
@@ -819,7 +1055,7 @@ flowchart TD
   n3["ExpressionSmoother"]
   n4["Provider-neutral Vision result / event"]
   n0 --> n1 --> n2 --> n3 --> n4
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  style n0 fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 Use lightweight processing appropriate for Raspberry Pi 3. Expression classification
@@ -828,10 +1064,12 @@ mental/emotional state. No identity recognition or frame persistence by default.
 
 ## Home Assistant relationship
 
-Home Assistant is an integration/tool surface, not PHOS's brain. Commands may use REST,
-state/events may use WebSocket, and MQTT may later expose PHOS entities. AI access must
-be mediated by explicit tools/services and allowlists; sensitive actions require
-explicit policy.
+Home Assistant integration is deferred; PHOS does not currently implement a
+native Home Assistant integration or expose its actions as robot tools. An
+external host may connect to PHOS through the documented authenticated APIs,
+but that is not a PHOS-to-Home-Assistant integration. Any future integration
+must use PHOS application services and explicit authorization; protocol
+extensibility alone does not establish a supported feature.
 
 ### Local/cloud expression boundary
 
@@ -846,7 +1084,7 @@ flowchart LR
   local --> smoother[ExpressionSmoother]
   cloud --> smoother
   smoother --> events[Vision events] --> behavior[BehaviorEngine] --> face[FaceState]
-  style provider fill:#2e1065,stroke:#a855f7,color:#fff
+  style provider fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 #### Provider execution and observation provenance
@@ -1001,7 +1239,7 @@ flowchart TD
   n5["Existing local process channel"]
   n6["Authenticated Web Admin Sensors"]
   n0 --> n1 --> n2 --> n3 --> n4 --> n5 --> n6
-  style n0 fill:#2e1065,stroke:#a855f7,color:#fff
+  style n0 fill:#334155,stroke:#94A3B8,color:#fff
 ```
 
 - **`robot.sensors`** — Owns the provider-neutral contract, immutable measurements and
@@ -1072,7 +1310,7 @@ flowchart LR
   esp[ESP32 telemetry] --> controller[ControllerService]
   controller --> callbacks[Runtime lifecycle callbacks] --> air[AirQualitySensorService]
   air --> status[Runtime / application status] --> clients[WebUI / MCP]
-  style air fill:#2e1065,stroke:#a855f7,color:#fff
+  style air fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 The controller acquires measurements and publishes phos-hw v1 records; Pi services own
@@ -1089,7 +1327,7 @@ The IMU provider feeds the existing sensor-service and runtime status boundary:
 flowchart LR
   provider[hardware.MPU6050Provider] --> service[IMUSensorService]
   service --> status[PhosRuntime.sensor_status]
-  style service fill:#2e1065,stroke:#a855f7,color:#fff
+  style service fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 This path uses the same worker, freshness, retry and authenticated status boundary as
@@ -1112,7 +1350,7 @@ Motion interpretation converts readings into provider-neutral semantic observati
 ```mermaid
 flowchart LR
   reading[IMUReading] --> interpreter[MotionInterpreter] --> motion[MotionState / MotionEvent]
-  style interpreter fill:#2e1065,stroke:#a855f7,color:#fff
+  style interpreter fill:#0F4C5C,stroke:#49E7FF,color:#fff
 ```
 
 Motion interpretation is a pure, provider-neutral layer between IMU state and its
@@ -1140,11 +1378,11 @@ In `IDLE`:
 **Tilt reactions** move pupils in the corresponding visual direction at 86% of the
 normalized safe range. All have 0.56 strength and the curious accent.
 
-| Tilt | Eye opening and asymmetry |
-| --- | --- |
+| Tilt       | Eye opening and asymmetry                                                                                                    |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | Horizontal | Opening 1.12; mirrored 0.18 signed eye asymmetry. Left tilt opens the left eye and closes the right; right tilt reverses it. |
-| Forward | Equal eyes, opening to 1.23. |
-| Back | Equal eyes, closing to 0.82. |
+| Forward    | Equal eyes, opening to 1.23.                                                                                                 |
+| Back       | Equal eyes, closing to 0.82.                                                                                                 |
 
 - **`SHAKE`** — Is a 1.18-open, 0.88-strength surprised alert.
 - **`IMPACT`** — Is the stronger 1.25-open, 1.0-strength alert.

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # MCP semantic contract and compatibility strategy
 
 Status: current-contract audit plus proposed evolution. The implemented protocol

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Local REST API
 
 The PHOS local REST contract is [OpenAPI 3.1](api/openapi.yaml). It is a
