@@ -653,6 +653,88 @@ includes current `robot`, `presence`, and `attention` sections. The current
 context establishes whether a reading is currently available or stale; history
 does not turn an unavailable sensor into a current one.
 
+`external_observations` is a backward-compatible list of current measurements
+from authorized external physical sources. Each item has `source_id`,
+`provider` (`id` and protocol-neutral `type`), optional `device_id`, `entity_id`,
+`display_name`, and `zone`, plus `quantity`, `value`, `unit`, `status`,
+`available`, `fresh`, `age_seconds`, `received_at`, optional `observed_at`,
+`source_time_reliable`, `provenance`, and `authorization`. ESPHome records also
+include `device_name`. MQTT topics, credentials, and raw packets are never
+returned. A stale or unavailable item has `value: null`; an unapproved,
+revoked, removed, or retired source is omitted. These are distinct external
+sources, not automatically equivalent devices or independent physical evidence;
+PHOS performs no fusion, averaging, room assignment, or distributed history.
+
+For ESPHome, `device_name` is taken from the configured device's display name;
+`display_name` is the configured measurement mapping name. `zone` is the
+optional configured device zone, or `null` if absent. The
+authorized configuration is snapshotted once per physical-context read. Zone is
+descriptive metadata only and does not participate in source or authorization
+identity. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
+mapping, and credential handling.
+
+Illustrative MQTT-backed temperature item (the source ID and timestamps are
+deployment-specific):
+
+```json
+{
+  "source_id": "mqtt-example/office-temperature",
+  "provider": {"id": "mqtt-example", "type": "mqtt"},
+  "device_id": "example-device",
+  "entity_id": "temperature",
+  "display_name": "Office Temperature",
+  "zone": null,
+  "quantity": "temperature_c",
+  "value": 22.0,
+  "unit": "c",
+  "status": "available",
+  "available": true,
+  "fresh": true,
+  "age_seconds": 12.5,
+  "received_at": "2026-11-28T12:00:00+00:00",
+  "observed_at": null,
+  "source_time_reliable": false,
+  "provenance": ["mqtt"],
+  "authorization": "authorized"
+}
+```
+
+An ESPHome-backed item additionally contains `device_name`; its mapped
+measurement name remains `display_name`. This example uses fictitious identity
+strings and an illustrative timestamp:
+
+```json
+{
+  "source_id": "esphome-example/room-temperature/1-1",
+  "provider": {"id": "esphome-example", "type": "esphome"},
+  "device_id": "example-device",
+  "entity_id": "605",
+  "display_name": "Room temperature",
+  "device_name": "Example room sensor",
+  "zone": "salotto",
+  "quantity": "temperature_c",
+  "value": 21.0,
+  "unit": "c",
+  "status": "available",
+  "available": true,
+  "fresh": true,
+  "age_seconds": 4.2,
+  "received_at": "2026-12-03T10:00:00+00:00",
+  "observed_at": null,
+  "source_time_reliable": false,
+  "provenance": ["esphome-native-api"],
+  "authorization": "authorized"
+}
+```
+
+Ask for “the temperature reported by the external office sensor”, “which
+physical observations are currently available”, or “show the source and
+freshness of temperature readings”. `phos_query_measurements` is not the tool
+for current external MQTT readings: it queries bounded native numeric history.
+An agent may compare native and external values, but PHOS does not establish
+that they describe the same physical place or fuse them. Any speech request
+remains a separate, permission-checked physical action.
+
 Use `phos_get_physical_assessment` before treating retained measurements as
 continuous evidence, especially after an interruption. It reports current
 source availability/freshness, historical-window evidence validity, and—when a

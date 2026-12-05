@@ -47,7 +47,7 @@ These synchronous interactions return a result to the caller. Availability depen
 | Capability | What an agent can do | Interface | Access |
 | --- | --- | --- | --- |
 | Robot status | Read robot state, available capabilities, and degraded conditions. | `phos_get_status`, `phos://status` | Observer or standard |
-| Physical context | Read available environment, air-quality, motion, presence, attention, and observed-expression semantics. | `phos_get_physical_context`, `phos://physical-context` | Observer or standard |
+| Physical context | Read available environment, air-quality, motion, presence, attention, and observed-expression semantics plus separately listed authorized external measurements (including MQTT and ESPHome) with source and freshness metadata. | `phos_get_physical_context`, `phos://physical-context` | Observer or standard |
 | Environment | Read temperature, humidity where available, pressure, and interpreted conditions with availability/freshness context; air-quality measurements are in physical context. | `phos://environment` | Observer or standard |
 | Presence and attention | Read whether people are present and the semantic attention state—never identity. | `phos_get_presence`, `phos_get_attention` | Observer or standard |
 | Observed expression | Read a bounded visible-expression classification; it is not an emotion or identity claim. | `phos_get_observed_expression` | Observer or standard |

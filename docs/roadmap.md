@@ -1,5 +1,59 @@
 # PHOS roadmap
 
+## Current connectivity status
+
+The [physical provider interface](architecture/physical-provider-interface.md)
+is implemented for the native controller, optional MQTT, and optional ESPHome
+Native API. ESPHome uses explicitly configured encrypted devices, bounded
+inventory, numeric/binary entity mappings, separate authorization, and the
+shared current `external_observations` projection in MCP physical context. It
+does not add device-control operations, source fusion, distributed history, or
+a spatial world model. See the [ESPHome Native API guide](esphome-native-api.md)
+for the current user, configuration, security, and projection contract.
+
+### MQTT acceptance closure — 04J complete
+
+- [x] **04J — MQTT Lifecycle Integration Verification and Final Acceptance**:
+  accepted for the implemented read-only MQTT scope, including focused automated
+  broker/lifecycle coverage and maintainer-reported Mosquitto/ESPHome hardware
+  acceptance.
+- [x] **04J.1 — MCP Regression Closure**: native context, authorized external
+  context, temporal assessment, and native-only history contracts are
+  differentiated.
+- [x] **04J.2 — Final Regression Closure**: historical maintainer full-regression
+  result was 1765 passed, 0 failed, 1 skipped, 31 warnings in 748.51 seconds.
+- [ ] **04L.3 — Guided Manual Mapping**: remains a non-blocking MQTT backlog
+  item; Topic Explorer does not create mappings.
+
+### ESPHome Native API — 05A–05C implementation status
+
+- [x] Encrypted explicit provider lifecycle, bounded entity inventory,
+  reconnection, replacement fencing, and shutdown (05A).
+- [x] Numeric and supported binary mappings, canonical semantics, freshness,
+  and explicit authorization (05B).
+- [x] Revision-checked application-service persistence, write-only encrypted
+  credential handling, onboarding and configured-device administration
+  (05C.1–05C.4A).
+- [x] Per-entity mapping editor and separate authorization/revocation with
+  fail-closed authorized physical-context projection (05C.4B).
+- [x] Device administration, native batch mapping save, responsive Web Admin,
+  status refresh, shared-credential impact confirmation, and zone metadata
+  propagation (05C.4C and later focused refinements).
+- [x] Maintainer-reported real ESP32 Native API → mapping → authorization → MCP
+  workflow acceptance.
+- [ ] Further hardware evidence: zone propagation on hardware, broader entity
+  types, reconnect/failure cases, and credential-rotation behavior are not
+  recorded as hardware-tested here.
+- [ ] Complete-project regression acceptance after the latest ESPHome and zone
+  changes is not recorded here.
+
+The repository does not assign a “Milestone 06” number to work following
+ESPHome. A later feature-status note below names Semantic PHOS Capabilities as a
+next milestone in its own eye-expression context; this page does not infer that
+it is Milestone 06 or expand its scope. The separate
+[physical-intelligence vision](architecture/physical-intelligence-vision.md)
+remains a proposal and does not change milestone authorization.
+
 ## Current feature status — Expanded Eye Expressions
 
 - [x] Expanded Eye Expressions: canonical, manually selectable neutral, happy,
@@ -8,7 +62,9 @@
   share the same profile/geometry path; custom iris colors remain supported.
 - [x] Manual expression selection is persistent until explicitly replaced and
   remains separate from `RobotState`.
-- [ ] Next milestone: Semantic PHOS Capabilities.
+- [ ] Existing feature note: Semantic PHOS Capabilities is listed as next after
+  Expanded Eye Expressions; no milestone number or ESPHome dependency is
+  assigned here.
 
 FURIOUS and expression intensity are not implemented in this milestone.
 

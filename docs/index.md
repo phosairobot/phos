@@ -68,9 +68,10 @@ physical context through MCP and analysis of recent environmental history.
 
     ---
 
-    Read available environmental measurements, motion, human presence, and
-    attention as structured physical context, with availability and freshness.
-    Your agent uses PHOS interfaces instead of managing sensor drivers.
+    Read native and authorized external environmental measurements, motion,
+    human presence, and attention as structured physical context, with
+    availability and freshness. Your agent uses PHOS interfaces instead of
+    managing sensor drivers or MQTT topics.
 
     [Explore physical awareness](features.md)
 
@@ -100,22 +101,40 @@ physical context through MCP and analysis of recent environmental history.
 
 ```mermaid
 flowchart TD
-    sensors["Physical sensors and controllers"]
-    runtime["PHOS runtime and semantic context"]
+    native["Native Raspberry Pi adapters"]
+    controller["phos-hw v1 USB Serial controller"]
+    broker["MQTT broker and authorized external devices"]
+    ingress["Provider lifecycle and canonical observation ingress"]
+    context["Native and external physical context"]
     resources["MCP resources and update notifications"]
     agent["External MCP client and agent"]
     tools["MCP tools and permission checks"]
+    execution["PHOS runtime execution"]
     outputs["Eyes, speech and LED signals"]
-    sensors -->|Pi adapters or phos-hw v1| runtime
-    runtime --> resources --> agent
-    agent --> tools --> runtime
-    runtime --> outputs
+    native --> ingress
+    controller --> ingress
+    broker --> ingress
+    ingress --> context --> resources --> agent
+    agent --> tools --> execution
+    execution --> outputs
 ```
 
 MCP connects agents to PHOS. The separate `phos-hw` v1 serial protocol connects
 compatible external controllers to the Pi. The official ESP32 firmware is a
 reference implementation; an external controller is optional. The local PHOS
 runtime is required for physical execution.
+
+## Distributed physical context
+
+PHOS can combine its native Pi adapters, compatible USB Serial controllers, and
+authorized MQTT or ESPHome Native API observation providers in one semantic
+interface. ESPHome Native API devices are configured explicitly with encrypted
+connections; supported numeric and binary entities require mappings and
+separate authorization. External measurements retain provider, source, device,
+entity, availability, freshness, and provenance information, and never
+overwrite the native sensor snapshot. See the [MQTT observations guide](mqtt.md),
+[ESPHome over MQTT tutorial](esphome-mqtt.md), and
+[ESPHome Native API guide](esphome-native-api.md).
 
 ## One physical interface, different agents
 

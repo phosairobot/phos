@@ -49,6 +49,7 @@ from robot.config import ConfigurationError, RuntimeConfig
 from robot.lifecycle import changed_fields
 from robot.admin_access import RecoveryState
 from robot.services.physical_context import SemanticPhysicalContextService
+from robot.services.external_physical import ExternalPhysicalObservationService
 from robot.services.physical_assessment import PhysicalContextAssessmentService
 from robot.services.semantic_events import SemanticEvent, SemanticEventPublisher, SemanticSubscription
 from robot.services.temporal_history import TemporalHistoryService
@@ -58,6 +59,7 @@ from robot.ui.state import FaceExpression
 from robot.ui.skins import (SkinRepository, appearance_snapshot, apply_appearance_snapshot,
                             appearance_semantically_matches, available_appearance_snapshot,
                             validate_appearance_snapshot)
+from robot.physical import PHYSICAL_OBSERVATION, PhysicalObservation
 
 logger = logging.getLogger(__name__)
 
@@ -201,6 +203,27 @@ class RemoteApplicationService:
     def health(self): return self._call("health")
     def capabilities(self): return self._call("capabilities")
     def config(self): return self._call("config")
+    def mqtt_explorer(self, value): return self._call("mqtt_explorer", value)
+    def configure_mqtt(self, value): return self._call("configure_mqtt", value)
+    def mqtt_test_connection(self, value): return self._call("mqtt_test_connection", value)
+    def mqtt_diagnostics(self): return self._call("mqtt_diagnostics")
+    def mqtt_discovery_candidates(self): return self._call("mqtt_discovery_candidates")
+    def mqtt_discovery_action(self, value): return self._call("mqtt_discovery_action", value)
+    def esphome_devices(self): return self._call("esphome_devices")
+    def esphome_mapping_options(self): return self._call("esphome_mapping_options")
+    def configure_esphome(self, value): return self._call("configure_esphome", value)
+    def esphome_mapping_action(self, value): return self._call("esphome_mapping_action", value)
+    def esphome_mapping_batch(self, value): return self._call("esphome_mapping_batch", value)
+    def esphome_device_action(self, value): return self._call("esphome_device_action", value)
+    def esphome_credentials(self): return self._call("esphome_credentials")
+    def set_esphome_credential(self, value): return self._call("set_esphome_credential", value)
+    def esphome_credential_impact(self, provider_id): return self._call("esphome_credential_impact", {"provider_id": provider_id})
+    def remove_esphome_credential(self, value): return self._call("remove_esphome_credential", value)
+    def esphome_candidates(self): return self._call("esphome_candidates")
+    def esphome_discovery_action(self, value): return self._call("esphome_discovery_action", value)
+    def esphome_candidate_proposal(self, value): return self._call("esphome_candidate_proposal", value)
+    def esphome_test_connection(self, value): return self._call("esphome_test_connection", value)
+    def configure_esphome_candidate(self, value): return self._call("configure_esphome_candidate", value)
     def update_config(self, value): return self._call("update_config", value)
     def configure_runtime(self, value): return self._call("configure_runtime", value)
     def configure_stt(self, value): return self._call("configure_stt", value)
@@ -312,6 +335,668 @@ class RemoteApplicationService:
 
 class PhosApplicationService:
     """Small provider-neutral command boundary for a running PHOS instance."""
+
+    def invalidate_mqtt_approval(self, provider_id, candidate_id, revision, *, provider=None):
+        """Persist a known discovery revision change through canonical configuration."""
+        if self._lifecycle is None:
+            raise RuntimeError("configuration_unavailable")
+        with self._mqtt_review_lock:
+            if provider is not None and (provider.retired or provider not in self._runtime._mqtt_providers):
+                return
+            document = self._lifecycle.config_repository.load().to_dict()
+            broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+            if broker is None:
+                return
+            approval = next((a for a in broker.get("discovery_approvals", []) if a["candidate_id"] == candidate_id), None)
+            if approval is None or approval["revision"] != revision or approval.get("invalidated"):
+                return
+            # The provider has already fenced this source before requesting
+            # durable invalidation. Remove its latest value immediately so a
+            # delayed event or a persistence retry cannot expose it through
+            # the external-observation read model.
+            self._external_observations.revoke(
+                provider_id, f"{provider_id}/discovery-{candidate_id}"
+            )
+            approval["invalidated"] = True
+            config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+            self._lifecycle.config_repository.save(config)
+
+    def mqtt_discovery_candidates(self):
+        """Expose bounded metadata through the administrator application boundary."""
+        candidates = [candidate for provider in getattr(self._runtime, "_mqtt_providers", ())
+                      for candidate in provider.discovery_candidates()]
+        if self._lifecycle is not None:
+            brokers = self._lifecycle.config_repository.load().to_dict()["mqtt"]["brokers"]
+            approvals = {(b["id"], a["candidate_id"]): a for b in brokers for a in b.get("discovery_approvals", [])}
+            for candidate in candidates:
+                candidate["approval"] = approvals.get((candidate["provider_id"], candidate["candidate_id"]))
+                provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == candidate["provider_id"]), None)
+                runtime_status = provider.discovery_runtime_status(candidate["candidate_id"]) if provider else "pending_activation"
+                candidate["runtime_status"] = runtime_status if candidate["approval"] or runtime_status in {"revoked", "reconciliation_pending"} else "pending_review"
+                candidate["runtime_info"] = provider.discovery_runtime_info(candidate["candidate_id"]) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
+            present = {(c["provider_id"], c["candidate_id"]) for c in candidates}
+            for (provider_id, candidate_id), approval in approvals.items():
+                if (provider_id, candidate_id) not in present:
+                    candidates.append({"provider_id": provider_id, "candidate_id": candidate_id,
+                        "config_topic": approval["config_topic"], "component_id": approval["component_id"],
+                        "revision": approval["revision"], "metadata": {"name": approval["display_name"]},
+                        "mapping": approval["mapping"], "diagnostic": "not_currently_discovered",
+                        "edit": None, "rejected": False, "approval": approval})
+                    provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id), None)
+                    candidates[-1]["runtime_status"] = provider.discovery_runtime_status(candidate_id) if provider else "pending_activation"
+                    candidates[-1]["runtime_info"] = provider.discovery_runtime_info(candidate_id) if provider else {"connection": "disconnected", "availability": "unknown", "freshness": "unknown"}
+        return candidates
+
+    def mqtt_explorer(self, request):
+        """Admin-only adapter calls this through the lifecycle channel, never MCP."""
+        from robot.hardware.mqtt_explorer import TopicExplorer, validate_filter
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.secrets import SecretsService
+        if self._lifecycle is None or not isinstance(request, dict):
+            raise ApplicationError("service_unavailable", "Topic Explorer is unavailable.", status=503)
+        action = request.get("action")
+        if action not in {"start", "stop", "status"}:
+            raise ApplicationError("invalid_request", "Invalid Topic Explorer operation.")
+        loop = self._runtime._loop
+        if loop is None or self._runtime._stopping or not self._runtime._started:
+            raise ApplicationError("service_unavailable", "PHOS runtime is unavailable.", status=503)
+        async def operation():
+            explorer = getattr(self._runtime, "_mqtt_explorer", None)
+            if explorer is None:
+                base_dir = self._lifecycle.path.parent
+                def provider_factory(settings):
+                    return MqttPhysicalProvider(self._core, settings,
+                        secrets_factory=lambda: (getattr(self._runtime, "_secrets_service", None) or SecretsService(base_dir / ".phos-secrets")),
+                        base_dir=base_dir)
+                explorer = TopicExplorer(self._core, provider_factory)
+                self._runtime._mqtt_explorer = explorer
+            if action == "stop":
+                return await explorer.stop()
+            if action == "status":
+                return explorer.status()
+            return await explorer.start(broker, request.get("filter"), request.get("confirm_broad") is True)
+        try:
+            if action == "start":
+                validate_filter(request.get("filter"), request.get("confirm_broad") is True)
+                document = self._lifecycle.config_repository.load().to_dict()
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == request.get("broker_id")), None)
+                if broker is None:
+                    raise ApplicationError("invalid_broker", "Choose a configured MQTT broker.")
+            return asyncio.run_coroutine_threadsafe(operation(), loop).result(timeout=8)
+        except ValueError as error:
+            raise ApplicationError("invalid_inspection", str(error)) from error
+
+    def mqtt_authorization_settings(self):
+        """Snapshot runtime-only invalidation fences, including failed writes."""
+        return [provider.configuration for provider in getattr(self._runtime, "_mqtt_providers", ())]
+
+    def configure_mqtt(self, request):
+        """Serialize broker saves/reviews in the parent, with optimistic revision."""
+        import hashlib
+        import json
+        from robot.mqtt_config import preserve_mqtt_authorization
+        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"mqtt", "revision"}:
+            raise ApplicationError("invalid_request", "MQTT configuration and revision are required.")
+        # Lifecycle dispatch already takes this lock; direct service callers use
+        # the same order. Discovery review never waits for the lifecycle lock.
+        with self._lifecycle._lock, self._mqtt_review_lock:
+            previous = self._lifecycle.config_repository.load().to_dict()
+            revision = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+            if request["revision"] != revision:
+                raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+            document = dict(previous, mqtt=request["mqtt"])
+            try:
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                document["mqtt"] = preserve_mqtt_authorization(previous["mqtt"], candidate.to_dict()["mqtt"],
+                    runtime=self.mqtt_authorization_settings())
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                result = self._lifecycle.apply_mqtt_settings(candidate)
+            except ConfigurationError as error:
+                raise ApplicationError("invalid_configuration", "MQTT configuration is invalid.") from error
+            except OSError as error:
+                raise ApplicationError("persistence_failed", "MQTT configuration could not be saved.", status=503) from error
+            return {"saved": result.get("saved", False), "applied": result.get("ok", False),
+                    "error": result.get("error"), "errors": result.get("errors", {})}
+
+    def esphome_devices(self):
+        desired = self._lifecycle.config_repository.load().to_dict()["esphome"] if self._lifecycle else {"enabled": False, "devices": []}
+        providers = {item.provider_id: item for item in getattr(self._runtime, "_esphome_providers", ())}
+        # Use the same filtered projection exposed as physical context.  It is
+        # the authorization and lifecycle fence for accepted observations; the
+        # administrator inventory must not read provider callbacks directly.
+        observations = self._external_observations.document(
+            self._external_source_state_reader(desired.get("devices", ()), esphome_enabled=desired.get("enabled", False)))
+        devices = []
+        for item in desired["devices"]:
+            provider = providers.get(item["id"])
+            mappings = []
+            for mapping in item["mappings"]:
+                entry = {key: mapping[key] for key in ("id", "entity_key", "entity_type", "display_name", "quantity", "unit", "enabled", "stale_after_seconds")}
+                pending = (item["id"], mapping["id"]) in self._esphome_pending_authorization
+                expected_type = "BinarySensor" if mapping["entity_type"] == "binary_sensor" else "Sensor"
+                inventory = provider.inventory() if provider and not provider.retired else ()
+                entry["authorization"] = ("pending_reconciliation" if pending else "authorized" if mapping["enabled"] else "unauthorized")
+                entry["authorization_eligible"] = bool(item["enabled"] and provider and not provider.retired
+                                                        and (provider.diagnostics() or {}).get("connection") == "connected"
+                                                        and any(entity.get("key") == mapping["entity_key"]
+                                                                and entity.get("entity_type") == expected_type for entity in inventory))
+                prefix = f"{item['id']}/{mapping['id']}/"
+                observation = next((candidate for candidate in observations
+                                    if candidate.get("provider", {}).get("id") == item["id"]
+                                    and candidate.get("source_id", "").startswith(prefix)
+                                    and candidate.get("entity_id") == str(mapping["entity_key"])), None)
+                if observation is not None:
+                    # Keep this administrative read model small and detached.
+                    # The context projection has already hidden stale or
+                    # unavailable values and excluded unauthorized sources.
+                    entry["observation"] = {key: observation.get(key) for key in
+                                            ("value", "unit", "status", "available", "fresh",
+                                             "age_seconds", "received_at", "authorization")}
+                mappings.append(entry)
+            devices.append({"id": item["id"], "display_name": item["display_name"], "zone": item.get("zone"), "enabled": item["enabled"],
+                            "host": item["host"], "port": item["port"], "encryption_key_ref": item["encryption_key_ref"],
+                            "configured": True, "applied": bool(provider and not provider.retired),
+                            "diagnostics": provider.diagnostics() if provider and not provider.retired else None,
+                            "inventory": provider.inventory() if provider and not provider.retired else [],
+                            "mappings": mappings})
+        return {"enabled": desired["enabled"], "devices": devices}
+
+    def esphome_mapping_options(self):
+        """Detached options supported by the canonical ESPHome validator."""
+        from robot.esphome_config import _BINARY
+        from robot.physical import MEASUREMENT_UNITS
+        return {"numeric": {quantity: unit for quantity, unit in MEASUREMENT_UNITS.items()},
+                "binary": {quantity: sorted(values) for quantity, values in _BINARY.items()}}
+
+    def configure_esphome(self, request):
+        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"esphome", "revision"}:
+            raise ApplicationError("invalid_request", "ESPHome configuration and revision are required.")
+        import hashlib, json
+        with self._lifecycle._lock:
+            previous = self._lifecycle.config_repository.load().to_dict()
+            revision = hashlib.sha256(json.dumps(previous, sort_keys=True).encode()).hexdigest()
+            if request["revision"] != revision:
+                raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+            try:
+                candidate = RuntimeConfig.from_dict(dict(previous, esphome=request["esphome"]), base_dir=self._lifecycle.path.parent)
+                self._lifecycle.config_repository.save(candidate)
+                result = self._runtime.apply_esphome(candidate)
+                if not result.get("ok"):
+                    raise ApplicationError("runtime_application_failed", "ESPHome providers could not be applied.", result.get("errors", {}), 503)
+                self._lifecycle.active["esphome"] = result["active"]
+            except ConfigurationError as error:
+                raise ApplicationError("invalid_configuration", "ESPHome configuration is invalid.") from error
+            except OSError as error:
+                raise ApplicationError("persistence_failed", "ESPHome configuration could not be saved.", status=503) from error
+            return {"saved": True, "applied": True, "active": result["active"]}
+
+    def esphome_mapping_action(self, request):
+        if not isinstance(request, dict) or not {"provider_id", "mapping_id", "action", "revision"} <= set(request):
+            raise ApplicationError("invalid_request", "ESPHome mapping request is invalid.")
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None:
+            raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        mapping = next((item for item in device["mappings"] if item["id"] == request["mapping_id"]), None)
+        action = request["action"]
+        if action in {"approve", "reapprove", "enable"} and mapping is not None:
+            provider = next((item for item in getattr(self._runtime, "_esphome_providers", ())
+                             if item.provider_id == request["provider_id"] and not item.retired), None)
+            expected_type = "BinarySensor" if mapping["entity_type"] == "binary_sensor" else "Sensor"
+            inventory = provider.inventory() if provider is not None else ()
+            if (not device["enabled"] or provider is None or provider.diagnostics().get("connection") != "connected"
+                    or not any(item.get("key") == mapping["entity_key"] and item.get("entity_type") == expected_type
+                               for item in inventory)):
+                raise ApplicationError("authorization_ineligible", "ESPHome entity is not available in the authenticated inventory.", status=409)
+        if action == "remove" and mapping is not None: device["mappings"].remove(mapping)
+        elif action in {"approve", "reapprove", "enable", "revoke", "disable"} and mapping is not None: mapping["enabled"] = action in {"approve", "reapprove", "enable"}
+        elif action == "create" and isinstance(request.get("mapping"), dict): device["mappings"].append(request["mapping"])
+        elif action == "edit" and mapping is not None and isinstance(request.get("mapping"), dict):
+            updated = request["mapping"]
+            # Form fields are read-only presentation hints, not an authority
+            # boundary.  A mapping remains bound to its original entity and
+            # type; changing either requires a distinct mapping review.
+            if (updated.get("id") != mapping["id"] or updated.get("entity_key") != mapping["entity_key"]
+                    or updated.get("entity_type") != mapping["entity_type"]):
+                raise ApplicationError("invalid_mapping", "ESPHome mapping identity is immutable.")
+            mapping.clear(); mapping.update(updated); mapping["enabled"] = False
+        else: raise ApplicationError("invalid_mapping", "ESPHome mapping action is invalid.")
+        key = (request["provider_id"], request["mapping_id"])
+        try:
+            result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+            self._esphome_pending_authorization.discard(key)
+            return result
+        except ApplicationError:
+            # Persistence is intentionally fail-closed.  If runtime
+            # reconciliation did not confirm an authorization transition,
+            # require a later accepted callback rather than exposing a value
+            # retained under an older mapping generation.
+            self._external_observations.revoke_mapping(request["provider_id"], request["mapping_id"])
+            self._esphome_pending_authorization.add(key)
+            raise
+
+    def esphome_mapping_batch(self, request):
+        if not isinstance(request, dict) or set(request) != {"provider_id", "revision", "mappings"} or not isinstance(request["mappings"], list):
+            raise ApplicationError("invalid_request", "ESPHome mapping batch is invalid.")
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None: raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        existing = {item["id"]: item for item in device["mappings"]}; ids = set(); keys = set()
+        for item in request["mappings"]:
+            if not isinstance(item, dict) or item.get("id") in ids or item.get("entity_key") in keys: raise ApplicationError("invalid_mapping", "Selected mappings contain duplicate identities.")
+            ids.add(item.get("id")); keys.add(item.get("entity_key")); prior = existing.get(item.get("id"))
+            if prior and (item.get("entity_key") != prior["entity_key"] or item.get("entity_type") != prior["entity_type"]): raise ApplicationError("invalid_mapping", "ESPHome mapping identity is immutable.")
+            if not prior and any(old["entity_key"] == item.get("entity_key") for old in device["mappings"]): raise ApplicationError("invalid_mapping", "ESPHome entity already has a mapping.")
+        for item in request["mappings"]:
+            item = dict(item, enabled=False)
+            if item["id"] in existing: existing[item["id"]].clear(); existing[item["id"]].update(item)
+            else: device["mappings"].append(item)
+        result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+        return {"updated": len(request["mappings"]), **result}
+
+    def esphome_device_action(self, request):
+        if not isinstance(request, dict) or not {"provider_id", "action", "revision"} <= set(request):
+            raise ApplicationError("invalid_request", "ESPHome device action is invalid.")
+        if self._lifecycle is None:
+            raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        document = self._lifecycle.config_repository.load().to_dict()
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None:
+            raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        action = request["action"]
+        endpoint_changed = False
+        if action == "remove": document["esphome"]["devices"].remove(device)
+        elif action in {"enable", "disable"}:
+            device["enabled"] = action == "enable"
+            if action == "enable":
+                # Candidate onboarding deliberately leaves both gates off.
+                # Enabling this explicit device must also activate the parent
+                # ESPHome block so runtime reconciliation can create it.
+                document["esphome"]["enabled"] = True
+        elif action == "edit":
+            edit = request.get("device")
+            if not isinstance(edit, dict) or set(edit) not in ({"display_name", "host", "port"},
+                                                                 {"display_name", "host", "port", "zone"}):
+                raise ApplicationError("invalid_request", "ESPHome device edit is invalid.")
+            endpoint_changed = (device["host"], device["port"]) != (edit["host"], edit["port"])
+            device.update(edit)
+            if endpoint_changed:
+                for mapping in device["mappings"]: mapping["enabled"] = False
+        else: raise ApplicationError("invalid_action", "ESPHome device action is unsupported.")
+        result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+        return {"provider_id": request["provider_id"], "action": action,
+                "authorization_invalidated": action == "edit" and endpoint_changed, **result}
+
+    def esphome_credentials(self):
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else {"esphome": {"devices": []}}
+        from robot.secrets import SecretsService
+        secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
+        return [{"provider_id": item["id"], "secret_ref": item["encryption_key_ref"],
+                 "configured": secrets.has_secret(item["encryption_key_ref"])} for item in document["esphome"]["devices"]]
+
+    def set_esphome_credential(self, request):
+        if not isinstance(request, dict) or set(request) - {"provider_id", "value", "revision", "confirmed_scope"} or not {"provider_id", "value", "revision"} <= set(request):
+            raise ApplicationError("invalid_request", "ESPHome credential request is invalid.")
+        from robot.esphome_config import validate_encryption_key
+        from robot.secrets import SecretsService, SecretsError
+        try: validate_encryption_key(request["value"])
+        except ConfigurationError as error: raise ApplicationError("invalid_credential", "ESPHome encryption key is invalid.") from error
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None or request["revision"] != self._lifecycle.revision(document):
+            raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
+        affected = {item["id"] for item in document["esphome"]["devices"]
+                    if item["encryption_key_ref"] == device["encryption_key_ref"]}
+        import hashlib, json
+        scope = hashlib.sha256(json.dumps(sorted(affected) + [request["revision"]]).encode()).hexdigest()
+        if len(affected) > 1 and request.get("confirmed_scope") != scope:
+            raise ApplicationError("confirmation_required", "Review and confirm every device using this credential.", status=409)
+        try:
+            secrets.set_secret(device["encryption_key_ref"], request["value"])
+            result = self._runtime.refresh_esphome_credentials(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent), affected)
+        except (SecretsError, OSError) as error:
+            raise ApplicationError("credential_write_failed", "ESPHome credential could not be stored.", status=503) from error
+        except Exception as error:
+            raise ApplicationError("runtime_application_failed", "ESPHome credential was stored but could not be applied.", status=503) from error
+        if not result.get("ok"):
+            raise ApplicationError("runtime_application_failed", "ESPHome credential was stored but provider refresh failed.", result.get("errors", {}), 503)
+        return {"provider_id": device["id"], "secret_ref": device["encryption_key_ref"], "configured": True, "applied": True}
+
+    def esphome_credential_impact(self, provider_id):
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None: raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == provider_id), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        affected = [item for item in document["esphome"]["devices"] if item["encryption_key_ref"] == device["encryption_key_ref"]]
+        import hashlib, json
+        revision = self._lifecycle.revision(document)
+        return {"count": len(affected), "devices": [{"id": item["id"], "display_name": item["display_name"]} for item in affected],
+                "scope": hashlib.sha256(json.dumps(sorted(item["id"] for item in affected) + [revision]).encode()).hexdigest()}
+
+    def remove_esphome_credential(self, request):
+        if not isinstance(request, dict) or set(request) != {"provider_id", "revision"}:
+            raise ApplicationError("invalid_request", "ESPHome credential request is invalid.")
+        from robot.secrets import SecretsService
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None or request["revision"] != self._lifecycle.revision(document):
+            raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+        device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+        if device is None: raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+        ref = device["encryption_key_ref"]
+        if sum(item["encryption_key_ref"] == ref for item in document["esphome"]["devices"]) > 1:
+            raise ApplicationError("credential_in_use", "ESPHome credential is used by another configured device.", status=409)
+        secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
+        secrets.remove_secret(ref)
+        try:
+            self._runtime.refresh_esphome_credentials(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent), {device["id"]})
+        except Exception as error:
+            raise ApplicationError("runtime_application_failed", "ESPHome credential was removed and the provider was fenced; refresh requires retry.", status=503) from error
+        return {"provider_id": device["id"], "secret_ref": ref, "configured": False}
+
+    def esphome_candidates(self):
+        return {"session": self._esphome_mdns.status(), "candidates": self._esphome_candidates.list()}
+
+    def esphome_candidate_proposal(self, request):
+        if not isinstance(request, dict) or set(request) != {"candidate_id"}:
+            raise ApplicationError("invalid_request", "ESPHome candidate identifier is required.")
+        candidate = next((item for item in self._esphome_candidates.list()
+                          if item["candidate_id"] == request["candidate_id"]), None)
+        if candidate is None:
+            raise ApplicationError("candidate_not_found", "ESPHome candidate is no longer available.", status=404)
+        provider_id = "esphome-" + candidate["candidate_id"][:12]
+        display_name = candidate.get("display_name") or "ESPHome device"
+        return {"candidate_id": candidate["candidate_id"], "provenance": candidate["mechanism"],
+                "candidate_last_seen": candidate["last_seen"],
+                "advertised_identity": candidate.get("device_id"),
+                "device": {"id": provider_id, "display_name": display_name, "enabled": False,
+                           "host": candidate["host"], "port": candidate["port"],
+                           "encryption_key_ref": "esphome." + provider_id.replace("-", "_") + "_key",
+                           "timeout_seconds": 5, "retry_initial_seconds": 1, "retry_max_seconds": 30,
+                           "mappings": []}}
+
+    def _esphome_test_device(self, request):
+        if not isinstance(request, dict):
+            raise ApplicationError("invalid_request", "ESPHome connection test request is invalid.")
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        device = request.get("device")
+        key = request.get("encryption_key")
+        if isinstance(device, dict) and isinstance(device.get("zone"), str):
+            device = {**device, "zone": device["zone"].strip() or None}
+        if device is None and isinstance(request.get("provider_id"), str) and document is not None:
+            device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+            if device is not None:
+                from robot.secrets import SecretsService
+                secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
+                key = secrets.get_secret(device["encryption_key_ref"])
+        if not isinstance(device, dict) or not isinstance(key, str):
+            raise ApplicationError("invalid_request", "Endpoint and encryption key are required.")
+        try:
+            from robot.esphome_config import validate_encryption_key, validate_esphome_settings
+            validate_encryption_key(key)
+            validate_esphome_settings(True, [device])
+        except ConfigurationError as error:
+            raise ApplicationError("invalid_configuration", "ESPHome endpoint or encryption key is invalid.") from error
+        return device, key
+
+    def esphome_test_connection(self, request):
+        device, key = self._esphome_test_device(request)
+        from robot.hardware.esphome_provider import ESPHomeNativeAPIProvider
+        try:
+            # Administrative transport handlers are synchronous; serializing
+            # diagnostics bounds temporary encrypted client connections.
+            with self._esphome_diagnostic_lock:
+                result = asyncio.run(ESPHomeNativeAPIProvider.test_connection(
+                    device, key, client_factory=getattr(self._runtime, "_esphome_diagnostic_client_factory", None),
+                    timeout_seconds=request.get("timeout_seconds", 5)))
+        except ValueError as error:
+            raise ApplicationError("invalid_request", "ESPHome diagnostic timeout is invalid.") from error
+        identity = result.get("device", {}).get("mac_address") if result.get("ok") else None
+        advertised = request.get("advertised_identity")
+        result["identity"] = {"advertised": advertised if isinstance(advertised, str) else None,
+                              "authenticated": identity, "matches_advertised": None if not advertised or not identity else advertised == identity}
+        return result
+
+    def configure_esphome_candidate(self, request):
+        if not isinstance(request, dict) or not {"candidate_id", "candidate_last_seen", "device", "encryption_key", "revision"} <= set(request):
+            raise ApplicationError("invalid_request", "Candidate, device, encryption key and revision are required.")
+        candidate = next((item for item in self._esphome_candidates.list() if item["candidate_id"] == request["candidate_id"]), None)
+        if candidate is None:
+            raise ApplicationError("candidate_not_found", "ESPHome candidate is no longer available.", status=404)
+        if request["candidate_last_seen"] != candidate["last_seen"]:
+            raise ApplicationError("candidate_changed", "ESPHome candidate changed. Review it again before saving.", status=409)
+        device, key = self._esphome_test_device({"device": request["device"], "encryption_key": request["encryption_key"]})
+        document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
+        if document is None:
+            raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
+        if any(item["id"] == device["id"] for item in document["esphome"]["devices"]):
+            raise ApplicationError("duplicate_provider", "ESPHome provider identifier is already configured.", status=409)
+        from robot.secrets import SecretsService, SecretsError
+        secrets = getattr(self._runtime, "_secrets_service", None) or SecretsService(self._lifecycle.path.parent / ".phos-secrets")
+        try:
+            secrets.set_secret(device["encryption_key_ref"], key)
+            updated = dict(document["esphome"], devices=[*document["esphome"]["devices"], device])
+            result = self.configure_esphome({"esphome": updated, "revision": request["revision"]})
+        except (SecretsError, OSError) as error:
+            raise ApplicationError("credential_write_failed", "ESPHome credential could not be stored.", status=503) from error
+        except Exception:
+            # The new reference is dedicated to this device.  Best-effort cleanup
+            # avoids leaving a usable orphan secret after failed persistence.
+            # Never remove a credential already referenced by durable config.
+            persisted = False
+            try:
+                persisted = any(item["id"] == device["id"] for item in
+                                self._lifecycle.config_repository.load().to_dict()["esphome"]["devices"])
+            except Exception:
+                pass
+            if not persisted:
+                try: secrets.remove_secret(device["encryption_key_ref"])
+                except Exception: pass
+            raise
+        return {"candidate_id": candidate["candidate_id"], "provider_id": device["id"],
+                "configured": True, "enabled": device["enabled"], "mappings": [], **result}
+
+    def esphome_discovery_action(self, request):
+        if not isinstance(request, dict) or not isinstance(request.get("action"), str):
+            raise ApplicationError("invalid_request", "ESPHome discovery request is invalid.")
+        if request["action"] == "manual":
+            try: return self._esphome_candidates.manual({key: request.get(key) for key in ("host", "port", "display_name", "device_id")})
+            except ValueError as error: raise ApplicationError("invalid_candidate", "ESPHome device candidate is invalid.") from error
+        if request["action"] == "mqtt_announcement":
+            try: return self._esphome_candidates.mqtt(request.get("topic"), request.get("payload"), broker_id=request.get("broker_id"))
+            except ValueError as error: raise ApplicationError("invalid_announcement", "ESPHome announcement is unsupported or invalid.") from error
+        if request["action"] == "dismiss":
+            return {"dismissed": self._esphome_candidates.dismiss(request.get("candidate_id"))}
+        if request["action"] in {"mdns_start", "mdns_stop"}:
+            loop = getattr(self._runtime, "_loop", None)
+            if loop is None: raise ApplicationError("service_unavailable", "ESPHome discovery runtime is unavailable.", status=503)
+            timeout = request.get("timeout_seconds")
+            if timeout is not None and (type(timeout) not in (int, float) or not 0 < timeout <= 30):
+                raise ApplicationError("invalid_request", "ESPHome discovery timeout is invalid.")
+            operation = (self._esphome_mdns.start(timeout_seconds=timeout)
+                         if request["action"] == "mdns_start" else self._esphome_mdns.stop())
+            asyncio.run_coroutine_threadsafe(operation, loop)
+            return self._esphome_mdns.status()
+        if request["action"] == "mdns_status": return self._esphome_mdns.status()
+        raise ApplicationError("invalid_action", "ESPHome discovery action is unsupported.")
+
+    def ingest_esphome_mqtt_announcement(self, broker_id, topic, payload, retained=False):
+        if not isinstance(broker_id, str) or not isinstance(payload, bytes):
+            return None
+        try: return self._esphome_candidates.mqtt(topic, payload, broker_id=broker_id)
+        except ValueError: return None
+
+    def mqtt_test_connection(self, request):
+        from robot.hardware.mqtt_provider import MqttPhysicalProvider
+        from robot.secrets import SecretsService
+        try:
+            config = self._lifecycle.config_repository.load()
+            broker = next((b for b in config.to_dict()["mqtt"]["brokers"]
+                           if b["id"] == request.get("provider_id")), None)
+            if broker is None:
+                return {"status": "invalid_configuration"}
+            provider = MqttPhysicalProvider(
+                self._core, broker,
+                secrets_factory=lambda: (getattr(self._runtime, "_secrets_service", None) or SecretsService(
+                    self._lifecycle.config_repository.active_path.parent / ".phos-secrets")),
+                base_dir=self._lifecycle.config_repository.active_path.parent)
+            return asyncio.run(provider.test_connection())
+        except (ConfigurationError, OSError):
+            return {"status": "invalid_configuration"}
+
+    def mqtt_diagnostics(self):
+        """Expose provider-owned diagnostics through the application boundary."""
+        from robot.mqtt_config import mqtt_settings_equal
+        saved = self._lifecycle.config_repository.load().to_dict()["mqtt"] if self._lifecycle else {
+            "enabled": True, "brokers": [p.configuration for p in getattr(self._runtime, "_mqtt_providers", ())]}
+        providers = {p.provider_id: p for p in getattr(self._runtime, "_mqtt_providers", ())}
+        desired = {b["id"]: b for b in saved["brokers"]}
+        rows = []
+        for broker_id in sorted(set(providers) | set(desired)):
+            provider = providers.get(broker_id)
+            row = self._plain(provider.diagnostics()) if provider else {}
+            configured = provider is not None and not provider.retired and mqtt_settings_equal(provider.configuration, desired.get(broker_id))
+            errors = getattr(self._runtime, "_mqtt_errors", {})
+            if getattr(self._runtime, "_mqtt_applying", False):
+                state = "applying_configuration"
+            elif broker_id in errors or (saved["enabled"] and not configured):
+                state = "configuration_failed"
+            elif not saved["enabled"]:
+                state = "disabled"
+            elif row.get("last_error") in {"missing_dependency", "missing_credential"}:
+                state = "configuration_failed"
+            else:
+                state = row.get("connection", "disconnected")
+                if row.get("reconnection_attempts") and state in {"connecting", "disconnected"}:
+                    state = "reconnecting"
+            rows.append({**row, "provider_id": broker_id, "state": state,
+                         "configuration_applied": configured if saved["enabled"] else provider is None,
+                         "configuration_error": errors.get(broker_id)})
+        return rows
+
+    def mqtt_discovery_action(self, request):
+        """Review and persist MQTT discovery mappings; activation is separate."""
+        import copy
+        if self._lifecycle is None or not isinstance(request, dict):
+            raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
+        action, provider_id, candidate_id = (request.get(k) for k in ("action", "provider_id", "candidate_id"))
+        revision = request.get("revision")
+        if action not in {"edit", "approve", "reject", "revoke", "delete"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
+            raise ApplicationError("invalid_request", "Invalid discovery request.")
+        if action == "revoke":
+            with self._mqtt_review_lock:
+                document = self._lifecycle.config_repository.load().to_dict()
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                if broker is None:
+                    raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+                approvals = broker.get("discovery_approvals", [])
+                broker["discovery_approvals"] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                try:
+                    config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                    self._lifecycle.config_repository.save(config)
+                except (ConfigurationError, OSError) as error:
+                    raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
+            self._external_observations.revoke(provider_id, f"{provider_id}/discovery-{candidate_id}")
+            provider = next((p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id), None)
+            if provider is not None:
+                try:
+                    provider.revoke_discovery_runtime(candidate_id)
+                except Exception as error:
+                    raise ApplicationError("deactivation_pending", "Approval was removed; broker subscription reconciliation is pending. Check MQTT status and retry Apply MQTT.", status=503) from error
+            return {"status": "revoked", "activation": "inactive"}
+        providers = [p for p in getattr(self._runtime, "_mqtt_providers", ()) if p.provider_id == provider_id]
+        if not providers:
+            raise ApplicationError("provider_not_found", "MQTT provider is unavailable.", status=404)
+        provider = providers[0]
+        try:
+            with self._mqtt_review_lock:
+                if provider.retired or provider not in self._runtime._mqtt_providers:
+                    raise ApplicationError("stale_review", "Broker changed. Reload discovery before reviewing.", status=409)
+                if action == "approve" and (provider.requires_review_token or request.get("provider_token")):
+                    if request.get("provider_token") != provider.review_token:
+                        raise ApplicationError("stale_review", "Broker changed. Reload discovery before approving.", status=409)
+                if action == "reject":
+                    provider.reject_discovery_candidate(candidate_id, revision)
+                    return {"status": "rejected"}
+                if action == "delete":
+                    provider.delete_discovery_candidate(candidate_id, revision)
+                    return {"status": "deleted", "activation": "inactive"}
+                if action == "edit":
+                    edit = request.get("edit")
+                    if not isinstance(edit, dict) or set(edit) != {"mapping", "display_name"} or not isinstance(edit["mapping"], dict):
+                        raise ApplicationError("invalid_mapping", "A complete MQTT mapping and display name are required.")
+                    self._validate_discovery_mapping(provider_id, edit["mapping"], candidate_id)
+                    if edit["display_name"] is not None and (not isinstance(edit["display_name"], str) or not 1 <= len(edit["display_name"]) <= 128 or any(ord(c) < 32 for c in edit["display_name"])):
+                        raise ApplicationError("invalid_mapping", "Invalid display name.")
+                    provider.edit_discovery_candidate(candidate_id, revision, copy.deepcopy(edit))
+                    return {"status": "edited"}
+
+                def persist(candidate, edit):
+                    document = self._lifecycle.config_repository.load().to_dict()
+                    broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                    if broker is None:
+                        raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+                    approvals = broker.setdefault("discovery_approvals", [])
+                    previous = next((a for a in approvals if a["candidate_id"] == candidate_id), None)
+                    if action == "revoke":
+                        approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                    else:
+                        if candidate["mapping"] is None and edit is None:
+                            raise ApplicationError("unsupported_candidate", "This candidate cannot be approved.")
+                        mapping = copy.deepcopy(edit["mapping"] if edit else candidate["mapping"])
+                        if request.get("mapping") != mapping:
+                            raise ApplicationError("stale_review", "Review the current proposed mapping before approval.", status=409)
+                        if mapping.get("id") != "discovery-" + candidate_id:
+                            raise ApplicationError("invalid_mapping", "The source identity must remain stable.")
+                        name = edit["display_name"] if edit else candidate["metadata"].get("name")
+                        approval = {"candidate_id": candidate_id, "revision": revision, "config_topic": candidate["config_topic"], "component_id": candidate["component_id"], "display_name": name, "mapping": mapping}
+                        for existing in broker["sources"]:
+                            if existing.get("id") == mapping.get("id") or (existing.get("topic"), existing.get("quantity"), existing.get("field")) == (mapping.get("topic"), mapping.get("quantity"), mapping.get("field")):
+                                raise ApplicationError("mapping_conflict", "A manual mapping already uses this source.", status=409)
+                        if previous == approval:
+                            state = provider.discovery_runtime_status(candidate_id)
+                            return {"status": "approved", "activation": "active" if state == "active" else "pending",
+                                    "_approval": approval}
+                        approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
+                        approvals.append(approval)
+                    try:
+                        config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                        self._lifecycle.config_repository.save(config)
+                    except (ConfigurationError, OSError) as error:
+                        raise ApplicationError("invalid_configuration", "Discovery configuration could not be saved.") from error
+                    return {"status": "revoked" if action == "revoke" else "approved", "activation": "pending" if action == "approve" else "inactive", "_changed": True, "_approval": approval if action == "approve" else None}
+                result = provider.review_discovery_candidate(candidate_id, revision, persist)
+            changed = result.pop("_changed", False)
+            approval = result.pop("_approval", None)
+            if result.get("status") == "approved" and approval is not None:
+                try:
+                    runtime_status = provider.activate_discovery_runtime(approval)
+                    result["activation"] = "active" if runtime_status == "active" else "pending"
+                except Exception as error:
+                    if changed:
+                        raise ApplicationError("activation_pending", "Approval was saved but runtime activation is pending.", status=503) from error
+            return result
+        except ValueError as error:
+            if str(error) in {"stale_revision", "candidate_not_found"}:
+                raise ApplicationError(str(error), "Candidate changed or is unavailable.", status=409) from error
+            if str(error) == "candidate_approved":
+                raise ApplicationError("candidate_approved", "Revoke approval before deleting this candidate.", status=409) from error
+            raise
+
+    def _validate_discovery_mapping(self, provider_id, mapping, candidate_id):
+        document = self._lifecycle.config_repository.load().to_dict()
+        broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+        if broker is None:
+            raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
+        broker["discovery_approvals"] = [a for a in broker.get("discovery_approvals", []) if a["candidate_id"] != candidate_id]
+        broker["sources"].append(mapping)
+        try:
+            RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+        except ConfigurationError as error:
+            raise ApplicationError("invalid_mapping", "The MQTT mapping is invalid.") from error
     def __init__(self, runtime, *, lifecycle=None, clock=time.monotonic):
         self._runtime = runtime
         self._core = runtime.core
@@ -320,6 +1005,8 @@ class PhosApplicationService:
         self._mcp_manager = None
         self._admin_recovery = RecoveryState(clock=clock)
         self._physical_context = SemanticPhysicalContextService()
+        self._external_observations = ExternalPhysicalObservationService(clock=clock)
+        self._esphome_pending_authorization: set[tuple[str, str]] = set()
         self._semantic_events = SemanticEventPublisher()
         history = getattr(runtime, "_temporal_history", None)
         if history is None:
@@ -333,7 +1020,14 @@ class PhosApplicationService:
         self._last: dict[str, object] = {}
         self._semantic_availability = self._semantic_health = None
         self._lock = RLock()
+        self._mqtt_review_lock = RLock()
+        self._esphome_diagnostic_lock = RLock()
+        from robot.esphome_discovery import CandidateRegistry
+        self._esphome_candidates = CandidateRegistry(clock=clock)
+        from robot.esphome_mdns import MdnsDiscovery
+        self._esphome_mdns = MdnsDiscovery(self._esphome_candidates)
         self._unsubscribers = [
+            self._core.events.subscribe(PHYSICAL_OBSERVATION, self._on_physical_observation),
             self._core.events.subscribe(STATE_CHANGED, lambda event: self._emit("robot_state_changed", event.data)),
             self._core.events.subscribe(STATE_CHANGED, self._on_robot_state_changed),
             self._core.events.subscribe(PRESENCE_CHANGED, lambda event: self._emit("presence_changed", event.data)),
@@ -369,9 +1063,25 @@ class PhosApplicationService:
             register_started(self._establish_semantic_system_baseline)
 
     def close(self):
+        # The application service owns this optional network session.  On the
+        # runtime loop, stop it gracefully so its finalizer releases Zeroconf.
+        task = self._esphome_mdns._task
+        if task is not None and not task.done():
+            try:
+                if asyncio.get_running_loop() is task.get_loop():
+                    asyncio.create_task(self._esphome_mdns.stop())
+                else:
+                    task.cancel()
+            except RuntimeError:
+                task.cancel()
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers = []
+
+    async def aclose(self):
+        """Close application-owned asynchronous resources during runtime shutdown."""
+        await self._esphome_mdns.stop()
+        self.close()
 
     def attach_lifecycle(self, lifecycle) -> None:
         """Attach the one lifecycle owner after runtime composition.
@@ -391,7 +1101,12 @@ class PhosApplicationService:
 
     def get_physical_assessment(self) -> dict:
         """Read-only temporal evidence assessment; does not poll or retain data."""
-        return self._physical_assessment.assess(self.sensors())
+        assessment = self._physical_assessment.assess(self.sensors())
+        assessment["external_observations"] = {
+            "sources": self._external_observations.document(self._external_source_state_reader()),
+            "evidence_limitations": "Current external observations are distinct sources, not retained history or independent physical evidence.",
+        }
+        return assessment
 
     def subscribe(self, listener: Callable[[dict], None]) -> Callable[[], None]:
         with self._lock:
@@ -591,9 +1306,64 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
+        external = self._external_observations.document(self._external_source_state_reader())
+        logger.debug("PHOS MCP physical context external_observations=%d", len(external))
         return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
                                             presence=self.presence(), attention=self.attention(),
-                                            observed_expression=self.observed_expression()).document()
+                                            observed_expression=self.observed_expression(),
+                                            external_observations=external).document()
+
+    def _on_physical_observation(self, event: Event) -> None:
+        observation = event.data.get("observation")
+        if not isinstance(observation, PhysicalObservation):
+            return
+        # Native snapshots remain their established context fields.
+        if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
+            logger.debug("PHOS external observation event provider=%s source=%s status=%s",
+                         observation.provider_id, observation.source_id, observation.status.value)
+            self._external_observations.accept(observation)
+
+    def _external_source_state_reader(self, esphome_devices=None, *, esphome_enabled=None):
+        """Snapshot persisted ESPHome authorization and zones once per read."""
+        persisted_fence_available = self._lifecycle is not None
+        if esphome_devices is None:
+            try:
+                if self._lifecycle is not None:
+                    desired = self._lifecycle.config_repository.load().to_dict()["esphome"]
+                    esphome_devices, esphome_enabled = desired.get("devices", ()), desired.get("enabled", False)
+                else:
+                    esphome_devices, esphome_enabled = (), False
+            except Exception:
+                esphome_devices, esphome_enabled = (), False
+        configured = {item["id"]: item for item in esphome_devices
+                      if isinstance(item, dict) and isinstance(item.get("id"), str)}
+
+        def resolve(observation: PhysicalObservation) -> dict | None:
+            device = None
+            if persisted_fence_available and observation.provider_id.startswith("esphome-"):
+                device = configured.get(observation.provider_id)
+                # Durable configuration and the active provider must both
+                # authorize a source before the projection can expose it.
+                if not esphome_enabled or device is None or not device.get("enabled"):
+                    return None
+                parts = observation.source_id.removeprefix(observation.provider_id + "/").split("/")
+                if len(parts) != 2:
+                    return None
+                mapping_id = parts[0]
+                mapping = next((item for item in device.get("mappings", ()) if item.get("id") == mapping_id), None)
+                if (mapping is None or not mapping.get("enabled")
+                        or (observation.provider_id, mapping_id) in self._esphome_pending_authorization):
+                    return None
+            for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
+                             *getattr(self._runtime, "_esphome_providers", ())):
+                if provider.provider_id == observation.provider_id:
+                    state = provider.external_observation_state(observation.source_id)
+                    if state is not None and device is not None:
+                        state = {**state, "zone": device.get("zone"), "device_name": device.get("display_name")}
+                    return state
+            return None
+
+        return resolve
 
     def touch(self) -> dict:
         reader = getattr(self._runtime, "touch_status", None)
@@ -1479,16 +2249,25 @@ class PhosApplicationService:
             raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
         if not isinstance(patch, dict):
             raise ApplicationError("invalid_configuration", "Configuration update must be a JSON object.")
-        document = self._lifecycle.config_repository.load().to_dict()
-        _merge(document, patch)
-        try:
-            self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
-        except (ConfigurationError, OSError) as error:
-            raise ApplicationError("invalid_configuration", "Configuration update was rejected.", {"reason": str(error)}) from error
-        result = self._lifecycle.execute("reload")
-        if not result.get("ok"):
-            raise ApplicationError("runtime_unavailable", result.get("error", "Configuration was saved but could not be applied."), status=503)
-        return {"saved": document, "applied": result.get("applied", []), "pending": result.get("restart_required", [])}
+        with self._lifecycle._lock, self._mqtt_review_lock:
+            document = self._lifecycle.config_repository.load().to_dict()
+            from copy import deepcopy
+            previous_mqtt = deepcopy(document["mqtt"])
+            _merge(document, patch)
+            try:
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                if "mqtt" in patch:
+                    from robot.mqtt_config import preserve_mqtt_authorization
+                    document["mqtt"] = preserve_mqtt_authorization(previous_mqtt, document["mqtt"],
+                        runtime=self.mqtt_authorization_settings())
+                    candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                self._lifecycle.config_repository.save(candidate)
+            except (ConfigurationError, OSError) as error:
+                raise ApplicationError("invalid_configuration", "Configuration update was rejected.", {"reason": str(error)}) from error
+            result = self._lifecycle.execute("reload")
+            if not result.get("ok"):
+                raise ApplicationError("runtime_unavailable", result.get("error", "Configuration was saved but could not be applied."), status=503)
+            return {"saved": document, "applied": result.get("applied", []), "pending": result.get("restart_required", [])}
 
     def configure_runtime(self, candidate: RuntimeConfig) -> dict:
         """Apply Runtime-page changes through the lifecycle reconfiguration boundary."""

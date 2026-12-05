@@ -1,5 +1,19 @@
 # PHOS Architecture
 
+For the documentation-only audit and proposed source-aware evolution, see
+[Physical intelligence vision and architecture audit](architecture/physical-intelligence-vision.md).
+Its spatial and fusion designs remain proposals. The optional
+[MQTT observation provider](mqtt.md) and explicitly configured,
+[ESPHome Native API integration](esphome-native-api.md) are implemented with
+source isolation.
+
+The [physical provider interface](architecture/physical-provider-interface.md)
+records the implemented native-provider foundation: provider lifecycle uses the
+existing Core behavior registry and awaited observations use the existing event
+bus. ESPHome Native API observations are now mapped and authorized through the
+same physical-context projection; distributed history, source fusion and
+spatial public views remain deferred.
+
 ## High-level model
 
 ### Repository ownership

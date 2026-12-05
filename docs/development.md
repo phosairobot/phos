@@ -293,9 +293,13 @@ Provider credentials use the separate `SecretsService` encrypted store instead:
 they are not configuration values and are accessed by runtime code only. The web
 adapter has a deliberately write-only facade that can report whether a known slot
 is configured, replace it, or remove it; it cannot retrieve the value.
-Save does not apply settings. The lifecycle service can reload logging level,
+General configuration Save does not apply settings. The dedicated MQTT page
+validates/persists and reconciles broker changes live through the application
+and lifecycle services; see [MQTT broker administration](mqtt.md#broker-administration).
+The lifecycle service can reload logging level,
 `display.iris_color`, `display.eye_shape`, and all `vision.camera_preview` fields through runtime and
-display boundaries; other persisted changes require restart. Preview reload
+display boundaries; MQTT also uses its registered runtime applier on Reload.
+Other persisted changes require restart. Preview reload
 waits for runtime acceptance and preserves config-relative paths. The IPC client
 bounds its response wait to five seconds; a slow native camera start can finish
 after that timeout, so an unavailable response explicitly reports uncertainty

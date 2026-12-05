@@ -1,0 +1,41 @@
+<p>MQTT broker changes apply dynamically. Only affected broker connections are replaced. Security boundary changes require discovery reapproval. Required fields are marked *.</p>
+<p>Test Connection uses saved settings and a temporary diagnostic client identifier. It does not verify sensor availability.</p>
+<p role="status" data-mqtt-apply-status hidden></p>
+<form method="post" data-mqtt-configuration>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}">
+<label><input type="checkbox" name="enabled" {{ 'checked' if document.mqtt.enabled else '' }}> Enable MQTT</label>
+<button name="action" value="toggle">Save &amp; Apply MQTT enablement</button><button name="action" value="retry">Apply MQTT / Retry</button>
+</form>
+{% for broker in document.mqtt.brokers + [mqtt_new_broker] %}
+{% set adding = loop.last %}
+{% set original_id = broker.id %}
+{% set broker = mqtt_broker_view(broker, submitted) %}
+<details class="mqtt-broker" {{ 'open' if adding else '' }}><summary>{{ 'Add broker' if adding else broker.id ~ ' — ' ~ broker.host ~ ':' ~ broker.port }}</summary>
+<form method="post" class="mqtt-broker-form" data-mqtt-configuration>
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="original_id" value="{{ original_id }}">
+<div class="fields">
+{% for key, label in [('id','Broker identifier'),('host','Hostname or IP address'),('client_id','Client identifier')] %}
+<label>{{ label }} * <input name="{{ key }}" value="{{ broker[key] }}" required maxlength="{{ 253 if key == 'host' else 64 if key == 'id' else 128 }}"></label>
+{% endfor %}
+<label>Port * <input type="number" name="port" value="{{ broker.port }}" min="1" max="65535" step="1" required></label>
+<label>Username <input name="username" autocomplete="off" value="" placeholder="Leave blank to keep existing credential"></label>
+<label>Password <input type="password" name="password" autocomplete="new-password" value="" placeholder="Leave blank to keep existing credential"></label>
+<label><input type="checkbox" name="discovery_enabled" {{ 'checked' if broker.get('discovery', {}).get('enabled', false) else '' }}> Enable discovery</label>
+<label>Discovery prefix * <input name="discovery_prefix" value="{{ broker.get('discovery', {}).get('prefix', 'homeassistant') }}" required></label>
+</div>
+<details><summary>Advanced Settings</summary><div class="fields">
+{% for key, label in [('username_ref','Username secret reference'),('password_ref','Password secret reference')] %}
+<label>{{ label }} <input name="{{ key }}" value="{{ broker[key] or '' }}" maxlength="128"><small>Optional logical reference; clear to detach. Stored credentials are never displayed.</small></label>
+{% endfor %}
+<label><input type="checkbox" name="tls_enabled" {{ 'checked' if broker.tls.enabled else '' }}> Enable TLS verification</label>
+<label>TLS CA file <input name="ca_file" value="{{ broker.tls.ca_file or '' }}"><small>Optional configuration-relative path. Requires TLS.</small></label>
+<label>MQTT protocol <select name="protocol">{% for version in ['3.1.1','5'] %}<option value="{{ version }}" {{ 'selected' if broker.protocol == version else '' }}>{{ version }}</option>{% endfor %}</select></label>
+{% for key, label, minimum, maximum, step, fallback in [('keepalive','Keepalive (seconds)',1,3600,1,60),('timeout_seconds','Connection timeout (seconds)',0.1,3600,'any',10),('qos','QoS',0,2,1,1),('retry_initial_seconds','Initial reconnect delay (seconds)',0.1,3600,'any',1),('retry_max_seconds','Maximum reconnect delay (seconds)',0.1,3600,'any',60),('max_clock_skew_seconds','Maximum clock skew (seconds)',0,86400,'any',300)] %}
+<label>{{ label }} <input type="number" name="{{ key }}" value="{{ broker.get(key, fallback) }}" min="{{ minimum }}" max="{{ maximum }}" step="{{ step }}" required></label>
+{% endfor %}
+<label>Trusted clock domains <input name="trusted_clock_domains" value="{{ broker.get('trusted_clock_domains', []) | join(', ') }}"><small>Comma-separated domain names.</small></label>
+</div></details>
+<p>{{ broker.sources | length }} manual mapping(s); {{ broker.get('discovery_approvals', []) | length }} discovery approval(s). Existing mappings and approvals are preserved when saving.</p>
+<div class="mqtt-actions"><button name="action" value="save">{{ 'Add broker' if adding else 'Save broker' }}</button>{% if not adding %}<button name="action" value="remove" formnovalidate>Remove broker</button><button name="action" value="test" formnovalidate>Test Connection</button>{% endif %}</div>
+</form></details>
+{% endfor %}

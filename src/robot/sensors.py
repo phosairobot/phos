@@ -499,7 +499,7 @@ class AirQualitySensorService(_SensorService):
                 # A transition to normal does not revive values observed
                 # before that status.  Await fresh gas telemetry; duplicate
                 # normal reports keep an already available service stable.
-                if previous_validity != 0:
+                if previous_validity != 0 or self._normal_since is None:
                     self._normal_since = self._status_time
                     self._status, self._error = "starting", "Awaiting fresh ENS160 telemetry after normal status"
             else:

@@ -143,6 +143,17 @@ def _keys(value, expected, location):
         raise ConfigurationError(f"{location}: unknown fields: {', '.join(sorted(unknown))}; secrets are not supported")
 
 
+def _normalize_esphome_zones(document: dict) -> None:
+    """Apply the optional physical-zone migration and canonical empty value."""
+    esphome = document.get("esphome") if isinstance(document, dict) else None
+    devices = esphome.get("devices") if isinstance(esphome, dict) else None
+    if isinstance(devices, (list, tuple)):
+        for device in devices:
+            if isinstance(device, dict):
+                zone = device.get("zone")
+                device["zone"] = (zone.strip() or None) if isinstance(zone, str) else zone
+
+
 def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
     """Read a YAML configuration document and apply explicit schema evolution."""
     try:
@@ -159,6 +170,7 @@ def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
             document.setdefault("object_awareness", {"enabled": False, "model_path": None,
                                                        "confidence": .35, "max_detections": 5,
                                                        "timeout_seconds": 2.0})
+            _normalize_esphome_zones(document)
         # Explicit schema evolution only: no general missing-key permissiveness.
         if path != DEFAULT_CONFIG_PATH.resolve():
             evolving_sections = ("presence", "attention", "expression_reactions", "startup", "touch", "voice", "tts")
@@ -308,6 +320,8 @@ class CloudExpressionConfig:
 # The section structure maps to the existing typed RuntimeConfig surface. Values
 # Values live only in phos.yaml; this mapping is schema, not a second set of defaults.
 _SCHEMA = {
+    "mqtt": {"enabled": "mqtt_enabled", "brokers": "mqtt_brokers"},
+    "esphome": {"enabled": "esphome_enabled", "devices": "esphome_devices"},
     "web": {"enabled": "web_enabled", "host": "web_host", "port": "web_port"},
     "mcp": {"enabled": "mcp_enabled", "host": "mcp_host", "port": "mcp_port", "path": "mcp_path",
             "authentication": {"mode": "mcp_authentication_mode", "anonymous_permission_profile": "mcp_anonymous_permission_profile"}},
@@ -413,7 +427,7 @@ _SCHEMA = {
 _PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error"}
 _TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
-                 "interaction_supported_languages"}
+                 "interaction_supported_languages", "mqtt_brokers", "esphome_devices"}
 
 
 def _decode(document, schema=_SCHEMA, location="config"):
@@ -475,6 +489,10 @@ class RuntimeConfig:
     """
 
     environmental_type: str
+    mqtt_enabled: bool
+    mqtt_brokers: tuple
+    esphome_enabled: bool
+    esphome_devices: tuple
     environmental_provider: str
     presence_led_reactions_enabled: bool
     presence_led_entered_duration_ms: int
@@ -718,6 +736,8 @@ class RuntimeConfig:
                 overrides[name] = Path(overrides[name]).resolve()
         repository = ConfigRepository()
         document = repository.document()
+        document.setdefault("mqtt", {"enabled": False, "brokers": []})
+        document.setdefault("esphome", {"enabled": False, "devices": []})
         appearance = document.setdefault("appearance", {"config_file": None})
         if isinstance(appearance, dict):
             appearance.setdefault("presentation_owner", {"agent_id": None}); appearance.setdefault("mode", "global")
@@ -759,6 +779,7 @@ class RuntimeConfig:
         # Step 4C adds an opt-in execution gate.  Older complete documents
         # remain observational rather than being rejected or implicitly enabled.
         document = copy.deepcopy(document)
+        _normalize_esphome_zones(document)
         interaction = document.get("interaction") if isinstance(document, dict) else None
         if isinstance(interaction, dict):
             interaction.setdefault("execution_enabled", False)
@@ -780,6 +801,12 @@ class RuntimeConfig:
                 display["state_effects"].pop("smooth_transitions", None)
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
+            document.setdefault("mqtt", {"enabled": False, "brokers": []})
+            if isinstance(document.get("mqtt"), dict):
+                for broker in document["mqtt"].get("brokers", ()):
+                    if isinstance(broker, dict) and isinstance(broker.get("discovery"), dict):
+                        broker["discovery"].setdefault("esphome_announcements", False)
+            document.setdefault("esphome", {"enabled": False, "devices": []})
             appearance = document.setdefault("appearance", {"config_file": None})
             if isinstance(appearance, dict):
                 appearance.setdefault("presentation_owner", {"agent_id": None}); appearance.setdefault("mode", "global")
@@ -832,7 +859,7 @@ class RuntimeConfig:
                     elif isinstance(value, Path):
                         value = str(value)
                     elif isinstance(value, tuple):
-                        value = list(value)
+                        value = copy.deepcopy(list(value))
                     result[key] = value
             return result
         return encode(_SCHEMA)
@@ -847,6 +874,10 @@ class RuntimeConfig:
             value = self.resolve_path(getattr(self, name))
             if value is not None:
                 section[key] = os.path.relpath(value, path.parent)
+        for broker in document["mqtt"]["brokers"]:
+            ca_file = broker["tls"]["ca_file"]
+            if ca_file is not None:
+                broker["tls"]["ca_file"] = os.path.relpath(self.resolve_path(Path(ca_file)), path.parent)
         validated = self.from_dict(document, base_dir=path.parent)
         return validated.to_dict()
 
@@ -872,6 +903,10 @@ class RuntimeConfig:
         return self.face_tracking_enabled or self.expression_enabled or self.camera_preview_enabled
 
     def validate(self) -> None:
+        from robot.mqtt_config import validate_mqtt_settings
+        from robot.esphome_config import validate_esphome_settings
+        validate_mqtt_settings(self.mqtt_enabled, self.mqtt_brokers)
+        validate_esphome_settings(self.esphome_enabled, self.esphome_devices)
         def number(name, *, minimum=0, inclusive=False, maximum=None, integer=False):
             value = getattr(self, name)
             if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)

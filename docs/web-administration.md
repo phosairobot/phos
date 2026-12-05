@@ -1,5 +1,55 @@
 # PHOS web administration user manual
 
+## Navigation
+
+The sidebar groups the current administration surfaces as Dashboard, Status,
+Sensors, Controls, Appearance, Connectivity, Settings, and Agents. Connectivity
+contains Native Controller, MQTT, MQTT Discovery (which also contains Topic
+Explorer), and ESPHome. ESPHome provides manual encrypted device onboarding,
+device status and connection testing, entity mapping, and separate per-mapping
+authorization. Settings contains General/Network and the focused runtime/advanced
+settings pages exposed by the current build. Navigation is role-independent;
+individual operations remain protected by the administrator session and CSRF
+checks.
+
+For MQTT, use **Connectivity → MQTT** to configure brokers, test the saved
+connection, and apply live changes. Use **Connectivity → MQTT Discovery** to
+review candidates and run the isolated Topic Explorer. Detailed mapping,
+approval, lifecycle, and security behavior is maintained in the canonical
+[MQTT observations guide](mqtt.md); the [ESPHome over MQTT guide](esphome-mqtt.md)
+is a concrete temperature-sensor walkthrough. For direct device setup and the
+ESPHome-specific security and mapping boundaries, see the
+[ESPHome Native API guide](esphome-native-api.md).
+
+An obsolete unapproved Discovery candidate can be deleted from its row after
+confirmation. This is local candidate management, not broker administration:
+PHOS does not publish an empty retained configuration payload, and a retained
+announcement may cause the candidate to reappear. Revoke an approved source
+first; then delete its row. Use an external, authorized MQTT administration
+client to remove the retained broker announcement if that is the intended
+device-retirement operation.
+
+## Connectivity configuration
+
+**Connectivity** groups physical-provider configuration without changing its
+canonical configuration or runtime ownership. **Native Controller** contains
+the existing serial-controller settings and diagnostics. **MQTT** contains the
+saved provider configuration (including multiple brokers, authentication
+references, TLS, reconnection policies, manual mappings, availability and
+freshness) plus runtime diagnostics; it remains available when MQTT is disabled
+or its optional dependency is absent. **MQTT Discovery** is the sole web page
+for reviewing candidates, edits, approval, rejection and revocation. Approved
+sources activate dynamically when their current announcement and subscriptions
+are validated; unavailable brokers remain pending and retry after reconnect.
+Broker-level changes apply dynamically through the shared lifecycle service,
+replacing only affected connections. Security boundary changes invalidate
+discovery approvals and require explicit review again. Saved/applied settings
+are reported separately from actual broker connectivity.
+The MQTT page uses dedicated broker forms with Advanced Settings and write-only
+credentials; see [broker administration](mqtt.md#broker-administration) for
+supported fields, persistence and Test Connection behavior.
+Network listener settings remain under **Settings → Network**.
+
 Current controller-backed sensor status uses `sensors.ens160` and `sensors.aht21`. The Sensors page distinguishes ENS160 validity/warm-up, AQI-UBA (1–5), compensation and per-measurement usability from AHT21 controller-provenance temperature/humidity. No direct-Pi ENS160/AHT21 configuration path exists.
 
 PHOS includes an optional single-administrator configuration editor. It uses the

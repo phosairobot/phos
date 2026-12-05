@@ -1,0 +1,94 @@
+<section class="status esphome-overview">
+<h3>ESPHome Native API</h3>
+<p data-esphome-summary>Configured: {{ esphome_summary.configured }} · Connected: {{ esphome_summary.connected }} · Authorized entities: {{ esphome_summary.authorized }}</p><p data-esphome-live-status role="status" aria-live="polite"></p>
+</section>
+<section class="status esphome-devices" data-esphome-devices data-esphome-status-url="{{ url_for('esphome_status') }}" data-esphome-numeric-options="{{ esphome_mapping_options.numeric | tojson | forceescape }}" data-esphome-binary-options="{{ esphome_mapping_options.binary | tojson | forceescape }}">
+<div class="esphome-section-heading"><div><h3>ESPHome Devices</h3><p>Configured encrypted Native API devices.</p></div><button type="button" class="agent-icon-action" data-esphome-add aria-controls="esphome-add-dialog" aria-haspopup="dialog" aria-label="Add ESPHome device" title="Add ESPHome device">+</button></div>
+<dialog id="esphome-add-dialog" aria-labelledby="esphome-add-title"><form method="post" action="{{ url_for('esphome_action') }}"><h3 id="esphome-add-title">Add ESPHome device</h3><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><label>Device name <input name="display_name" required></label><label>Zone (optional) <input name="zone" autocomplete="off"></label><label>Host or IP <input name="host" required></label><label>Port <input name="port" type="number" value="6053" required></label><label>Encryption key <input name="encryption_key" type="password" autocomplete="new-password" required></label><button type="button" data-esphome-add-cancel>Cancel</button><button name="action" value="manual_onboard">Add device</button></form></dialog>
+<output class="esphome-filter-empty" data-esphome-filter-empty hidden>No configured devices match this filter.</output>
+{% for device in esphome_devices.devices %}{% set connection = device.diagnostics.connection if device.diagnostics else 'unavailable' %}{% set pending = device.mappings | selectattr('authorization', 'equalto', 'pending_reconciliation') | list | length %}<details class="esphome-device" data-esphome-device data-esphome-provider-id="{{ device.id }}" data-esphome-connection="{{ connection }}" data-esphome-enabled="{{ 'true' if device.enabled else 'false' }}" data-esphome-attention="{{ 'true' if pending or connection != 'connected' else 'false' }}">
+<summary><span class="esphome-device-title">{{ device.display_name }}</span><span class="esphome-device-badges"><span data-esphome-connection>{{ 'disabled' if not device.enabled else connection }}</span><span data-esphome-inventory>{{ device.mappings | length }} measurement{{ '' if device.mappings | length == 1 else 's' }}</span></span><span class="esphome-heading-actions"><button type="button" class="agent-icon-action" data-esphome-refresh aria-label="Refresh device status for {{ device.display_name }}" title="Refresh device status"><span aria-hidden="true">↻</span></button><button type="submit" form="esphome-toggle-{{ device.id }}" class="agent-icon-action" data-esphome-toggle name="action" value="{{ 'device_disable' if device.enabled else 'device_enable' }}" aria-label="{{ 'Disable' if device.enabled else 'Enable' }} device {{ device.display_name }}" title="{{ 'Disable' if device.enabled else 'Enable' }} device"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 2v10M6.2 5.2a9 9 0 1 0 11.6 0"/></svg></button><button type="submit" form="esphome-device-{{ device.id }}" class="agent-icon-action" name="action" value="device_test" aria-label="Test connection for {{ device.display_name }}" title="Test connection"><span aria-hidden="true">⚡</span></button><button type="submit" form="esphome-device-{{ device.id }}" class="agent-icon-action" data-esphome-remove name="action" value="device_remove" aria-label="Remove device {{ device.display_name }}" title="Remove device" formnovalidate><span aria-hidden="true">🗑</span></button><span data-esphome-refresh-feedback role="status" aria-live="polite"></span></span></summary>
+<form id="esphome-toggle-{{ device.id }}" method="post" action="{{ url_for('esphome_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"></form>
+<details class="esphome-device-advanced"><summary>Advanced device settings</summary><dl>
+<dt>Enabled</dt>
+<dd data-esphome-enabled>{{ 'Yes' if device.enabled else 'No' }}</dd>
+<dt>Credential</dt>
+<dd>{{ 'Configured' if device.encryption_key_ref else 'Missing' }}</dd>
+<dt>Connection</dt>
+<dd data-esphome-advanced-connection>{{ device.diagnostics.connection if device.diagnostics else 'Unavailable' }}</dd>
+<dt>Inventory</dt>
+<dd data-esphome-advanced-inventory>{{ device.inventory | length }}</dd>
+<dt>Authorized entities</dt>
+<dd data-esphome-authorized>{{ device.mappings | selectattr('enabled') | list | length }} authorized</dd>
+</dl>
+<form id="esphome-device-{{ device.id }}" method="post" action="{{ url_for('esphome_action') }}" class="esphome-device-form">
+<input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+<input type="hidden" name="revision" value="{{ revision }}">
+<input type="hidden" name="provider_id" value="{{ device.id }}">
+<div class="fields">
+<label>Display name <input name="display_name" value="{{ device.display_name }}" required>
+</label>
+<label>Zone (optional) <input name="zone" value="{{ device.zone or '' }}" autocomplete="off">
+</label>
+<label>Host <input name="host" value="{{ device.host }}" required>
+</label>
+<label>Port <input name="port" type="number" value="{{ device.port }}" required>
+</label>
+<label>Replace encryption key <input name="encryption_key" type="password" autocomplete="new-password">
+</label>
+{% set impact = esphome_credential_impacts.get(device.id) %}{% if impact and impact.count > 1 %}<p data-esphome-credential-impact><strong>Shared credential:</strong> replacement affects {{ impact.count }} devices: {{ impact.devices | map(attribute='display_name') | join(', ') }}. Connections may briefly reconnect.</p><input type="hidden" name="confirmed_scope" value="{{ impact.scope }}"><label><input name="confirm" type="checkbox" value="yes" required> Confirm every affected device</label>{% endif %}
+</div>
+<div class="esphome-actions"><button name="action" value="device_edit">Edit</button>
+<button name="action" value="device_test">Test connection</button>
+<button name="action" value="replace_key">Replace key</button>
+</div>
+</form>{% if esphome_device_test %}<p role="status">{{ 'Connection successful.' if esphome_device_test.ok else 'Connection failed.' }}</p>{% endif %}</details>
+<table class="esphome-measurements" data-esphome-measurements><thead><tr><th>Measurement</th><th>Unit</th><th>Last value</th><th>Authorization</th><th>Actions</th></tr></thead><tbody>{% for entity in device.inventory %}{% set existing = device.mappings | selectattr('entity_key', 'equalto', entity.key) | list %}{% set mapping = existing[0] if existing else none %}{% set authorization = mapping.authorization | default('authorized' if mapping and mapping.enabled else 'unauthorized') %}<tr data-esphome-sensor data-entity-key="{{ entity.key }}"{% if mapping %} data-esphome-mapping-id="{{ mapping.id }}"{% endif %}><td data-label="Measurement">{{ mapping.display_name if mapping else entity.name or entity.object_id or 'Unnamed entity' }}</td><td data-label="Unit">{{ mapping.unit if mapping and mapping.unit else entity.unit_of_measurement or '—' }}</td><td data-label="Last value"><span data-esphome-measurement-observation>{% if device.enabled and connection == 'connected' and mapping and authorization == 'authorized' and mapping.observation and mapping.observation.authorization == 'authorized' and mapping.observation.status == 'available' and mapping.observation.available and mapping.observation.fresh %}{{ mapping.observation.value }}{% if mapping.observation.unit %} {{ mapping.observation.unit }}{% endif %}{% else %}—{% endif %}</span></td><td data-label="Authorization"><span data-esphome-measurement-authorization>{{ 'Authorized' if mapping and authorization == 'authorized' else ('Saved · Not authorized' if mapping else 'Not configured') }}</span></td><td data-label="Actions">{% if mapping and authorization == 'authorized' %}<form method="post" action="{{ url_for('esphome_action') }}" data-esphome-revoke-form><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><input type="hidden" name="confirm" value=""><button type="submit" name="action" value="mapping_revoke" class="agent-icon-action" aria-label="Revoke authorization" title="Revoke authorization"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3 8 8 10 2-.8 3.5-1.8 4.7-3.1M20 14V6l-8-3M3 3l18 18"/></svg></button></form>{% elif mapping and mapping.authorization_eligible | default(false) %}<form method="post" action="{{ url_for('esphome_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><button type="submit" name="action" value="mapping_approve" class="agent-icon-action" aria-label="Authorize measurement {{ mapping.display_name }}" title="Authorize measurement"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button></form>{% endif %}<a class="agent-icon-action" href="#esphome-editor-{{ device.id }}-{{ entity.key }}" title="Edit measurement" aria-label="Edit measurement"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 20h9"/><path d="M16.5 3.5a2.12 2.12 0 0 1 3 3L8 18l-4 1 1-4Z"/></svg></a></td></tr>{% else %}{% for mapping in device.mappings %}{% set authorization = mapping.authorization | default('authorized' if mapping.enabled else 'unauthorized') %}<tr data-esphome-sensor data-esphome-mapping-id="{{ mapping.id }}"><td data-label="Measurement">{{ mapping.display_name }}</td><td data-label="Unit">{{ mapping.unit or '—' }}</td><td data-label="Last value"><span data-esphome-measurement-observation>—</span></td><td data-label="Authorization"><span data-esphome-measurement-authorization>{{ 'Authorized' if authorization == 'authorized' else 'Saved · Not authorized' }}</span></td><td data-label="Actions">{% if authorization == 'authorized' %}<form method="post" action="{{ url_for('esphome_action') }}" data-esphome-revoke-form><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><input type="hidden" name="confirm" value=""><button type="submit" name="action" value="mapping_revoke" class="agent-icon-action" aria-label="Revoke authorization" title="Revoke authorization"><svg aria-hidden="true" viewBox="0 0 24 24"><path d="M12 3 4 6v5c0 5 3 8 8 10 2-.8 3.5-1.8 4.7-3.1M20 14V6l-8-3M3 3l18 18"/></svg></button></form>{% elif mapping.authorization_eligible | default(false) %}<form method="post" action="{{ url_for('esphome_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="mapping_id" value="{{ mapping.id }}"><button type="submit" name="action" value="mapping_approve" class="agent-icon-action" aria-label="Authorize measurement {{ mapping.display_name }}" title="Authorize measurement"><svg aria-hidden="true" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="m8 12 3 3 5-6"/></svg></button></form>{% endif %}—</td></tr>{% endfor %}{% endfor %}</tbody></table>
+<details data-esphome-entities class="esphome-entities">
+<summary>Edit mappings ({{ device.inventory | length }} entities)</summary>
+{% set batch_form_id = 'esphome-batch-' ~ device.id %}<form id="{{ batch_form_id }}" method="post" action="{{ url_for('esphome_action') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ device.id }}"><input type="hidden" name="action" value="mapping_batch"></form>
+<p><label><input type="checkbox" data-esphome-select-all> Select all supported entities</label> <button type="submit" form="{{ batch_form_id }}" data-esphome-batch-save>Save selected mappings</button> <span data-esphome-batch-feedback role="status" aria-live="polite"></span></p>
+<table class="esphome-entity-table" data-esphome-entity-table><thead><tr><th scope="col">Select</th><th scope="col">Entity / protocol type</th><th scope="col">Semantic quantity</th><th scope="col">Source unit</th><th scope="col">Canonical unit</th><th scope="col">Freshness</th><th scope="col">Mapping status</th><th scope="col">Authorization / actions</th></tr></thead><tbody>
+{% for entity in device.inventory %}
+<tr id="esphome-editor-{{ device.id }}-{{ entity.key }}" class="esphome-entity" data-esphome-entity data-entity-key="{{ entity.key }}">
+{% if entity.entity_type in ('SensorInfo', 'Sensor', 'BinarySensorInfo', 'BinarySensor') %}
+{% set existing = device.mappings | selectattr('entity_key', 'equalto', entity.key) | list %}
+{% set mapping = existing[0] if existing else none %}
+{% set form_id = batch_form_id %}{% set row = loop.index0 %}
+<td data-label="Select"><input form="{{ form_id }}" type="checkbox" name="selected_mapping" value="{{ row }}" data-esphome-select-mapping aria-label="Include {{ entity.name or entity.object_id or entity.key }} in next save"><input form="{{ form_id }}" type="hidden" name="mapping_{{ row }}_entity_key" value="{{ entity.key }}"><input form="{{ form_id }}" type="hidden" name="mapping_{{ row }}_entity_type" value="{{ 'binary_sensor' if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') else 'numeric_sensor' }}"></td>
+<td data-label="Entity / protocol type"><strong>{{ entity.name or entity.object_id or 'Unnamed entity' }}</strong><br><small>Key {{ entity.key }} · {{ entity.entity_type }}</small><input form="{{ form_id }}" name="mapping_{{ row }}_name" value="{{ mapping.display_name if mapping else entity.name or entity.object_id }}" aria-label="Mapping name"><input form="{{ form_id }}" name="mapping_{{ row }}_id" value="{{ mapping.id if mapping else 'entity-' ~ entity.key }}" readonly></td>
+<td data-label="Semantic quantity"><select form="{{ form_id }}" name="mapping_{{ row }}_quantity">{% for quantity in (esphome_mapping_options.binary.keys() if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') else esphome_mapping_options.numeric.keys()) %}<option value="{{ quantity }}" {{ 'selected' if mapping and mapping.quantity == quantity else '' }}>{{ quantity }}</option>{% endfor %}</select>{% if entity.entity_type in ('BinarySensorInfo', 'BinarySensor') %}{% set values = mapping.value_map if mapping and mapping.value_map else {} %}<details><summary>Boolean values</summary><label>True <select form="{{ form_id }}" name="mapping_{{ row }}_true"><option value="">Select value</option><option value="{{ values.get('true', '') }}" selected>{{ values.get('true', '') }}</option></select></label><label>False <select form="{{ form_id }}" name="mapping_{{ row }}_false"><option value="">Select value</option><option value="{{ values.get('false', '') }}" selected>{{ values.get('false', '') }}</option></select></label></details>{% endif %}</td>
+<td data-label="Source unit">{{ entity.unit_of_measurement or 'Not reported' }}</td>
+<td data-label="Canonical output unit">{% if entity.entity_type not in ('BinarySensorInfo', 'BinarySensor') %}<output data-esphome-canonical-unit>—</output>{% else %}—{% endif %}</td>
+<td data-label="Freshness"><input form="{{ form_id }}" name="mapping_{{ row }}_freshness" type="number" value="{{ mapping.stale_after_seconds if mapping else 120 }}"></td>
+<td data-label="Mapping status">
+{% if device.enabled and connection == 'connected' and mapping and mapping.enabled %}
+{% set observation = mapping.observation | default(none) %}
+{% if observation and observation.authorization == 'authorized' and observation.status == 'available' and observation.available and observation.fresh %}
+<p data-esphome-observation="available" data-esphome-mapping-status="{{ mapping.id }}">Observation: <strong>{{ observation.value }}</strong>{% if observation.unit %} {{ observation.unit }}{% endif %} · {{ observation.status }}{% if observation.age_seconds is not none %} · age {{ '%.1f' | format(observation.age_seconds) }} s{% endif %}</p>
+{% elif observation %}
+<p data-esphome-observation="{{ observation.status }}" data-esphome-mapping-status="{{ mapping.id }}">Observation {{ observation.status | replace('_', ' ') }}.</p>
+{% else %}
+<p data-esphome-observation="awaiting" data-esphome-mapping-status="{{ mapping.id }}">Awaiting accepted observation.</p>
+{% endif %}
+{% elif mapping %}
+<p data-esphome-observation="unauthorized" data-esphome-mapping-status="{{ mapping.id }}">Mapping is not authorized; no physical observation is displayed.</p>
+{% else %}
+<p data-esphome-observation="unmapped">No mapping configured; inventory only.</p>
+{% endif %}
+{% if mapping %}
+{% set authorization = mapping.authorization | default('authorized' if mapping.enabled else 'unauthorized') %}
+<p data-esphome-authorization="{{ authorization }}" data-esphome-mapping-authorization="{{ mapping.id }}">Authorization: {{ authorization | replace('_', ' ') }}.</p>
+{% if authorization == 'pending_reconciliation' %}
+<p data-esphome-authorization-pending>Authorization is pending runtime reconciliation; no observation is available.</p>
+{% else %}
+<p data-esphome-authorization-readonly>Authorization is managed from Measurements.</p>
+{% endif %}
+{% endif %}</td>
+<td data-label="Authorization / actions">Managed from Measurements.</td>
+{% else %}<td colspan="8" data-esphome-inventory-only>{{ entity.name or entity.object_id or 'Unnamed entity' }} · {{ entity.entity_type }} · Inventory only: unsupported entity type.</td>{% endif %}</tr>
+{% else %}<tr><td colspan="8">No entity inventory available.</td></tr>{% endfor %}</tbody></table>
+</details>
+</details>{% else %}<p>No ESPHome devices are configured.</p>{% endfor %}</section>
+<script src="{{ url_for('static', filename='esphome-dialog.js') }}" defer></script>
+<script src="{{ url_for('static', filename='esphome.js') }}" defer></script>

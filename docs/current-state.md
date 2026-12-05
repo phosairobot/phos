@@ -2,7 +2,43 @@
 
 This file is an implementation handoff for coding agents. It records what is present in the checked-out repository and distinguishes implementation from hardware verification.
 
-## Identity and baseline
+## Current implementation summary
+
+PHOS keeps the `robot` namespace, Raspberry Pi 3 target, and existing Core,
+application-service, lifecycle, and MCP boundaries. See
+[Architecture](architecture.md) and [Development](development.md) for the
+canonical technical references.
+
+The provider-independent physical lifecycle supports the native serial
+controller, optional MQTT, and optional ESPHome Native API observations. MQTT
+and ESPHome measurements remain separate from native sensor snapshots and
+native retained history. Authorized current external observations are exposed
+through the existing MCP physical-context projection.
+
+ESPHome Native API uses explicitly configured encrypted devices, bounded
+inventory, numeric/binary mapping, separate authorization/revocation, and
+write-only credential handling. The Web Admin supports manual onboarding,
+device actions, per-device mapping batch save, and optional descriptive zone
+metadata. Zone comes from persisted device configuration and is included in
+authorized ESPHome observation output; it does not change identities or trigger
+a provider restart. Full operation, security, and projection details are in the
+[ESPHome Native API guide](esphome-native-api.md).
+
+The maintainer has reported real ESP32 Native API → mapping → authorization →
+MCP workflow acceptance. This handoff does not claim that zone propagation,
+every entity type, or every recovery path has been hardware-tested. Focused
+automated coverage exists; a complete-project regression run after the latest
+zone changes is not recorded here. See the [roadmap](roadmap.md) for current
+acceptance gaps.
+
+The ESPHome UI intentionally exposes manual configured-device administration;
+internal candidate-registry and discovery services do not imply visible
+discovery or proposal controls in this UI.
+
+## Identity and hardware baseline
+
+### Hardware baseline
+
 - Project: PHOS.
 - Python namespace: `robot`.
 - Target: Raspberry Pi 3.
@@ -21,7 +57,9 @@ to enable the Pi-side serial connection and check advertised capabilities.
 
 ## Current source version
 
-`robot.__version__` and the release test report **`robot.__version__`**. 
+`robot.__version__` reports **1.9.0**. The current working commit is not tagged,
+so this development documentation does not by itself establish a newly published
+release.
 
 ## Transient Overlay System v1
 
@@ -476,7 +514,7 @@ fixed status/reload/restart policy. The web worker uses a local process channel;
 it cannot submit commands or paths. Reload validates the entire saved file and
 applies logging level, iris appearance and camera preview through their application-service
 boundaries, preserving AWS SDK log suppression. Other changed fields are listed
-as restart-required, except supported Voice & Speech provider/output changes
+as restart-required, except MQTT broker reconciliation and supported Voice & Speech provider/output changes
 which use the live activation and persistence path described above. Authenticated restart requires CSRF and
 one-use explicit confirmation, then graceful runtime shutdown and exit 75.
 `deploy/phos.service` performs process replacement under the desktop user with
@@ -749,3 +787,84 @@ The earlier `FaceState` LED consumer remains implemented and disabled by
 the current robot. The WS2812B ring connects to the ESP32; enable
 `hardware_controller` and require session LED capability for semantic output.
 See [controller setup](hardware-controller.md#ws2812b-ring-connection).
+
+
+## Dynamic MQTT broker administration
+
+Connectivity → MQTT now applies global enable/disable and broker, credential,
+TLS, connection and discovery changes through the existing application/lifecycle
+boundary, without a PHOS restart. Unchanged provider connections remain intact.
+Desired configuration is persisted before reconciliation; connection errors and
+partial application remain visible separately. Discovery trust does not transfer
+across broker security boundaries, and retired ingress is fenced. Details and
+remaining real-broker verification are documented in [MQTT](mqtt.md#broker-administration).
+
+## MQTT external observations through MCP
+
+The current development branch includes a bounded, thread-safe,
+protocol-independent latest-observation read model for accepted non-native
+`PhysicalObservation` events. `phos_get_physical_context` retains its native
+sections and adds `external_observations`; physical assessment reports the same
+sources as distinct current observations, not history or independent evidence.
+Authorization and availability are checked again at read time. Revoked,
+removed, suspended, or retired sources are excluded, and a reapproval cannot
+reveal the old authorization lifecycle’s value.
+
+Automated `aiomqtt`/`amqtt` coverage exercises Discovery approval, live ingress,
+freshness, offline state, revocation, and reapproval fencing. Separately, the
+maintainer reported a production check with a real ESPHome temperature sensor,
+real broker, approved active source, accepted canonical observation, stored
+external observation, and a fresh authorized MCP result. This is distinct from
+the automated broker suite and does not establish every MQTT lifecycle scenario.
+The earlier report of an empty external-observations array has no conclusively
+recorded root cause; it is not presented as resolved by this status note.
+
+## MQTT final acceptance status (04J)
+
+The MQTT provider architecture, canonical ingress, multiple broker lifecycle,
+Discovery review/approval/revocation/reapproval, dynamic activation, Topic
+Explorer, shared-topic subscription preservation, candidate removal, and MCP
+external-observation path are implemented. Focused automated coverage uses an
+isolated `amqtt` broker plus `aiomqtt`; it is distinct from a Mosquitto or
+physical-device result. The maintainer has separately reported real Mosquitto
+and ESPHome acceptance for scalar and JSON readings, multiple authorized
+entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
+candidate removal, MCP Inspector, and ChatGPT retrieval.
+
+Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
+current MQTT Web Admin supports explicit broker manual mappings and
+completion/edit of a Discovery candidate, but Topic Explorer does not create a
+mapping. ESPHome Native API is implemented as a separate provider; source fusion,
+spatial inference, distributed history, and provider-specific MCP tools remain
+outside this completed MQTT milestone.
+
+### Regression closure follow-up (04J.2)
+
+The complete-suite failures reported during MQTT closure were narrowed to three
+regressions: MQTT rejection logging read a nonexistent ingress-result attribute
+after a canonical rejection and could terminate the receive loop; the native
+ENS160 bridge forwarded canonical normalized integral readings as floats to the
+legacy integer-only aggregate; and a native-context test omitted the intentional
+`external_observations` response member. The implementation now uses the
+ingress result code, restores exact integers only at the ENS160 compatibility
+boundary, and verifies the complete native-plus-empty-external MCP shape. The
+maintainer completed the final full regression run successfully: **1765 passed,
+0 failed, 1 skipped, and 31 warnings in 748.51 seconds**.
+
+### Final MQTT baseline and next-step readiness
+
+MQTT milestones **04J**, **04J.1**, and **04J.2** are complete. The MQTT
+subsystem is accepted for its implemented read-only scope, based on its focused
+broker/lifecycle coverage, the historical complete automated regression result
+above, and maintainer-reported Mosquitto/ESPHome hardware acceptance. Guided
+Manual Mapping (**04L.3**) remains an open, non-blocking MQTT backlog item.
+ESPHome Native API milestones were implemented subsequently; current status and
+remaining work are in the [roadmap](roadmap.md).
+
+The accepted baseline was recorded at Git revision
+`0f8fc0fa246a4bbf1ba411cb5356c61fc10c2bef`
+(`0f8fc0f resolve MQTT and native sensor regressions and finalize MQTT
+acceptance`), using Python 3.11.6, pytest 9.1.1, aiomqtt 2.5.1, amqtt 0.12.2,
+MCP 2.3.0, Pydantic 2.14.0, and PyYAML 6.0.3. The 31 non-failing warnings,
+including dependency deprecation warnings, are future technical-maintenance
+work; they do not change runtime behavior or release versions.

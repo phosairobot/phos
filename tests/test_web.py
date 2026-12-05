@@ -93,7 +93,7 @@ def test_dashboard_restores_sensor_visualizations_with_health_separate_from_moti
     motion_card = re.search(r'<dl><dt>Interpreted motion</dt>.*?</dl>', page, re.DOTALL)
     assert motion_card and 'health.summary' not in motion_card.group(0)
     css = Path(app.root_path).joinpath("static", "admin.css").read_text(encoding="utf-8")
-    assert ".live-cards dl { padding: 1rem; border-color: #1767ae;" in css
+    assert re.search(r"\.live-cards dl\s*\{\s*padding: 1rem;\s*border-color: #1767ae;", css)
 
 
 def test_sensors_page_renders_available_bmp280_and_mpu6050_live_shapes(setup):
@@ -586,8 +586,26 @@ def test_agents_template_uses_compact_table_and_responsive_cards():
     assert 'class="agents-table"' in template
     assert 'data-label="Agent"' in template
     assert 'class="agent-menu"' in template
-    assert "@media(max-width:680px)" in stylesheet
-    assert ".agents-table thead{display:none}" in stylesheet
+    assert re.search(r"@media\s*\(max-width:\s*680px\)", stylesheet)
+    assert re.search(r"\.agents-table thead\s*\{\s*display:\s*none;", stylesheet)
+
+
+def test_admin_brand_tokens_align_with_the_documentation_theme():
+    stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
+
+    for token, value in {
+        "--admin-brand-navy": "#10172f",
+        "--admin-brand-blue": "#1976ff",
+        "--admin-brand-cyan": "#49e7ff",
+        "--admin-brand-violet": "#8b5cf6",
+        "--admin-text": "#eef6ff",
+        "--admin-text-muted": "#a9bbd2",
+    }.items():
+        assert f"{token}: {value};" in stylesheet
+
+    assert re.search(r"\.discovery-row:hover\s*\{\s*background: rgb\(var\(--admin-brand-blue-rgb\) / 17%\);", stylesheet)
+    assert ".phos-tooltip" in stylesheet and "background: var(--admin-brand-surface)" in stylesheet
+    assert ":focus-visible" in stylesheet and "outline-color: var(--admin-focus)" in stylesheet
 
 
 def test_agents_overlays_use_dialogs_and_unclipped_exclusive_controller():
@@ -598,8 +616,8 @@ def test_agents_overlays_use_dialogs_and_unclipped_exclusive_controller():
     assert '<dialog id="create-agent-dialog"' in template
     assert 'data-agent-open-dialog="edit-agent-' in template
     assert 'data-agent-transient' in template
-    assert '.agents-table-wrap{overflow:visible}' in stylesheet
-    assert '.agent-menu-panel{position:fixed' in stylesheet
+    assert re.search(r"\.agents-table-wrap\s*\{\s*overflow:\s*visible;", stylesheet)
+    assert re.search(r"\.agent-menu-panel\s*\{\s*position:\s*fixed;", stylesheet)
     assert 'closeMenus(menu)' in script
     assert 'pointerdown' in script and 'event.key === "Escape"' in script
     assert 'data-agent-close-dialog' in template
@@ -957,7 +975,7 @@ def test_neon_phos_branding_is_served_on_login_dashboard_and_navigation(setup):
         assert response.mimetype == "image/png"
         assert response.data.startswith(b"\x89PNG\r\n\x1a\n")
     css = (app.root_path and __import__("pathlib").Path(app.root_path) / "static" / "admin.css").read_text()
-    assert ".login-panel { display: grid" in css
+    assert re.search(r"\.login-panel\s*\{\s*display:\s*grid", css)
     assert ".login-branding img" in css and "height: auto" in css
     assert "mask-image" not in css
     assert ".brand-mark img" in css and "object-fit: contain" in css
@@ -1018,6 +1036,48 @@ def test_canonical_admin_navigation_has_unique_destinations_and_redirects_legacy
     assert "Detailed runtime diagnostics" in status
 
 
+def test_connectivity_navigation_has_canonical_pages_and_protects_them(setup):
+    app, _, _ = setup
+    unauthenticated = app.test_client()
+    for path in ("/configuration/controller", "/configuration/mqtt", "/configuration/mqtt_discovery"):
+        assert unauthenticated.get(path).location == "/login"
+
+    client = authorize(app)
+    dashboard = client.get("/").get_data(as_text=True)
+    sidebar = re.search(r'<nav class="side-nav".*?</nav>', dashboard, re.DOTALL).group(0)
+    assert sidebar.count('href="/configuration/controller"') == 1
+    assert sidebar.count('href="/configuration/mqtt"') == 1
+    assert sidebar.count('href="/configuration/mqtt_discovery"') == 1
+    assert "Connectivity" in sidebar and "Native Controller" in sidebar
+    assert sidebar.count('href="/configuration/esphome"') == 1
+    assert "ESPHome" in sidebar
+
+    for path, title in (("/configuration/controller", "Native Controller"),
+                        ("/configuration/mqtt", "MQTT"),
+                        ("/configuration/mqtt_discovery", "MQTT Discovery"),
+                        ("/configuration/esphome", "ESPHome")):
+        page = client.get(path)
+        text = page.get_data(as_text=True)
+        assert page.status_code == 200 and f"<h2>{title}</h2>" in text
+        assert '<details class="nav-group is-active" open>' in text
+
+
+def test_disabled_mqtt_configuration_is_editable_and_persists(setup):
+    app, path, _ = setup
+    client = authorize(app)
+    page = client.get("/configuration/mqtt")
+    text = page.get_data(as_text=True)
+    assert page.status_code == 200
+    assert 'type="checkbox" name="enabled"' in text
+    assert 'name="mqtt.brokers"' not in text
+    assert 'class="mqtt-broker-form"' in text
+    assert "optional dependency is unavailable" in text
+
+    data = {"csrf_token": csrf(page), "revision": re.search(r'name="revision" value="([^\"]+)"', text).group(1), "action": "toggle"}
+    assert client.post("/configuration/mqtt", data=data).status_code == 302
+    assert RuntimeConfig.from_file(path).mqtt_enabled is False
+
+
 def test_mcp_settings_navigation_is_visible_active_and_uses_the_responsive_sidebar(setup):
     app, _, _ = setup
     client = authorize(app)
@@ -1038,7 +1098,7 @@ def test_mcp_settings_navigation_is_visible_active_and_uses_the_responsive_sideb
     assert '<h2>MCP</h2>' in text
 
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".side-nav { grid-template-columns: repeat(2, minmax(0, 1fr)); }" in stylesheet
+    assert re.search(r"\.side-nav\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);", stylesheet)
 
     network = client.get("/configuration/network")
     network_text = network.get_data(as_text=True)
@@ -1070,8 +1130,8 @@ def test_mcp_authentication_controls_render_inside_the_real_configuration_form(t
     assert "data-mcp-anonymous-profile" in text
     assert "data-mcp-anonymous-warning" in text
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".mcp-configuration-fields { grid-template-columns: repeat(2, minmax(0, 1fr));" in stylesheet
-    assert ".mcp-configuration-fields:has([data-mcp-anonymous-profile][hidden]) [data-mcp-authentication-mode]" in stylesheet
+    assert re.search(r"\.mcp-configuration-fields\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\);", stylesheet)
+    assert re.search(r"\.mcp-configuration-fields:has\(\[data-mcp-anonymous-profile\]\[hidden\]\)\s+\[data-mcp-authentication-mode\]", stylesheet)
 
 
 def test_mcp_authentication_form_persists_confirmed_mixed_mode_and_rejects_missing_confirmation(tmp_path):
@@ -1138,7 +1198,7 @@ def test_appearance_navigation_group_spans_the_mobile_sidebar_grid():
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
 
     assert ".nav-group[open] summary::after" in stylesheet
-    assert ".nav-heading, .nav-group, .sidebar-account { grid-column: 1 / -1; }" in stylesheet
+    assert re.search(r"\.nav-heading,\s*\.nav-group,\s*\.sidebar-account\s*\{\s*grid-column:\s*1 / -1;", stylesheet)
 
 
 def test_runtime_navigation_uses_focused_child_pages_and_parent_redirect(setup):
@@ -1229,16 +1289,16 @@ def test_skin_card_classes_are_not_used_by_unrelated_web_templates():
 def test_skin_card_css_keeps_status_in_header_and_actions_in_a_common_footer_row():
     stylesheet = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
 
-    assert ".phos-skin-card { display: flex;" in stylesheet and "flex-direction: column" in stylesheet
-    assert ".phos-skin-card-header { position: relative; display: flex; justify-content: space-between;" in stylesheet
-    assert ".phos-skin-card-title-row { display: flex;" in stylesheet
-    assert ".content .phos-skin-card-footer { display: flex; flex-wrap: nowrap;" in stylesheet
+    assert re.search(r"\.phos-skin-card\s*\{\s*display:\s*flex;", stylesheet) and "flex-direction: column" in stylesheet
+    assert re.search(r"\.phos-skin-card-header\s*\{\s*position:\s*relative;\s*display:\s*flex;\s*justify-content:\s*space-between;", stylesheet)
+    assert re.search(r"\.phos-skin-card-title-row\s*\{\s*display:\s*flex;", stylesheet)
+    assert re.search(r"\.content \.phos-skin-card-footer\s*\{\s*display:\s*flex;\s*flex-wrap:\s*nowrap;", stylesheet)
     assert ".phos-skin-card-delete" in stylesheet
-    assert ".skin-form { flex-wrap:" in stylesheet and ".skin-form { display:" not in stylesheet
-    assert ".phos-skin-status-icon { width: 1.35rem;" in stylesheet
-    assert "min-height: 2.4rem; padding: .55rem .9rem;" in stylesheet
-    assert ".content .phos-skin-card-footer { display: flex; flex-wrap: nowrap; align-items: center; gap: .55rem; margin: 0;" in stylesheet
-    assert ".phos-skin-card-action { display: inline-flex; align-items: center; justify-content: center; width: auto;" in stylesheet
+    assert re.search(r"\.skin-form\s*\{\s*flex-wrap:", stylesheet) and not re.search(r"\.skin-form\s*\{\s*display:", stylesheet)
+    assert re.search(r"\.phos-skin-status-icon\s*\{\s*width:\s*1\.35rem;", stylesheet)
+    assert "min-height: 2.4rem;" in stylesheet and "padding: 0.55rem 0.9rem;" in stylesheet
+    assert re.search(r"\.content \.phos-skin-card-footer\s*\{\s*display:\s*flex;\s*flex-wrap:\s*nowrap;\s*align-items:\s*center;\s*gap:\s*0\.55rem;\s*margin:\s*0;", stylesheet)
+    assert re.search(r"\.phos-skin-card-action\s*\{\s*display:\s*inline-flex;\s*align-items:\s*center;\s*justify-content:\s*center;\s*width:\s*auto;", stylesheet)
 
 
 def test_skins_page_renders_compact_cards_without_open_custom_edit_fields(setup):
@@ -1443,11 +1503,11 @@ def test_controls_responsive_layout_and_button_groups_do_not_overflow():
     from pathlib import Path
 
     css = (Path(__file__).parents[1] / "src/robot/web/static/admin.css").read_text()
-    assert ".control-grid { grid-template-columns: repeat(2, minmax(0, 1fr))" in css
-    assert ".button-group { display: flex; flex-wrap: wrap;" in css
+    assert re.search(r"\.control-grid\s*\{\s*grid-template-columns:\s*repeat\(2, minmax\(0, 1fr\)\)", css)
+    assert re.search(r"\.button-group\s*\{\s*display:\s*flex;\s*flex-wrap:\s*wrap;", css)
     assert "@media (max-width: 760px)" in css
-    assert ".control-grid { grid-template-columns: minmax(0, 1fr); }" in css
-    assert ".button-group { flex-direction: column; }" in css
+    assert re.search(r"\.control-grid\s*\{\s*grid-template-columns:\s*minmax\(0, 1fr\);", css)
+    assert re.search(r"\.button-group\s*\{\s*flex-direction:\s*column;", css)
 
 
 def test_live_dashboard_is_an_api_client_and_retains_server_rendered_sensor_fallback(setup):
@@ -2491,7 +2551,7 @@ def test_hardware_controller_page_uses_application_read_models_and_persists_conf
     app.testing = True
     client = authorize(app)
     page = client.get("/configuration/controller").get_data(as_text=True)
-    assert "Hardware Controller" in page and "USB Serial" in page and "connected" in page
+    assert "Native Controller" in page and "USB Serial" in page and "connected" in page
     assert 'data-controller-status="state"' in page
     assert 'data-controller-status="configured_device"' in page
     assert "sensor_update" in page and ">heartbeat</td>" not in page and "&lt;script&gt;" in page
@@ -2769,3 +2829,72 @@ def test_imu_form_and_status_use_shared_configuration_and_lifecycle(setup):
     page = client.get('/configuration/sensors').get_data(as_text=True)
     assert 'stale' in page and 'No fresh reading' in page
     assert '1.250 / 2.500' not in page
+
+
+def test_mqtt_discovery_listing_requires_admin_and_escapes_metadata(setup):
+    _, path, _ = setup
+
+    class CandidateService:
+        def mqtt_discovery_candidates(self):
+            return [{"candidate_id": "c1", "provider_id": "broker", "config_topic": "homeassistant/sensor/a/config", "metadata": {"name": "<script>bad</script>"}, "mapping": {"topic": "room/temp"}, "diagnostic": None, "revision": "rev"}]
+
+    app = create_app(path, application_service=CandidateService())
+    assert app.test_client().get("/api/v1/mqtt/discovery/candidates").status_code == 401
+    client = authorize(app)
+    response = client.get("/api/v1/mqtt/discovery/candidates")
+    assert response.status_code == 200
+    assert response.get_json()["candidates"][0]["revision"] == "rev"
+    page = client.get("/configuration/mqtt_discovery")
+    assert page.status_code == 200
+    assert "&lt;script&gt;bad&lt;/script&gt;" in page.get_data(as_text=True)
+    assert "<script>bad</script>" not in page.get_data(as_text=True)
+
+
+def test_mqtt_discovery_review_controls_persist_and_revoke(tmp_path):
+    import json
+    from types import SimpleNamespace
+    from robot.config import ConfigRepository
+    from robot.runtime import build_runtime
+    from robot.ui import MemoryEyeDisplay
+    from tests.test_mqtt_provider import broker
+
+    settings = broker(sources=[], discovery={"enabled": True, "prefix": "homeassistant"})
+    config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,), startup_ready_sound_enabled=False)
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+    runtime._application_service._lifecycle = SimpleNamespace(config_repository=ConfigRepository(path), path=path)
+    provider = runtime._mqtt_providers[0]
+    provider._discovery_message("homeassistant/sensor/room/temp/config", json.dumps({"stat_t": "room/temp", "dev_cla": "temperature", "unit_of_meas": "°C"}).encode())
+    app = create_app(path, application_service=runtime._application_service)
+    assert app.test_client().post("/api/v1/mqtt/discovery/candidates", json={}).status_code == 401
+    client = authorize(app)
+    page = client.get("/configuration/mqtt_discovery")
+    candidate = runtime._application_service.mqtt_discovery_candidates()[0]
+    data = {"csrf_token": csrf(page), "provider_id": candidate["provider_id"], "candidate_id": candidate["candidate_id"], "revision": candidate["revision"], "mapping": json.dumps(candidate["mapping"]), "display_name": "Kitchen", "action": "edit"}
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
+    data["action"] = "approve"
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
+    assert RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
+    data["action"] = "revoke"
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
+    assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0]["discovery_approvals"]
+    data["action"] = "reject"
+    assert client.post("/configuration/mqtt-discovery/review", data=data).status_code == 302
+    assert runtime._application_service.mqtt_discovery_candidates()[0]["rejected"]
+
+
+def test_mqtt_discovery_null_mapping_uses_structured_controls_and_disables_approval(setup):
+    _, path, _ = setup
+    class Candidates:
+        def mqtt_discovery_candidates(self):
+            return [{'candidate_id': 'a' * 32, 'provider_id': 'room', 'config_topic': 'homeassistant/sensor/a/config',
+                     'metadata': {}, 'mapping': None, 'diagnostic': 'ambiguous_semantics',
+                     'revision': 'r', 'edit': None, 'approval': None, 'rejected': False}]
+    app = create_app(path, application_service=Candidates())
+    page = authorize(app).get('/configuration/mqtt_discovery').get_data(as_text=True)
+    assert 'MQTT mapping (JSON)' not in page
+    assert 'Incomplete or partially supported' in page
+    assert 'name="topic"' in page and 'name="quantity"' in page
+    assert 'value="approve" disabled' in page
+    assert 'Broker connection' in page and 'Device availability' in page

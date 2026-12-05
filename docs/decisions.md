@@ -398,3 +398,80 @@ conversion at startup remains rejected because configuration changes must be
 deliberate, reviewable and recoverable; an explicit one-time migration tool
 handles older JSON files. This decision affects configuration files only, not
 PHOS JSON APIs, MCP payloads, or the `phos-hw` JSON Lines protocol.
+
+## ADR-027 — Shared physical provider lifecycle and native observation ingress
+
+**Status:** Accepted for the native provider foundation.
+
+Physical observation providers use a small asynchronous `PhysicalProvider`
+contract. Register each instance through the existing Core behavior registry,
+which enforces distinct provider IDs and owns startup/shutdown. A lifecycle
+adapter isolates optional-provider failures and bounds cooperative activation/
+cleanup; implementations remain responsible for their background work and I/O.
+
+Validated immutable observations enter the existing Core event bus through an
+awaited sink. Serial delivery provides bounded backpressure without a new queue,
+event bus, sensor manager or state store. Blocking drivers remain off the event
+loop. The runtime binds the canonical native provider to existing sensor services;
+new instances cannot implicitly become alternative public snapshot sources.
+
+The native adapter reuses `ControllerService` protocol, heartbeat, negotiation,
+reconnect and hot-reconfiguration machinery. Existing telemetry callbacks remain
+compatible for direct consumers, while runtime composition selects the provider
+ingress path. Touch and expressive LED output keep their existing services.
+The internal envelope does not change REST/MCP contracts or history semantics.
+
+MQTT is an optional observation-only provider; at the time this ADR was
+accepted, ESPHome Native API remained a subsequent optional provider. Distributed source
+configuration, spatial/fusion logic, source-aware history and public contract
+extensions remain separate milestones. Reject a second provider/sensor manager,
+third event bus, universal actuation API or required network/cloud dependency.
+
+
+## ADR-028 — Dynamic MQTT configuration within the existing provider lifecycle
+
+**Status:** Accepted for the requested MQTT broker administration capability.
+
+The parent application service serializes canonical MQTT saves with discovery
+reviews, checks editor revisions and persists validated desired settings before
+runtime reconciliation. A registered lifecycle applier hands work to the runtime
+event loop. Extend the existing Core behavior registry with provider activation
+and retirement; do not add another provider manager or a general hot reload
+framework. Equivalent brokers retain their connections. Only affected instances
+are fenced, stopped and replaced, with advancing replacement generations.
+
+Configuration application and broker connectivity are distinct. Partial cleanup
+or activation failure remains visible and retryable without interrupting native
+operation or unrelated brokers. Shutdown serializes with registry mutations.
+Persistently invalidate discovery approvals when endpoint, security identity,
+TLS, discovery namespace or clock trust changes. A new broker cannot import
+another broker's approvals. Only explicit review against a current announcement
+can authorize those mappings again. Retired callbacks cannot deliver queued
+observations or write invalidations into a replacement's configuration.
+
+## ADR-029 — ESPHome Native API foundation is encrypted, read-only inventory
+
+**Status:** Accepted for milestone 05A.
+
+ESPHome Native API devices are optional explicit `PhysicalProvider` instances
+using `aioesphomeapi` only when its optional dependency is installed. Each
+provider requires a Noise encryption-key reference resolved through
+`SecretsService`; no unencrypted fallback, discovery, Home Assistant dependency,
+or control/service API is permitted. The existing provider lifecycle owns
+activation, bounded reconnect, replacement, retirement, and shutdown.
+
+05A retrieves sanitized device identity and a bounded entity-description
+inventory, and registers state callbacks solely to establish a safe future
+subscription boundary. State frames—including initial snapshots—are not
+measurements in this milestone: they do not enter canonical ingress, native
+snapshots, temporal history, external MCP observations, or any public
+provider-specific tool. Explicit semantic entity mapping and authorization are
+the separate 05B acceptance boundary. This preserves MQTT/native isolation and
+prevents connectivity from becoming source authorization.
+
+**Implementation update:** Subsequent 05B/05C work implemented the ESPHome
+provider, semantic entity mapping, separate authorization, Web Admin, and the
+current authorized physical-context projection. The original decision remains
+the security and scope boundary: encrypted explicit devices, observation-only
+access, and no authorization from connectivity. See the [current ESPHome guide](esphome-native-api.md)
+and [roadmap](roadmap.md) for present status and verification limits.

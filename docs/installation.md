@@ -40,13 +40,29 @@ The APT packages are `build-essential`, `ca-certificates`, `git`, `i2c-tools`,
 `python3-picamera2`, `python3-pyaudio`, `python3-smbus`, `python3-tk`, `python3-venv`,
 `rpicam-apps`, and `wget`.
 `.[all]` includes Web Admin/Remote API, Vision, voice (Vosk, Piper, Cartesia,
-and ElevenLabs integrations), AWS, environmental sensing, IMU, LED-ring, and
-USB/serial controller Python support.
+and ElevenLabs integrations), AWS, environmental sensing, IMU, LED-ring,
+USB/serial controller Python support, and optional ESPHome Native API/mDNS
+support (`aioesphomeapi` and `zeroconf`). ESPHome remains disabled unless it is
+explicitly configured.
 
 The optional controller transport uses `pyserial` (included by `.[all]`; install
 `.[hardware-controller]` for that dependency alone). It is disabled by default;
 configure a specific serial device path in `hardware_controller.serial.device`.
 PHOS does not perform USB-device discovery or poll controller sensors.
+
+For a constrained installation that needs only ESPHome support in addition to
+the base package, install the existing optional extra into the PHOS environment:
+
+```bash
+.venv/bin/python -m pip install -e '.[esphome]'
+```
+
+This installs both the Native API client and the optional mDNS discovery library;
+without the extra, ESPHome remains optional and reports dependency unavailability
+rather than preventing PHOS from starting. The Web Admin currently supports
+manual ESPHome onboarding; installing the discovery library does not expose
+dynamic ESPHome discovery controls in the UI. See the
+[ESPHome Native API guide](esphome-native-api.md).
 
 ### OpenCV provider invariant
 
@@ -88,7 +104,7 @@ sudo apt update
 sudo apt install -y build-essential ca-certificates git i2c-tools libcap-dev opencv-data python3-dev python3-opencv python3-picamera2 python3-pyaudio python3-smbus python3-tk python3-venv rpicam-apps wget
 python3 -m venv --system-site-packages .venv
 .venv/bin/python -m pip install --upgrade pip setuptools wheel
-.venv/bin/pip install -e '.[all]'
+.venv/bin/python -m pip install -e '.[all]'
 ```
 
 Then prepare the model below and run the installer smoke-check commands. The
@@ -96,7 +112,7 @@ script remains the recommended path because it performs those steps consistently
 
 ```bash
 .venv/bin/python -c "import robot; from robot.config import RuntimeConfig; RuntimeConfig.from_file(); print('PHOS configuration ready')"
-.venv/bin/pip check
+.venv/bin/python -m pip check
 ```
 
 Alternative source transfer: review the destination in `run_pi.sh` and run it
@@ -195,9 +211,9 @@ cd ~/phos
 PYTHONPATH=src .venv/bin/python -m robot.main --config config/phos.yaml
 ```
 
-Check that the startup version matches `robot.__version__`  and that the logged configuration path is the file you
-edited. The checked-out commit is tagged `1.9.0`; do not treat that mismatch as
-resolved release metadata. Escape leaves fullscreen; Ctrl+C stops PHOS. Stop
+Check that the startup version matches `robot.__version__` and that the logged configuration path is the file you
+edited. A source version does not by itself establish a published release; check
+the repository's release/tag history when that distinction matters. Escape leaves fullscreen; Ctrl+C stops
 this process before installing/starting the production service below.
 
 When web is enabled, open `http://<PI-LAN-IP>:8080/`, enter `phos`, set a different

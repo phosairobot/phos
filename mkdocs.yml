@@ -102,6 +102,8 @@ nav:
           - MCP agent integration: mcp-overview.md
           - Connect your first MCP client: developer-quickstart.md
           - REST API: remote-api.md
+          - MQTT observations: mqtt.md
+          - ESPHome over MQTT: esphome-mqtt.md
           - Web Admin overview: web-admin-overview.md
           - Web Admin manual: web-administration.md
       - Skins:
@@ -132,10 +134,21 @@ nav:
           - MCP protocol reference: mcp.md
           - API contract notes: api.md
           - Hardware controller protocol: hardware-controller.md
+          - MQTT observations: mqtt.md
+          - ESPHome over MQTT: esphome-mqtt.md
+          - ESPHome Native API foundation: esphome-native-api.md
           - Display & expressions: visual-system.md
           - Vision pipeline: vision.md
           - Vision model evaluation: vision-model-evaluation.md
           - TTS providers & playback: tts.md
+      - Physical intelligence proposals:
+          - Vision & architecture audit: architecture/physical-intelligence-vision.md
+          - Universal connectivity: architecture/universal-connectivity.md
+          - Physical provider interface: architecture/physical-provider-interface.md
+          - Physical observation model: architecture/physical-observation-model.md
+          - Physical world model: architecture/physical-world-model.md
+          - MCP semantic contract: architecture/mcp-semantic-contract.md
+          - MCP differentiation: strategy/mcp-differentiation.md
       - Extend & contribute:
           - Contributing & project status: contributing.md
           - Documentation guide: documentation.md
