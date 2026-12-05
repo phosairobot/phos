@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Physical provider interface and lifecycle
 
 Status: native, optional MQTT, and optional ESPHome Native API providers implemented.

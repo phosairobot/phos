@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Website and documentation audit
 
 **Audit basis:** checked-out repository, MkDocs configuration, documentation,

@@ -229,15 +229,17 @@ and read status or physical context before requesting an action.
 continue to the same client guide.
 
 
-The installer targets Debian-based Raspberry Pi OS on `armv7l` or `aarch64`. It
-installs required OS packages, creates `.venv` with system site packages,
-installs `.[all]`, downloads the verified local expression ONNX model, and runs
-a smoke check.
+The documented full-install baseline is Raspberry Pi OS with a graphical
+desktop, Python 3.11 or newer, and Raspberry Pi 3 (`armv7l` or `aarch64`). The
+installer's initial OS/architecture checks are broader than validated board and
+OS-release support; they do not establish compatibility with every Debian-like
+distribution. It installs required OS packages, creates `.venv` with system
+site packages, installs `.[all]`, downloads the verified local expression ONNX
+model, and runs a smoke check.
 
 ```bash
 git clone https://github.com/phosairobot/phos.git
 cd phos
-git switch dev
 ./scripts/install-phos.sh
 ```
 
@@ -285,9 +287,12 @@ it with the virtual environment activated. CI also compiles Python sources and
 builds documentation with `mkdocs build --strict` after installing
 `requirements-docs.txt`.
 
-MCP support requires Python 3.11 or newer; the base package supports Python
-3.9+. The [installation guide](docs/installation.md) covers display, camera,
-I2C, voice, Web Admin, controller, and service prerequisites.
+The base package metadata declares Python 3.9 or newer. The documented full
+Raspberry Pi installation baseline and MCP/ESPHome optional dependencies use
+Python 3.11 or newer. CI uses Python 3.11; broader compatibility has not been
+established by that matrix. The [installation guide](docs/installation.md)
+covers the required display and optional camera, I2C, voice, Web Admin,
+controller, and service prerequisites.
 
 ## Repository structure
 

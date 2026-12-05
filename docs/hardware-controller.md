@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # External hardware controllers — phos-hw v1
 
 PHOS implements the `phos-hw` v1 external-controller boundary. The official
@@ -20,14 +27,30 @@ outputs. It does not replace the Pi runtime.
 
 ```mermaid
 flowchart TD
-  sensors[Physical sensors] --> controller[Compatible microcontroller]
+  sensors[Physical sensors] --> controller[Optional compatible microcontroller]
   controller -->|phos-hw v1 observations over serial| adapter[Pi controller adapter]
   adapter --> context[PHOS semantic services and context]
-  context -->|MCP resources and notifications| agent[External MCP client / agent]
-  agent -->|MCP tools| services[Permission-checked application services]
+  context --> server[PHOS MCP server]
+  agent[External AI agent / model] <--> host[External MCP host]
+  host --> client[MCP client]
+  server -->|MCP resource data| client
+  server -.->|URI-only resource cues| client
+  client -.->|MCP tool requests| server
+  server --> services[Permission-checked application services]
+  services -->|Semantic result| server
+  server -->|Tool result| client
   services --> intent[Runtime LED arbitration]
   intent -->|phos-hw v1 set_led_animation| controller
   controller --> leds[Physical LED output]
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef aiAgent fill:#5B21B6,stroke:#C4B5FD,color:#fff
+  classDef protocol fill:#312E81,stroke:#818CF8,color:#fff
+  classDef hardware fill:#334155,stroke:#94A3B8,color:#fff
+  class sensors,controller,leds hardware
+  class adapter,context,server,services,intent phos
+  class agent aiAgent
+  class host,client protocol
+  style controller stroke-dasharray: 5 4
 ```
 
 ESP32 is the official reference firmware implementation. The protocol is not
@@ -232,3 +255,17 @@ The PHOS controller protocol, reconnect lifecycle, capability discovery, and
 controller-backed sensor/LED integration are implemented and automatically
 tested. Use the [official companion firmware](https://github.com/phosairobot/phos-esp32)
 and follow the wiring and protocol setup instructions.
+
+### Troubleshooting connection and LED availability
+
+| Symptom | Check | Supported action and expected result |
+| --- | --- | --- |
+| Controller is not connected or has no active device | In **Connectivity → Hardware Controller**, compare **State**, **Configured device**, **Active device**, **Protocol**, **Last heartbeat** and **Capabilities**. | Refresh the available ports and confirm the saved serial device/baud rate and the USB data connection. The PHOS status should show an active controller session and a valid protocol after a compatible controller reports in. Follow the companion firmware's own instructions for its build/flash issues; firmware behavior was not independently audited here. |
+| No valid protocol or capabilities are reported | Inspect **Recent messages** in the controller status panel and check whether capabilities have been reported for the current connection. | Correct the configured connection or use a compatible `phos-hw` v1 controller. Do not infer sensor or LED capability from a serial connection alone. |
+| Controller-backed readings are absent or stale | Check the corresponding **Sensors** status and the controller's reported capabilities/Recent messages. | Confirm the required sensor is supported and the controller is reporting its data. PHOS keeps missing or stale readings unavailable; this does not establish a sensor failure cause without hardware inspection. |
+| LED output is unavailable | Check connection status, the active LED capability, and **LED Output** status. | The controller must be connected and advertise LED capability before PHOS sends resolved semantic LED commands. The status panel distinguishes unavailable output from a requested animation; PHOS does not expose a raw pin/animation command. |
+
+These checks use existing Web Admin state and bounded in-memory diagnostics;
+they do not independently verify the companion firmware, wiring, electrical
+assembly or physical LED response. See [the protocol contract](#protocol) and
+[hardware evidence](hardware.md#ws2812b-rgb-led-ring).

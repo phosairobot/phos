@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Remote API
 
 PHOS exposes a versioned, provider-neutral remote API for observing and
@@ -18,6 +25,13 @@ Unauthenticated `/api/...` requests receive JSON `401` errors, not login-page
 redirects. A session that still must change its initial password receives JSON
 `403` until that is completed.
 
+This API is an authenticated Web Admin adapter, not an independent bearer-token
+integration identity. The `/api/v1` blueprint is explicitly exempted from the
+Flask-WTF CSRF validator; do not assume the CSRF protection on Web Admin forms
+also applies to JSON API mutations. This is a security-review limitation, not
+a claim that the session cookie is an API token. See the private Step 12 audit
+for source evidence and the recommended separate review.
+
 The listener uses canonical `web.host` and `web.port` configuration and requires
 a restart after changes. The committed configuration is loopback `127.0.0.1` on
 port `8080`; do not assume that port when connecting to another installation.
@@ -36,7 +50,8 @@ curl --cookie "$PHOS_ADMIN_COOKIE" http://127.0.0.1:8080/openapi.json
 
 ## Read endpoints
 
-All read endpoints use `GET` and return JSON.
+Read endpoints use `GET`; all return JSON except `/api/v1/events`, which is an
+SSE stream.
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -53,6 +68,9 @@ All read endpoints use `GET` and return JSON.
 | `/api/v1/overlay` | Environmental, manual, and resolved ambient-overlay intent. |
 | `/api/v1/config` | Saved and active canonical non-secret configuration. |
 | `/api/v1/settings/mcp` | MCP listener configuration and live listener status; only `enabled` and `port` are writable. |
+| `/api/v1/mqtt/discovery/candidates` | Inactive MQTT discovery candidates for administrative review. |
+| `/api/v1/backgrounds/assets` | Safe managed background asset metadata. |
+| `/api/v1/events` | Authenticated Server-Sent Events stream; not JSON and not a WebSocket. |
 
 For example:
 
@@ -63,6 +81,49 @@ curl --cookie "$PHOS_ADMIN_COOKIE" http://127.0.0.1:8080/api/v1/environment
 
 Unavailable, stale, disabled, and warming-up sensor states remain explicit in
 responses; clients must not treat missing measurements as current data.
+
+### Complete `/api/v1` operation inventory
+
+The route inventory below is from the registered Flask blueprint. All routes
+are behind the Web Admin session authentication boundary. Routes with a JSON
+request body require a JSON object and use the common API error envelope;
+voice-session start/stop/cancel and overlay deletion do not require a body.
+Endpoint-specific validation and response fields are described below and in
+the checked-in OpenAPI contract.
+The `/v1` path is implemented version naming, not a separately documented
+backward-compatibility guarantee.
+
+| Method | Path | Purpose |
+|---|---|---|
+| GET | `/api/v1/status` | Consolidated semantic status. |
+| GET, PATCH | `/api/v1/settings/mcp` | Read MCP listener status; change only enabled/port. |
+| GET, POST | `/api/v1/state` | Read state; request a supported lifecycle transition. |
+| GET | `/api/v1/environment` | Environmental availability and measurements. |
+| GET | `/api/v1/motion` | IMU/motion availability and snapshot. |
+| GET | `/api/v1/presence` | Provider-neutral presence projection. |
+| GET | `/api/v1/attention` | Attention state and target projection. |
+| GET | `/api/v1/voice` | Voice/STT status and last transcript metadata. |
+| POST | `/api/v1/voice/listen` | Start one explicit finite capture session. |
+| POST | `/api/v1/voice/stop` | Stop the active capture session. |
+| POST | `/api/v1/voice/cancel` | Cancel and discard the active session. |
+| POST | `/api/v1/speak` | Accept/schedule one bounded speech request. |
+| GET | `/api/v1/observed-expression` | Latest uncertain expression observation. |
+| GET | `/api/v1/health` | Runtime and subsystem health. |
+| GET | `/api/v1/capabilities` | Readable vocabulary and writable command metadata. |
+| GET, POST, DELETE | `/api/v1/overlay` | Read resolved overlays; set or clear a temporary semantic overlay override. |
+| GET, PATCH | `/api/v1/config` | Read or validate/save canonical non-secret runtime configuration. |
+| GET, POST | `/api/v1/mqtt/discovery/candidates` | List and administer inactive MQTT discovery candidates. This is an administrative route, not broker topic publishing. |
+| GET | `/api/v1/backgrounds/assets` | List safe managed background assets. |
+| POST | `/api/v1/backgrounds` | Configure supported semantic-state backgrounds. |
+| POST | `/api/v1/expression` | Request a writable semantic expression. |
+| POST | `/api/v1/visual-source` | Persist and apply a supported semantic visual source. |
+| POST | `/api/v1/signal` | Request a canonical transient user signal. |
+| GET | `/api/v1/events` | SSE stream of bounded semantic change events. |
+
+These are 30 registered method/path operations across 24 route paths. The MCP
+server and MQTT broker are separate interfaces; Web Admin page actions are not
+additional `/api/v1` routes. `/openapi.json` and `/docs` are authenticated API
+documentation surfaces, not members of this blueprint.
 
 ## Semantic LED signal
 
@@ -95,8 +156,11 @@ a provider/capture failure. Observable event names are
 `voice_transcription_started`, `voice_transcription_completed`,
 `voice_empty_utterance`, `voice_session_cancelled`, and `voice_error`.
 
-The voice API exposes capture/transcription status only; transcript command
-interpretation and robot actions are not implemented.
+When local interaction is enabled, PHOS also passes a completed transcript to
+the configured deterministic interaction resolver. A recognized command is
+executed only when `interaction.execution_enabled` is true; this is disabled by
+default. Only the implemented command catalog is accepted. See
+[Voice Commands](voice-commands.md) for the exact phrases and limitations.
 
 ## Speak
 

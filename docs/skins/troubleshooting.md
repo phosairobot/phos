@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Skin Troubleshooting
 
 Start with the exact error, the active configuration directory, and whether the
@@ -78,6 +85,8 @@ package as the source for a skin's personality when using internal helpers.
 | --- | --- |
 | Runtime appearance service not ready | Wait until the running display/services are ready, then retry. Importing a package does not start the runtime. |
 | Saved skin differs from visible skin | Check Global Appearance versus Follow Active Agent and the selected agent's current activity lease. A higher-priority eligible active agent may be visible. |
+| An agent's skin remains after its client disconnects or its credential is revoked | In Follow Active Agent mode, the accepted-activity lease expires after that agent's configured inactivity timeout. Disconnecting or revoking a credential does not immediately clear an existing lease. Wait for expiry or let another eligible agent with higher priority become active; inspect **Active Appearance** in Settings → Agents. |
+| A direct global appearance change is later replaced | Check whether a global skin is saved or Follow Active Agent is active. The selected skin is a complete appearance source and can be reapplied during reconciliation; direct appearance controls do not edit the skin package. Export/edit/import a custom package for a reusable skin change. |
 | Preview remains after leaving the page | Live Preview has no expiry timer. Apply the intended skin, reconcile normal appearance, or restart. |
 | Missing custom backgrounds | Explicit Preview/Apply reports and drops missing state assignments; automatic selected-agent appearance falls back to global instead. Restore the files or export/reimport a complete package. |
 | Apply failed | The application attempts to restore the previous saved configuration. Some live work may already have occurred; inspect active status and retry or use the normal restart workflow. |

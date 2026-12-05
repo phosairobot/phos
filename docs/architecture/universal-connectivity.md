@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Universal connectivity within a bounded scope
 
 Status: native serial, optional MQTT, and optional ESPHome Native API observation

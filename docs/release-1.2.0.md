@@ -1,4 +1,15 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # PHOS 1.2.0 release record
+
+The release-gate list below is preserved from the pre-tag release-candidate
+snapshot. A 1.2.0 tag now exists; this record does not establish that every
+historical gate was subsequently completed.
 
 The authoritative version is `robot.__version__` in `src/robot/__init__.py`.
 Setuptools packaging, startup logging, Web Admin status, and the documentation

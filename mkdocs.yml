@@ -81,90 +81,100 @@ extra:
 
 extra_css:
   - assets/css/phos.css
+  - assets/css/visual-zoom.css
+  - assets/css/mermaid-render.css
+
+extra_javascript:
+  - assets/vendor/mermaid-12.4.1.min.js
+  - assets/javascripts/mermaid-render.js
+  - assets/javascripts/visual-zoom.js
 
 nav:
   - Home: index.md
 
-  - User & Maker Guide:
-      - Start here:
+  - User Guide:
+      - Getting Started:
           - Discover PHOS: discover.md
           - Core capabilities: features.md
           - How PHOS works: how-phos-works.md
           - Use cases: use-cases.md
-      - Build & install:
+      - Connect AI Agents:
+          - Agent integration overview: mcp-overview.md
+          - Connect your first MCP client: developer-quickstart.md
+      - Hardware & Requirements:
           - Build overview: build-phos.md
           - Hardware requirements: hardware-overview.md
           - Hardware BOM: hardware-bom.md
+      - Installation & Setup:
           - Installation overview: installation-overview.md
           - Installation & setup: installation.md
-          - Sensors, controllers & wiring: hardware.md
-      - Connect & configure:
-          - MCP agent integration: mcp-overview.md
-          - Connect your first MCP client: developer-quickstart.md
-          - REST API: remote-api.md
-          - MQTT observations: mqtt.md
-          - ESPHome over MQTT: esphome-mqtt.md
+      - Using PHOS:
           - Web Admin overview: web-admin-overview.md
           - Web Admin manual: web-administration.md
-      - Skins:
-          - Overview: skins/index.md
-          - Built-in Skins: skins/built-in.md
-          - Skin Architecture: skins/architecture.md
-          - Skin Structure: skins/structure.md
-          - Configuration Reference: skins/configuration.md
-          - Creating a Custom Skin: appearance/creating-skins.md
-          - Installing and Activating Skins: skins/installing.md
-          - Troubleshooting: skins/troubleshooting.md
-      - Perception & interaction:
           - Expressive behaviors: vision-expressions.md
-          - Environmental sensors: environmental-awareness.md
-          - Motion sensors: motion-awareness.md
           - Voice (TTS & STT): voice.md
           - Voice commands: voice-commands.md
+      - Sensors and External Devices:
+          - Environmental sensors: environmental-awareness.md
+          - Motion sensors: motion-awareness.md
+          - External devices (MQTT & ESPHome): external-devices.md
+          - ESPHome Native API: esphome-api.md
+      - Personalization:
+          - Overview: skins/index.md
+          - Built-in Skins: skins/built-in.md
+          - Installing and Activating Skins: skins/installing.md
+          - Troubleshooting: skins/troubleshooting.md
 
-  - Developer & Architecture:
-      - Architecture & runtime:
+  - Technical Documentation:
+      - Architecture:
           - Architecture overview: architecture.md
           - Accepted decisions: decisions.md
-          - Implementation state: current-state.md
-          - Development, configuration & testing: development.md
-          - Configuration migration: configuration-migration.md
-          - AI provider strategy: ai.md
-      - Protocols & subsystem references:
-          - MCP protocol reference: mcp.md
-          - API contract notes: api.md
-          - Hardware controller protocol: hardware-controller.md
-          - MQTT observations: mqtt.md
-          - ESPHome over MQTT: esphome-mqtt.md
-          - ESPHome Native API foundation: esphome-native-api.md
-          - Display & expressions: visual-system.md
-          - Vision pipeline: vision.md
-          - Vision model evaluation: vision-model-evaluation.md
-          - TTS providers & playback: tts.md
-      - Physical intelligence proposals:
-          - Vision & architecture audit: architecture/physical-intelligence-vision.md
+          - Physical intelligence vision: architecture/physical-intelligence-vision.md
           - Universal connectivity: architecture/universal-connectivity.md
           - Physical provider interface: architecture/physical-provider-interface.md
           - Physical observation model: architecture/physical-observation-model.md
           - Physical world model: architecture/physical-world-model.md
           - MCP semantic contract: architecture/mcp-semantic-contract.md
           - MCP differentiation: strategy/mcp-differentiation.md
-      - Extend & contribute:
-          - Contributing & project status: contributing.md
+      - Hardware & Electronics:
+          - Sensors, controllers & wiring: hardware.md
+          - Hardware controller protocol: hardware-controller.md
+          - MQTT observations: mqtt.md
+          - ESPHome over MQTT: esphome-mqtt.md
+          - ESPHome Native API foundation: esphome-native-api.md
+      - Software & Configuration:
+          - Development, configuration & testing: development.md
+          - Configuration migration: configuration-migration.md
+      - Agent Integration & APIs:
+          - AI provider strategy: ai.md
+          - MCP protocol reference: mcp.md
+          - API contract: api.md
+          - REST API setup: remote-api.md
+      - Subsystems:
+          - Display & expressions: visual-system.md
+          - Vision pipeline: vision.md
+          - Vision model evaluation: vision-model-evaluation.md
+          - TTS providers & playback: tts.md
+      - Skin Development:
+          - Skin architecture: skins/architecture.md
+          - Skin structure: skins/structure.md
+          - Skin configuration reference: skins/configuration.md
+          - Creating a custom skin: appearance/creating-skins.md
+      - Development:
+          - Contributing: contributing.md
           - Documentation guide: documentation.md
+      - Project Information:
+          - Current implementation state: current-state.md
+          - Roadmap: roadmap.md
+          - Releases overview: releases.md
+          - PHOS 1.9.0: release-1.9.0.md
+          - PHOS 1.8.0: release-1.8.0.md
+          - PHOS 1.7.0: release-1.7.0.md
+          - PHOS 1.4.0: release-1.4.0.md
+          - PHOS 1.3.0: release-1.3.0.md
+          - PHOS 1.2.0: release-1.2.0.md
+          - PHOS 1.1.0: release-1.1.0.md
+          - PHOS 1.0.0: release-1.0.0.md
           - Website audit: website-audit.md
           - License audit: LICENSE_AUDIT.md
-
-  - Roadmap: roadmap.md
-
-  - Releases:
-      - Releases overview: releases.md
-      - PHOS 1.9.0: release-1.9.0.md
-      - PHOS 1.8.0: release-1.8.0.md
-      - PHOS 1.7.0: release-1.7.0.md
-      - PHOS 1.4.0: release-1.4.0.md
-      - PHOS 1.3.0: release-1.3.0.md
-      - PHOS 1.2.0: release-1.2.0.md
-      - PHOS 1.1.0: release-1.1.0.md
-      - PHOS 1.0.0: release-1.0.0.md
 ##

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Physical observations, provenance and temporal evidence
 
 Status: internal ingress validation, bounded diagnostics and conservative clock

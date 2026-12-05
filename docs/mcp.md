@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # MCP reference — physical context and controlled expression
 
 New to MCP with PHOS? Start with
@@ -141,7 +148,7 @@ or PHOS safety protections.
 
 ## MCP Authentication & Security
 
-Configure authentication in **Settings → MCP**. Select **Bearer Token Only**,
+Configure authentication in **Settings → Network → MCP**. Select **Bearer Token Only**,
 **No Authentication**, or **Mixed Authentication**. For No Authentication and
 Mixed, choose the anonymous Standard or Observer profile. Web Administration
 shows a security warning and requires explicit confirmation before enabling
@@ -183,11 +190,13 @@ Recommended safeguards:
 
 ## Connecting Remote MCP Clients
 
-PHOS exposes Streamable HTTP at its configured endpoint, for example
-`http://<PHOS_IP>:8001/mcp`. An HTTPS tunnel or reverse proxy can provide a
-remote endpoint such as `https://example.ngrok-free.app/mcp`; these URLs are
-illustrative. The tunnel provides connectivity, while PHOS performs configured
-authentication and permission checks.
+PHOS exposes Streamable HTTP at its configured endpoint. The supplied
+configuration binds to loopback, so a client on another computer cannot reach
+it directly. A separately managed route can change reachability, but PHOS does
+not provide a remote relay or establish the safety of a tunnel or reverse
+proxy. Do not expose the endpoint publicly without a separately reviewed
+network and authentication design. The examples below are architectural
+illustrations, not a deployment recommendation or verified connection.
 
 ```text
 External MCP Client → HTTPS tunnel / reverse proxy → PHOS MCP Server
@@ -200,22 +209,21 @@ For a remote client, verify transport reachability, MCP initialization, tool
 discovery, Resource access, tool execution, and subscriptions separately. A
 successful connection alone does not prove every capability is available.
 
-### Example: connecting an AI assistant through an HTTPS tunnel
+### Third-party client compatibility
 
-ChatGPT is one example of a compatible MCP client; the same approach applies to
-other clients that support Streamable HTTP and the chosen authentication method.
+The PHOS repository verifies its own Streamable HTTP server with MCP SDK
+integration tests. It does not certify ChatGPT or any other named external
+product. Each product must independently support the required Streamable HTTP
+transport and the selected authentication method; tool, Resource, image and
+subscription support may differ. No named client should be treated as
+compatible solely because it implements some MCP features. Use its official
+client documentation and verify the actual connection and capabilities in a
+controlled environment before relying on it.
 
-1. Enable the PHOS MCP listener.
-2. In **Settings → MCP**, select Mixed Authentication only if anonymous access is needed.
-3. Select the least-privileged anonymous profile for the use case.
-4. Configure an HTTPS tunnel to forward to the PHOS MCP port.
-5. Configure the client with the resulting URL ending in `/mcp`.
-6. Use its supported authentication option, connect, and verify tool discovery.
-7. Test a read-only operation before requesting an authorized action.
-
-Not every MCP client supports unauthenticated Streamable HTTP, and client setup
-screens vary. In Bearer mode, supply an issued credential through the client's
-safe credential mechanism rather than a URL or command line.
+No client-specific UI steps are provided here because product versions and
+supported authentication settings have not been independently validated by
+PHOS. In Bearer mode, use a client's secure credential mechanism; never put the
+bearer in a URL or command line.
 
 ### Troubleshooting remote access
 
@@ -278,19 +286,20 @@ snapshot. Permissions are enforced by PHOS on every authenticated request.
 ## Connecting a client
 
 Use Streamable HTTP directly when the client supports it. For a local `stdio`
-connection from Claude Desktop, Claude Code, Cursor, or an IDE, the recommended
-adapter is [phos-mcp-bridge](https://github.com/phosairobot/phos-mcp-bridge)
-(**Node.js 20+**). It is maintained separately from the PHOS runtime.
+connection, the separately maintained
+[phos-mcp-bridge](https://github.com/phosairobot/phos-mcp-bridge)
+(**Node.js 20+**) is documented as an adapter for compatible clients. Its
+source and named-client compatibility are outside this repository.
 For a generic compatible client,
 connect to the configured endpoint (default `http://127.0.0.1:8001/mcp`) and
 send an already-issued bearer through an HTTP Authorization header when
 credential mode is enabled. See [Bridge authentication](#bridge-authentication)
 for the verified boundary and keep bearer values out of command lines.
 
-For a network-accessible Pi, the bridge's upstream URL is
-`http://<PHOS_IP>:8001/mcp`, using the actual configured address. Configure the
-listener/network or a tunnel as described in [remote clients](#connecting-remote-mcp-clients);
-the committed listener still binds only to loopback.
+For a network-accessible PHOS host, the bridge must be able to reach the
+configured endpoint. The committed listener binds only to loopback; any
+separate network route must be configured and secured by the operator. This
+guide does not certify a remote-access service or client product.
 
 ### Physical tool calls and retries
 
@@ -309,13 +318,18 @@ resource-permission logic:
 
 ```mermaid
 flowchart TD
-  client[Claude / IDE / Inspector] <-->|MCP stdio| bridge[phos-mcp-bridge]
+  client[Compatible stdio client] <-->|MCP stdio| bridge[phos-mcp-bridge]
   token[PHOS_MCP_TOKEN environment] --> bridge
   bridge <-->|Streamable HTTP / Authorization bearer| phos[PHOS MCP server]
   phos --> auth[BearerAgentAuthenticator] --> identity[AgentIdentity]
   identity --> profile[PermissionProfile] --> service[AgentApplicationService]
-  style bridge fill:#2e1065,stroke:#a855f7,color:#fff
-  style phos fill:#1e293b,stroke:#8b5cf6,color:#fff
+  classDef phos fill:#0F4C5C,stroke:#49E7FF,color:#fff
+  classDef protocol fill:#312E81,stroke:#818CF8,color:#fff
+  classDef externalService fill:#78350F,stroke:#FBBF24,color:#fff
+  class client protocol
+  class bridge externalService
+  class phos,auth,identity,profile,service phos
+  style bridge stroke-dasharray: 5 4
 ```
 
 The bridge reads its already-issued bearer from `PHOS_MCP_TOKEN` and injects it
@@ -344,13 +358,17 @@ node /path/to/phos-mcp-bridge/dist/index.js \
 
 For Inspector TUI, the current working syntax is:
 
+Replace `/path/to/phos-mcp-bridge` with the checkout containing the built
+external bridge. The address `192.0.2.10` below is reserved for documentation;
+replace it with the PHOS host address reachable from the client.
+
 ```bash
 PHOS_MCP_TOKEN='...' \
 npx --yes @modelcontextprotocol/inspector@latest --tui \
   --protocol-era modern \
-  node /Users/francescoazzola/Documents/dev/phos-mcp-bridge/dist/index.js \
+  node /path/to/phos-mcp-bridge/dist/index.js \
   -- \
-  --url http://192.168.1.127:8001/mcp
+  --url http://192.0.2.10:8001/mcp
 ```
 
 The bridge does not manage the credential. If PHOS rotates or revokes it, the
@@ -372,6 +390,38 @@ camera/provider objects, controllers, or raw runtime state. Available tools are
 `phos_set_state(state, duration_ms?)`. Input bounds, permission
 checks, semantic result documents, and sanitized error mapping are
 transport-independent.
+
+### Registered tool inventory
+
+Tool discovery is a static catalog. It does not mean the caller's profile is
+authorized for every tool, that optional hardware is available, or that a call
+will succeed. PHOS checks each operation through `AgentApplicationService`.
+See [permission profiles](#permission-profiles) for the permission boundary.
+
+| Tool | Input | Permission | Result / dependency |
+|---|---|---|---|
+| `phos_get_status` | None | `read_status` | Compact semantic runtime status; optional subsystem availability is reported. |
+| `phos_get_physical_context` | None | `read_physical_context` | Current qualified physical context; depends on configured sources. |
+| `phos_get_physical_assessment` | None | `read_physical_history` | Bounded evidence-quality assessment, not trend classification. |
+| `phos_query_measurements` | `metric` required; optional UTC `start`, `end`; `limit` 1–360, default 360 | `read_physical_history` | Bounded in-memory native history; window ≤ six hours; external MQTT/ESPHome readings are not retained here. |
+| `phos_list_physical_transitions` | Optional `event_type`; `limit` 1–360, default 100 | `read_physical_history` | Bounded in-memory semantic transition history. |
+| `phos_get_presence` | None | `read_perception` | Anonymous presence state/count/confidence; camera-dependent when configured. |
+| `phos_get_attention` | None | `read_perception` | Semantic attention state and non-identifying target fields. |
+| `phos_get_observed_expression` | None | `read_perception` | Uncertain selected-face observation or unavailable status. |
+| `phos_get_visible_objects` | None | `read_perception` | Bounded on-demand labels from configured Vision/NanoDet; no image or boxes. |
+| `phos_get_camera_snapshot` | None | `read_camera_snapshot` | Cached JPEG image plus capture metadata; active Vision frame required; one request/second/identity. |
+| `phos_capture_camera_snapshot` | None | `read_camera_snapshot` | Waits up to three seconds for a later pipeline frame; four pending waits maximum; same rate limit. |
+| `phos_set_expression` | `expression`: supported writable expression | `control_expression` | Semantic expression request; local behavior/rendering may supersede its visible effect. |
+| `phos_set_state` | `state`: `thinking` or `idle`; optional integer `duration_ms` | `control_visual_state` | Agent-owned temporary visual lease; `thinking` requires 250–60000 ms; `idle` releases the caller's lease. Unknown fields are rejected. |
+| `phos_speak` | `text`: non-empty string, maximum 500 characters | `control_voice` | Accepted/scheduled semantic speech request; not proof of synthesis or audible playback. |
+| `phos_sleep` / `phos_wake` | None | `control_sleep` | Request normal semantic transition to sleeping/idle. |
+| `phos_signal_user` | `signal`: `success`, `warning`, `error`, or `attention` | `signal_user` | Requests transient semantic signal; requires a running, available signal path. |
+
+All structured tools return the application service's documented JSON result;
+camera tools return MCP image content and a text metadata block. MCP input
+validation and application errors become tool errors with sanitized category
+text, not HTTP status codes. The `mcp/server.py` tool definitions and
+`AgentApplicationService` are authoritative for exact schemas and behavior.
 
 `phos_set_state` owns only a temporary, identity-scoped visual lease. It accepts
 `thinking` with a required integer `duration_ms` from 250 through 60000, or
@@ -410,13 +460,17 @@ The OpenCV Zoo asset is Apache-2.0. Requests may report unavailable for no/stale
 frame or disabled Vision, busy for an active inference, and timeout when the
 bounded on-demand request expires. No frames or detections are persisted.
 
-| Resource | MIME type | Purpose |
-| --- | --- | --- |
-| `phos://status` | `application/json` | Compact semantic robot status. |
-| `phos://physical-context` | `application/json` | Current Semantic Physical Context. |
-| `phos://physical-context/assessment` | `application/json` | Read-only bounded temporal evidence and source availability. |
-| `phos://environment` | `application/json` | Current environmental semantic context. |
-| `phos://vision/snapshot` | `image/jpeg` | Current on-demand camera snapshot. |
+| Resource URI | MIME type and data | Read permission | Subscription / availability |
+| --- | --- | --- | --- |
+| `phos://status` | `application/json`; compact semantic status such as runtime state and subsystem availability | `read_status` | Change cues on mapped status transitions; status remains readable when optional features are unavailable. |
+| `phos://physical-context` | `application/json`; current qualified environment, air quality, motion, presence, attention, expression and authorized external observations when available | `read_physical_context` | Change cues on mapped semantic transitions; missing sources are unavailable/null, not zero. |
+| `phos://physical-context/assessment` | `application/json`; bounded evidence and availability/age fields for retained metrics | `read_physical_history` | Change cues on mapped environmental/air-quality evidence transitions; historical evidence is bounded and in memory. |
+| `phos://environment` | `application/json`; environmental section of the physical context | `read_physical_context` | Change cues on environment/availability transitions; numeric samples alone do not trigger cues. |
+| `phos://vision/snapshot` | `image/jpeg`; current pipeline frame | `read_camera_snapshot` | No change cue; camera/Vision must be available. |
+
+Resource discovery is also static and does not apply per-resource permission
+filtering. Each content read does apply its mapped permission. See the
+subscription security note below for the separate URI-change metadata behavior.
 
 - `phos://status` — compact agent-facing semantic status.
 - `phos://physical-context` — provider-independent semantic physical context.
@@ -501,12 +555,14 @@ hardware generation identifier.
 The `phos-mcp-bridge` dynamically forwards MCP Resources, so no bridge-specific
 snapshot implementation is required. Set `PHOS_MCP_TOKEN` as described in
 [Bridge authentication](#bridge-authentication) when PHOS uses bearer
-credentials. For a trusted-LAN PHOS endpoint:
+credentials. Replace `/path/to/phos-mcp-bridge` with the built external bridge
+checkout and `192.0.2.10` with the PHOS address reachable from this client.
+For a trusted-LAN PHOS endpoint:
 
 ```bash
 npx --yes @modelcontextprotocol/inspector@latest --cli \
-  node /Users/francescoazzola/Documents/dev/phos-mcp-bridge/dist/index.js \
-  --url http://192.168.1.127:8001/mcp \
+  node /path/to/phos-mcp-bridge/dist/index.js \
+  --url http://192.0.2.10:8001/mcp \
   --method resources/list
 ```
 
@@ -515,8 +571,8 @@ with the Inspector CLI syntax supported by the installed version, for example:
 
 ```bash
 npx --yes @modelcontextprotocol/inspector@latest --cli \
-  node /Users/francescoazzola/Documents/dev/phos-mcp-bridge/dist/index.js \
-  --url http://192.168.1.127:8001/mcp \
+  node /path/to/phos-mcp-bridge/dist/index.js \
+  --url http://192.0.2.10:8001/mcp \
   --method resources/read --uri phos://vision/snapshot
 ```
 
@@ -558,10 +614,15 @@ listener and coalesces duplicate pending resource URIs. MCP subscriptions are
 not an event log: there is no replay, no history, and no raw sensor-telemetry
 push. Updates while disconnected are not replayed; reconnect, open a new
 listen stream, and read current Resources. In credential mode each subscription
-request is authenticated, but subscription authorization is deliberately
-cue-only: `ResourceUpdated` contains only a URI, and every subsequent
-`resources/read` authenticates and applies the resource permission again. A
-subscription therefore cannot disclose a protected camera frame to an observer.
+request is authenticated, but the current PHOS implementation does not apply
+the requested URI's read permission when registering the subscription or
+broadcasting `ResourceUpdated`. The notification contains only a URI, but its
+timing can reveal that a protected resource changed to a client that cannot read
+that resource. Every subsequent `resources/read` authenticates and applies the
+resource permission again; this prevents content disclosure, but not
+change-metadata disclosure. Do not treat URI subscriptions as per-resource
+confidentiality boundaries. This limitation is recorded as provisional finding
+STEP08-IMPL-01; no fix is claimed here.
 Presence changes (`no_one` / `person_present`) and semantic attention changes
 both update `phos://physical-context`. The re-read projection contains only
 anonymous presence state, count, and reliable confidence plus semantic attention

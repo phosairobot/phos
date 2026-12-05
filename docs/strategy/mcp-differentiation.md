@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # MCP differentiation: physical evidence and expressive interaction
 
 Status: product and architecture strategy; proposed capabilities are not release

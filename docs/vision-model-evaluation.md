@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Expression model replacement evaluation
 
 ## Selection and status
@@ -5,9 +12,9 @@
 Selected candidate: **OpenCV Zoo Progressive Teacher / MobileFaceNet, FP32 ONNX**,
 `facial_expression_recognition_mobilefacenet_2022july.onnx`.
 This is a runnable replacement configuration, **not yet a validated production
-upgrade**. Connected successfully to `pi@192.168.1.128` and measured both
-installed models on the Raspberry Pi 3. Two paired camera runs were completed,
-but detection coverage remained too low for a useful accuracy comparison and
+upgrade**. Both installed models were measured on a Raspberry Pi 3. Two paired
+camera runs were completed, but detection coverage remained too low for a useful
+accuracy comparison and
 neither model produced a non-neutral prediction. Do not infer reduced neutral bias from
 a model's size, dataset accuracy or successful synthetic inference.
 

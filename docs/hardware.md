@@ -1,43 +1,55 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Hardware
 
-PHOS runs on Raspberry Pi; external controllers are an optional integration
-boundary. The hardware-agnostic `phos-hw` v1 serial protocol carries accepted
-sensor observations and semantic LED commands between a compatible controller
-and the local runtime. MCP separately connects external agents to PHOS's
-permission-checked services. ESP32 is the reference controller implementation.
-See [hardware architecture](hardware-overview.md) and the
-[controller protocol](hardware-controller.md) before extending a build.
+This is the technical hardware reference for interfaces, wiring, electrical
+checks and support evidence. For component selection and user-facing options,
+see [Hardware & sensors](hardware-overview.md) and the
+[canonical BOM](hardware-bom.md). The project target is Raspberry Pi 3 with an
+active graphical desktop and the documented 5-inch 800×600 display; exact
+reference board and panel revisions are not recorded. Pi 4/5 compatibility is
+not established.
 
-Use the [Hardware BOM](hardware-bom.md) to plan parts and build tiers; this page
-provides the wiring, addresses, power, and device setup details.
+External controllers are optional. `phos-hw` v1 carries supported sensor
+observations and semantic LED commands between the local runtime and a
+compatible controller. MCP is a separate agent-facing boundary. For the
+reference ESP32 and setup steps, see the
+[controller protocol](hardware-controller.md) and
+[official companion firmware](https://github.com/phosairobot/phos-esp32).
+ENS160 and AHT21 share the ESP32 I²C bus (documented addresses: ENS160 `0x53`
+or `0x52`; AHT21 `0x38`); the controller publishes protocol telemetry and the
+Pi owns validity, freshness and semantic interpretation.
 
-The official companion firmware is
-[phosairobot/phos-esp32](https://github.com/phosairobot/phos-esp32). Follow its
-board-specific build and flashing instructions for ENS160 + AHT21 telemetry
-and WS2812B semantic LED control, then enable the serial connection through the
-[controller setup guide](hardware-controller.md#flash-the-companion-firmware).
+## Compatibility and validation status
 
-> Current environmental baseline: ENS160 and AHT21 share the ESP32 I2C bus (ENS160 `0x53` or `0x52`; AHT21 `0x38`). The ESP32 publishes phos-hw v1 `sensor_update` and ENS160 `sensor_status` JSONL telemetry. The Pi owns freshness, validity, reconnect/session isolation and semantic decisions; it does not poll these devices directly.
+`HARDWARE VERIFIED` below means the repository records an operational physical
+path. It does not imply a reproducible test log, exact component model, every
+variant, or broad simultaneous-operation validation. `AUTOMATED TEST VERIFIED`
+means software behavior was exercised with tests, not that physical hardware
+was tested.
 
-This document records the physical hardware that is part of PHOS or has been selected for a future integration milestone.
+| Hardware | Implementation support | Documented compatibility | Physical validation evidence | Known limitations |
+|---|---|---|---|---|
+| Raspberry Pi 3 and graphical display | Required Tk/desktop face and eye runtime; configured 800×600 target | Raspberry Pi 3 reference platform; 5-inch 800×600 display documented | **HARDWARE VERIFIED** at project-baseline level: display/eyes reported operational. Exact board revision, panel model/interface and reproducible test record are not captured. | Active graphical desktop required. No model-specific Pi 4/5 support established. Other panels and resolutions are **NOT VERIFIED**. |
+| Raspberry Pi Camera | Optional Picamera2/libcamera camera provider used by configured Vision features | Raspberry Pi Camera path | **HARDWARE VERIFIED** at project-baseline level for camera/face tracking; camera snapshot availability on Pi also recorded. Exact camera module/interface revision is unspecified. | Do not infer support for every USB or CSI camera. Model/camera compatibility, new expression models and broader concurrent load need separate validation. |
+| Touch input | Desktop touch events feed supported local gestures | Touchscreen/input must be recognized by the graphical desktop | Software path **AUTOMATED TEST VERIFIED**; exact physical touch panel operation is **NOT VERIFIED** in the records reviewed. | Touch is optional and not required for the face. |
+| USB microphone | Optional PyAudio capture and STT path | Generic USB microphone input | **HARDWARE VERIFIED** on Raspberry Pi 3 for finite capture, resampling, VAD and local Vosk transcription. Exact device model is not recorded. | Voice is disabled by default; local Vosk needs its separately installed model. Cartesia is an external service. No continuous listening. |
+| Audio output / speaker | Independent optional synthesis and playback path through ALSA or PipeWire | Output recognized by selected system playback backend | Current-state records physical TTS validations; exact speaker/output model and connection are **UNKNOWN**. | Output device and TTS must be configured; local Piper needs model files; cloud providers need service access/credentials. |
+| BME280 / BMP280 | Optional local Pi I²C environmental providers | Bus 1, configured `0x76`/`0x77`; breakout electrical properties vary | **AUTOMATED TEST VERIFIED**; breakout, wiring, address, measurement accuracy and Pi field operation are **NOT VERIFIED**. | BME280 supplies humidity; BMP280 does not. No auto address scan. |
+| MPU-6050 / GY-521 | Optional local Pi I²C IMU plus software motion interpretation | Bus 1, configured `0x68`/`0x69`; actual breakout must be checked | **AUTOMATED TEST VERIFIED**; exact breakout, installation and Pi sensor behavior are **NOT VERIFIED**. | No automatic bias calibration; mounting affects interpretation. |
+| ESP32, ENS160/AHT21 and WS2812B | Optional controller-backed sensor and LED paths using `phos-hw` v1 | Reference `phos-esp32` firmware; controller sensors/LEDs use USB serial and controller bus/output | Protocol and service paths **AUTOMATED TEST VERIFIED**. Roadmap still requests controller/firmware field tests; physical sensor/LED integration is **NOT VERIFIED**. | Not every ESP32 or firmware is compatible. Exact board, module, ring, pin, supply and signal-conditioning setup are not recorded. eCO₂ is an estimate, not direct CO₂. |
+| CCS811 | No active provider/configuration found in this checkout | No current support claim | **NOT IMPLEMENTED in current source tree**; see audit note below. | Historical release/decision/current-state documents and installer summary still mention CCS811; PHOS-DOC-009 remains unresolved pending reconciliation. |
+| Servos/motors | No implementation found | Planned item only in older hardware inventory | **NOT IMPLEMENTED** | No control provider or supported wiring. |
 
-The table identifies current adapters and planned components. Choose parts with
-implemented providers for the capabilities you want to enable.
-
-## Installed / available
-
-| Component             | Current state        | Interface / power                                      | Intended role                                                          | Notes                                                                                |
-| --------------------- | -------------------- | ------------------------------------------------------ | ---------------------------------------------------------------------- | ------------------------------------------------------------------------------------ |
-| Raspberry Pi          | Available            | Raspberry Pi 3                                         | Main PHOS computer and hardware controller                             | Primary target platform                                                              |
-| Display               | Available / working  | 5 inch, 800x600                                        | PHOS face / eyes                                                       | Exact electrical/display interface should remain documented from the real build      |
-| Microphone            | Available            | Exact model/interface TBD                              | Future voice input                                                     | Exact model/interface still to document                                              |
-| Speaker               | Planned              | TBD                                                    | Future voice output                                                    | Not yet specified                                                                    |
-| Raspberry Pi Camera   | Available / working  | Raspberry Pi camera interface                          | Vision and face tracking                                               | Already used by the current PHOS Vision stack                                        |
-| BME280 / BMP280 | Integrated optional sensor | I2C bus 1, 3.3 V logic | Temperature, relative humidity where supported, atmospheric pressure | Verify actual breakout/address for each installation |
-| ENS160 + AHT21 | ESP32 controller telemetry | I2C on controller | eCO2/TVOC/AQI-UBA plus temperature/humidity | ENS160 eCO2 is not direct NDIR CO2; controller reports validity and compensation |
-| GY-521 (MPU-6050)     | Integrated optional sensor | I2C | 6-axis inertial sensing and interpreted motion | Verify mounting, wiring and thresholds for each installation |
-| WS2812B RGB LED ring  | Optional controller-backed output | ESP32 data output; typically 5 V LED supply | Semantic color and bounded animations via `phos-hw` v1 | Firmware-selected ESP32 pin/count; check power budget and level shifting |
-| Servos/motors         | Planned              | TBD                                                    | Future physical movement                                               | Not yet specified                                                                    |
+The repository records do not establish one end-to-end hardware-validation run
+covering every optional sensor, the display, controller, audio, LED and MCP
+operation together. See [current state](current-state.md) and
+[roadmap](roadmap.md) for outstanding manual hardware gates.
 
 ## Face display session
 
@@ -152,15 +164,23 @@ Wiring and setup checklist:
 
 PHOS supports an optional GY-521 module based on the MPU-6050 through
 `robot.hardware.mpu6050.MPU6050Provider`, disabled by default. It publishes
-raw acceleration in m/s² and angular velocity in °/s through the IMU service;
-it does not publish orientation, gestures or behavior inputs.
+raw acceleration in m/s² and angular velocity in °/s through the IMU service.
+PHOS software derives confirmed motion and tilt states from those samples; they
+are interpretations of acceleration/rotation, not direct absolute orientation
+or hardware-generated gestures.
 
 The device provides six inertial measurement axes:
 
 - 3-axis accelerometer: X, Y, Z linear acceleration;
 - 3-axis gyroscope: X, Y, Z angular velocity / rotation rate.
 
-Wire the verified board to Pi bus 1: **VCC → 3.3 V**, **GND → GND**, **SDA → GPIO2/pin 3**, and **SCL → GPIO3/pin 5**. Use 3.3 V logic and confirm the actual breakout’s regulator and pull-ups before applying power. AD0 low selects `0x68`; AD0 high selects `0x69`. INT, XDA and XCL are not used by PHOS and stay unconnected.
+For a 3.3 V-compatible GY-521 breakout, the expected Pi bus 1 signals are:
+**VCC → 3.3 V**, **GND → GND**, **SDA → GPIO2/pin 3**, and **SCL →
+GPIO3/pin 5**. This is not a claim about a specific board's regulator, pin
+order or logic conditioning: verify its schematic and labels before applying
+power. AD0 low selects `0x68`; AD0 high selects `0x69`. PHOS does not use INT,
+XDA or XCL; confirm board pull-ups and leave unused pins as the board
+manufacturer specifies.
 
 Important distinction: the MPU-6050 measures acceleration and angular velocity. Absolute orientation is not a direct raw sensor output and would require software-side estimation/filtering if needed later.
 
@@ -172,14 +192,10 @@ interrupts. These observations drive documented eye and LED semantic intent
 through BehaviorEngine; raw IMU data does not control GPIO, renderer or LEDs
 directly.
 
-Wiring and setup checklist:
-
-- verify the exact GY-521 board revision and pin labels;
-- verify its supply and logic-level requirements on the actual breakout board;
-- verify the configured I2C address (commonly dependent on the AD0 pin state);
-- document whether AD0, INT, or other auxiliary pins will be used;
-- verify coexistence with BME280/BMP280 on the shared I2C bus;
-- do not define gesture, orientation, impact, or movement semantics until the corresponding PHOS behavior contract is designed.
+Before use, verify the exact GY-521 revision, labels, supply/logic requirements,
+configured address and coexistence with any BME280/BMP280 on the shared bus.
+PHOS applies fixed scale conversion without startup bias calibration; board
+mounting and gravity affect the readings.
 
 ## WS2812B RGB LED ring
 
@@ -239,7 +255,13 @@ Provider-neutral reading or command
 PHOS core / state / behavior integration
 ```
 
-The implemented environmental, air-quality and IMU providers/services are described in [architecture](architecture.md#environmental-sensor-service). Their typed readings become semantic behavior through the core boundary; other sensors and light-output abstractions remain deferred.
+The implemented local and controller-backed environmental and IMU services are
+described in [architecture](architecture.md#environmental-sensor-service).
+Controller-backed WS2812B output is implemented through `SemanticLedService`
+and `phos-hw` v1 as described above. These implementation records do not
+establish that a particular sensor breakout or LED assembly has been physically
+validated. No active CCS811 provider/configuration or servo/motor output path
+exists in this checkout.
 
 ## Wiring information still to record
 
@@ -273,17 +295,16 @@ The following details must be filled in after verifying the physical components:
 - Do not make unapproved new sensors influence PHOS behavior.
 - Do not assign unapproved semantic LED colors/states.
 
-## Current hardware milestone status
+## Current hardware status
 
-Already operational:
+Project records describe the Raspberry Pi 3 runtime, 800×600 display/eyes and
+Raspberry Pi Camera face tracking as operational. Exact board, display and camera
+models are not recorded, so this is not a compatibility claim for other models.
 
-- Raspberry Pi 3 runtime;
-- 800x600 PHOS display/eyes;
-- Raspberry Pi Camera and face tracking.
-
-BME280/BMP280 and controller-backed ENS160/AHT21 integration is implemented;
-fresh usable readings feed the provider-neutral environmental behavior interpreter.
-ENS160 eCO2 remains an estimated/equivalent value, not direct NDIR CO2.
-
-MPU-6050 motion behavior and controller-backed WS2812B semantic output are
-implemented. Follow the sensor mounting and ESP32 ring setup instructions above.
+BME280/BMP280, controller-backed ENS160/AHT21, MPU-6050 motion interpretation
+and controller-backed WS2812B semantic output are implemented in software and
+automated-test-covered. The roadmap still marks optional sensor wiring/address,
+controller/firmware and LED field validation as pending. ENS160 eCO₂ is an
+estimated/equivalent value, not direct NDIR CO₂. See the status matrix above and
+the [roadmap](roadmap.md) before treating an optional assembly as hardware
+verified.

@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Development Guide
 
 ## Local development
@@ -5,6 +12,117 @@
 The application should support a development mode that does not require Raspberry Pi hardware.
 
 Use interfaces and fakes/mocks for hardware.
+
+## Start contributing
+
+This repository does not define a single reproducible environment for every
+optional subsystem. The package metadata declares Python `>=3.9`, while the
+current GitHub Actions workflow runs on Ubuntu with Python 3.11. The MCP and
+ESPHome optional dependency groups are conditional on Python 3.11 or newer.
+Treat the metadata value as declared compatibility, not evidence that every
+Python version or operating system has been tested. The Raspberry Pi OS
+installation has platform-specific camera and hardware dependencies; a
+workstation can run hardware-independent tests and selected services with
+their optional dependencies, but cannot establish physical acceptance.
+
+The repository's documented web-development environment uses a virtual
+environment and the `web` extra with pytest. From a checkout, the commands are:
+
+```bash
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[web]' pytest
+.venv/bin/python -m pytest -q
+```
+
+The last command runs the configured test suite; it is not the CI's exact
+validation invocation. CI installs `.[web,mcp,aws,voice]`, pytest and the
+documentation requirements before running the full suite. Add the optional
+dependency group needed by the subsystem under development. The repository has
+no separate `dev` extra, dependency lock file, or declared cross-platform
+matrix. Do not copy deployment secrets into a working configuration. The
+canonical `config/phos.yaml` is a complete example and may enable behavior that
+is unsuitable for a workstation; tests should use their temporary configs and
+fakes where available.
+
+### Repository orientation
+
+Start with [Architecture](architecture.md), then use the subsystem guide for the
+area being changed. The `robot` package is under `src/robot/`; tests mirror the
+main boundaries under `tests/`. The broad ownership map is:
+
+| Area | Source location | Useful starting point |
+| --- | --- | --- |
+| Composition and runtime | `src/robot/main.py`, `src/robot/runtime.py` | `build_runtime()` and `PhosRuntime` |
+| Core state and behavior | `src/robot/core/` | `RobotCore`, `EventBus`, `BehaviorEngine` |
+| Configuration and lifecycle | `src/robot/config.py`, `src/robot/lifecycle.py` | `RuntimeConfig`, `ConfigRepository`, `LifecycleService` |
+| Application and physical semantics | `src/robot/services/`, `src/robot/physical.py` | `PhosApplicationService`, `PhysicalProvider` |
+| Hardware adapters | `src/robot/hardware/`, `src/robot/sensors.py` | provider protocols and sensor services |
+| Vision and voice | `src/robot/vision/`, `src/robot/voice/`, `src/robot/interaction/` | provider interfaces and pipelines |
+| User interfaces | `src/robot/ui/`, `src/robot/web/`, `src/robot/mcp/` | renderer, Web Admin adapter and MCP adapter |
+| Tests | `tests/`, `tests/core/`, `tests/ui/`, `tests/vision/`, `tests/ai/` | focused tests for the changed boundary |
+
+This is an orientation aid, not a promise that every subsystem is active in the
+default configuration. Keep new adapter work behind the existing application
+and provider boundaries; [Architecture](architecture.md) and
+[accepted decisions](decisions.md) describe their responsibilities.
+
+### Workstation development and Raspberry Pi validation
+
+Most unit and service tests use fakes and do not require a Pi. Use the focused
+test module for the changed area, for example:
+
+```bash
+.venv/bin/python -m pytest -q tests/test_config.py
+```
+
+`pyproject.toml` configures pytest to discover `tests/` and add `src` to the
+import path. Tests that exercise optional SDKs or Pi devices may need the
+corresponding extra or platform packages. A passing hardware-free test does not
+verify camera, display, GPIO, I2C, audio, serial wiring, timing, or physical
+performance. Record those checks separately on the target Raspberry Pi using
+the relevant subsystem procedure.
+
+For a source-checkout runtime invocation, the existing entry point is:
+
+```bash
+PYTHONPATH=src python3 -m robot.main --config config/phos.yaml
+```
+
+This starts the configured runtime and is not a hardware-free smoke test; the
+selected configuration and installed providers determine what it attempts to
+open. Do not run it against a production configuration as a substitute for
+focused tests.
+
+### Logging and debugging
+
+Runtime logging uses the canonical `logging.level` and optional `logging.file`
+settings. Startup writes logs to standard output and, when configured, to the
+selected file. Consult the sanitized startup, subsystem, and availability
+messages first; targeted subsystem diagnostics are controlled by their existing
+configuration where provided. Never include credentials, bearer tokens, raw
+camera/audio data, or secret-bearing configuration in issue reports. See the
+[security policy](https://github.com/phosairobot/phos/blob/main/SECURITY.md)
+for private vulnerability reporting and
+[Contributing](https://github.com/phosairobot/phos/blob/main/CONTRIBUTING.md)
+for sanitized defect reports.
+
+### Extension and contribution path
+
+Extend the closest existing boundary and its tests instead of introducing a
+parallel mechanism. Examples include `PhysicalProvider` implementations
+registered through runtime composition, typed sensor-provider protocols,
+`CameraProvider` and `ExpressionProvider`, `LLMProvider`, `TTSProvider` and
+`STTProvider`, and the existing skin manifest/catalogue lifecycle. These are
+implemented extension points, but their public stability is not guaranteed
+unless documented as a contract. Hardware and external integrations require
+their own dependencies and, when applicable, physical or service-side evidence.
+
+Use the repository's [contribution guide](https://github.com/phosairobot/phos/blob/main/CONTRIBUTING.md)
+for focused issue and pull-request expectations. Public contracts and architecture changes should
+be proposed against [accepted decisions](decisions.md) before implementation.
+For documentation edits, follow the [documentation guide](documentation.md).
+There is no repository-defined formatter, linter, type checker, pre-commit
+hook, or mandatory branch-name convention in the checked-in tooling.
 
 ## Configuration
 
@@ -14,28 +132,50 @@ settings. Follow [Installing and Activating Skins](skins/installing.md) for the
 supported lifecycle paths.
 
 `config/phos.yaml` is the **canonical configuration and complete example**.
-The complete YAML structure and authoritative default values are in
-[the canonical file](https://github.com/phosairobot/phos/blob/main/config/phos.yaml); edit it directly and restart PHOS:
+It is the source for configuration values and defaults; `RuntimeConfig` in
+`src/robot/config.py` defines the typed validation surface. The current file
+contains these top-level sections: `web`, `mqtt`, `esphome`, `mcp`, `agents`,
+`appearance`, `display`, `led_ring`, `presence`, `attention`, `interaction`,
+`voice`, `tts`, `touch`, `hardware_controller`, `startup`, `behavior`,
+`vision`, `expression`, `expression_reactions`, `object_awareness`, `sensors`,
+and `logging`. Optional capabilities are controlled by their configuration;
+their presence in the schema does not mean they are enabled.
+
+See [the canonical file](https://github.com/phosairobot/phos/blob/main/config/phos.yaml)
+for the complete structure and defaults. To start from the repository root:
 
 ```bash
 PYTHONPATH=src python3 -m robot.main --config config/phos.yaml
 ```
 
-No separate example/provider files or hidden overlays are loaded. With no
-argument, startup uses `phos.yaml` relative to the source checkout, not its
-working directory. A custom `--config`
-selects one complete file instead.
+Runtime settings are loaded from one selected YAML file; PHOS does not merge
+multiple runtime configuration files or automatically overlay settings from
+environment variables. The CLI retains deprecated, explicit per-setting
+override flags for compatibility. SDKs may resolve credentials through their
+own external credential providers.
+With no `--config` argument, a source checkout uses its repository
+`config/phos.yaml`; an installed package uses its bundled YAML file. A custom
+`--config` selects that YAML file instead. Skin catalogues and credentials have
+their own documented boundaries and are not runtime configuration overlays.
 To keep a separate deployment copy, copy the full canonical file, edit it and
 pass its path explicitly. Keep deployment changes out of commits if inappropriate.
-No file may contain credentials.
 
-The eight required sections are `web`, `display`, `led_ring`, `behavior`, `vision`, `expression`
-(with `smoothing`, `local`, `aws`), `sensors` (with `environmental`, `ens160` and `imu`) and `logging`. `vision` includes `detector`.
-Only the implemented environmental, controller-backed ENS160/AHT21 and MPU-6050 services have sensor configuration; there are no speculative runtime/voice settings. Every field in the
-canonical file is required, including null values and inactive-provider settings;
-a missing value is an error, not a second default hidden in code.
+The supplied file is the safest starting point for a new installation. The
+loader applies only explicit compatibility defaults for selected older
+configuration shapes; it is not a general partial-file merge. Required fields
+and types are validated, and unknown fields are rejected. The schema includes
+current runtime, interaction, voice, TTS, hardware-controller, MCP, MQTT and
+ESPHome settings as well as display and sensor settings. Consult the canonical
+YAML for values rather than copying an incomplete list of sections. Secret
+values are stored through `SecretsService` and must not be put in YAML.
+Web Admin uses the same canonical model and validation boundary when saving
+configuration; secret values remain in the separate secret store.
 
-### Field reference
+### Selected field reference
+
+The table below documents selected sensor, display and behavior fields; it is
+not a complete schema listing. The complete current field set and defaults are
+in `config/phos.yaml` and the typed mapping/validation in `src/robot/config.py`.
 
 ENS160 and AHT21 are controller-acquired. `sensors.ens160` configures the controller-backed air-quality family; public status exposes `sensors.ens160` and `sensors.aht21`. There is no Raspberry Pi ENS160/AHT21 I2C provider or legacy migration path.
 
@@ -157,20 +297,23 @@ Web Admin lifecycle operations must call `AgentCredentialService` only. They
 may display a freshly issued bearer once for create/rotate, but status/list APIs
 and subsequent HTML responses must never retrieve or serialize stored values.
 
-Startup reads one JSON, applies explicit deprecated CLI overrides, validates
+Startup reads one YAML file, applies explicit deprecated CLI overrides, validates
 schema/types/ranges and active paths, then builds typed settings and constructs
-subsystems. Errors name the field or JSON line/column and exit with status 2
-before camera/display startup. Duplicate keys, unknown keys (including secrets),
-missing sections/fields and incompatible refresh/TTL or detector/camera sizes
-are rejected. Finite numeric validation also rejects NaN/infinity.
+subsystems. Invalid YAML, duplicate keys, unknown keys (including secret
+fields), missing required values and invalid ranges are rejected before
+camera/display startup. Selected older configuration shapes receive only the
+explicit compatibility defaults described above; unrelated missing fields are
+not silently filled. Finite numeric validation also rejects NaN/infinity.
 
-Precedence: explicit legacy CLI value > selected JSON value. CLI values have no
-independent defaults and never overwrite the file. `--expression-provider` or
-`--expression-model` also enables expression processing for compatibility;
-`--face-tracking` enables tracking without changing expression enablement.
-`--aws-region` overrides JSON region, followed by AWS_REGION, then the standard
-SDK AWS_DEFAULT_REGION/profile fallback. CLI model paths retain their old
-working-directory-relative interpretation; JSON paths are config-relative.
+Precedence for supported legacy flags is explicit CLI value > selected YAML
+value. CLI values have no independent defaults and do not overwrite the file.
+`--expression-provider` or `--expression-model` also enables expression
+processing for compatibility; `--face-tracking` enables tracking without
+changing expression enablement. `--aws-region` takes precedence over the YAML
+region; when that value is null, the AWS SDK's environment/profile resolution
+applies. Configuration paths resolve relative to the selected YAML file;
+deprecated CLI model-path overrides are resolved from the process working
+directory.
 
 Retained but deprecated: `--face-tracking`, `--expression-provider`,
 `--aws-region`, `--expression-model`, `--expression-labels`,
@@ -181,8 +324,12 @@ Retained but deprecated: `--face-tracking`, `--expression-provider`,
 were removed in this migration. Migrate launch scripts now; remove compatibility
 flags only in a separately announced breaking change after consumers migrate.
 
-The old partial flat JSON format and `config/expression-local.json` /
-`config/expression-aws.json` are retired. To migrate, start from `config/phos.yaml`:
+Normal startup accepts only YAML; it does not read or merge JSON configuration.
+Use the explicit [JSON-to-YAML migration](configuration-migration.md) tool for
+a legacy JSON document that already matches the supported `RuntimeConfig`
+schema. The tool validates that schema and does not translate arbitrary flat
+JSON settings. The following table records older flat field names and their
+canonical YAML destinations for manual conversion; it is not a second schema:
 
 | Former field(s)                                                                                                                                            | Canonical destination                                      |
 | ---------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
@@ -203,7 +350,9 @@ explicitly from the canonical file. Standalone library/demo/benchmark constructo
 fallbacks remain for compatibility, but are not application configuration sources.
 Geometric face association gates, class-specific semantic safeguards, visual
 profiles and SDK JPEG implementation details remain implementation constants.
-No AI/voice settings are added for subsystems outside this runtime milestone.
+Voice and TTS have canonical configuration sections, while general
+conversational LLM settings and a composed conversational runtime are not
+implemented.
 
 ### Presence and attention configuration
 
@@ -267,13 +416,11 @@ configuration before expecting these defaults to take effect.
 
 ### Reusable configuration API and web layer
 
-`robot.config.RuntimeConfig` is the existing typed surface moved out of runtime;
-`robot.runtime.RuntimeConfig` remains import-compatible. Cloud settings retain
-`CloudExpressionConfig`, re-exported from the AWS adapter for existing callers.
-JSON section names are mapped to typed fields at the boundary; raw dictionaries
-never reach providers or behaviors.
+`robot.config.RuntimeConfig` is the current typed surface. Cloud settings retain
+`CloudExpressionConfig`. Canonical YAML section names are mapped to typed fields
+at the boundary; raw dictionaries never reach providers or behaviors.
 
-- `load_document(path)` reads JSON for an editor without hardware/SDK imports.
+- `load_document(path)` reads YAML for an editor without hardware/SDK imports.
 - `RuntimeConfig.from_file(path)` loads and validates a full file.
 - `RuntimeConfig.from_dict(document, base_dir=...)` validates edited settings
   with the same schema/rules, including config-relative paths.
@@ -393,7 +540,7 @@ generation retirement rather than direct Pi I2C drivers.
 
 ### MPU-6050 configuration migration
 
-Merge the complete `sensors.imu` block from canonical JSON into an existing
+Merge the complete `sensors.imu` block from canonical YAML into an existing
 deployment, preserving the environmental configuration. The typed surface
 uses the `imu_` prefix. All four fields are required even when disabled and are
 restart-only. `IMUReading` contains finite acceleration values in m/s² and

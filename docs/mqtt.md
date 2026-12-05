@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # MQTT physical observations
 
 PHOS optionally subscribes to explicitly configured or approved sensor topics on an external
@@ -10,8 +17,10 @@ provider with its own configured-device and mapping workflow; see the
 
 Install `phos-robot[mqtt]` in the PHOS environment. The selected client is
 [aiomqtt 2.5](https://aiomqtt.bo3hm.com/developer-interface), an asyncio wrapper
-around paho-mqtt supporting Python 3.8+; PHOS requires Python 3.9+. PHOS supports
-MQTT 3.1.1 and 5. The dependency, network connections, and broker are optional.
+around paho-mqtt supporting Python 3.8+. The base PHOS package metadata
+declares Python 3.9 or newer; the documented full Raspberry Pi installation
+baseline and CI use Python 3.11. The MQTT dependency, network connections, and
+broker are optional. PHOS supports MQTT 3.1.1 and 5.
 The provider owns an asynchronously cancelled task and reconnects and restores
 subscriptions with capped exponential backoff and jitter. The client queue holds
 at most 128 messages; aiomqtt can discard messages when full and does not expose

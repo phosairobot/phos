@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # ESPHome Native API
 
 PHOS supports explicitly configured ESPHome devices over the encrypted Native
@@ -10,6 +17,9 @@ This guide is the current reference for the ESPHome Native API path. The earlier
 05A foundation was extended by mapping, authorization, Web Admin, Physical
 Context, and MCP work. The separate [ESPHome over MQTT walkthrough](esphome-mqtt.md)
 describes the MQTT transport.
+
+For the task-oriented Web Admin workflow and a device example, see the
+[ESPHome Native API user guide](esphome-api.md).
 
 ## Install and configure
 

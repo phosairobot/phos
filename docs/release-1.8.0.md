@@ -1,4 +1,15 @@
-# PHOS 1.8.0 release candidate
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
+# PHOS 1.8.0 historical release record
+
+This record preserves the state of the 1.8.0 release candidate. A 1.8.0 tag
+now exists; statements below marked pending describe that snapshot and are not
+claims about the current implementation.
 
 PHOS 1.8.0 is the MCP and Runtime Administration stabilization release. Its
 authoritative source version is `robot.__version__` (`1.8.0`); packaging and
@@ -40,7 +51,9 @@ controllers, renderers, sensor providers, or direct `RobotState` mutation.
 - Complete: sensor availability/freshness transition cues and externally
   validated long-lived stdio bridge forwarding. The bridge remains separately
   owned; this repository does not contain or modify its code.
-- Pending: MCP authentication and per-client authorization.
+- Pending at the 1.8.0 candidate snapshot: MCP authentication and per-client
+  authorization. These capabilities are implemented in later source; see the
+  current [MCP reference](mcp.md).
 
 Sensor availability/freshness events are edge-triggered and do not publish raw
 telemetry. Resource updates are change cues, not an event log: they provide no
@@ -66,5 +79,5 @@ Admin configuration paths. Raspberry Pi testing confirmed that, with
 Camera Preview disabled, `phos://vision/snapshot` remained available and
 `resources/read` returned a non-empty `image/jpeg` blob. This completes the
 previously pending MCP Stage 2 camera-snapshot gate; it does not validate image
-content quality. No tag, deployment, or publication is claimed by this source
-release candidate.
+content quality. The tag exists; this historical source record does not claim
+that every release gate listed here was completed.

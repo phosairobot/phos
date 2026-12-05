@@ -13,6 +13,10 @@
   --phos-muted: #a9bbd2;
 }
 
+.md-typeset .phos-text-lilac {
+  color: #c084fc;
+}
+
 /***/
 /* PHOS — Unified background: header, content and footer */
 
@@ -143,6 +147,63 @@
 
 .md-typeset .phos-purple-cards .twemoji {
   color: var(--phos-purple-bright);
+}
+
+/* Home page Material cards keep their content in one flexible card column. */
+.md-typeset .grid.cards.phos-home-cards {
+  align-items: stretch;
+  grid-auto-rows: 1fr;
+  gap: 0.75rem;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 1.15rem;
+  overflow-wrap: anywhere;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin: 0;
+  text-align: center;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > .twemoji {
+  display: flex;
+  flex: 0 0 2.75rem;
+  width: 2.75rem;
+  height: 2.75rem;
+  align-items: center;
+  justify-content: center;
+  margin: 0 auto 0.65rem;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > .twemoji svg {
+  display: block;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex: none;
+  object-fit: contain;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:first-child > strong {
+  display: block;
+  text-align: center;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > hr {
+  width: 100%;
+}
+
+.md-typeset .grid.cards.phos-home-cards > ul > li > p:last-child {
+  margin-top: auto;
+  padding-top: 0.75rem;
 }
 
 .phos-entrance,
@@ -1007,9 +1068,7 @@
 .phos-mode-card,
 .phos-capability-card,
 .phos-discover-grid > h3,
-.phos-discover-grid > p,
-.phos-use-case-grid > h2,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   min-width: 0;
 }
 
@@ -1061,14 +1120,11 @@
 }
 
 .phos-discover-grid > h3,
-.phos-discover-grid > p,
-.phos-use-case-grid > h2,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   grid-column: 1 / -1;
 }
 
-.phos-discover-grid > h3,
-.phos-use-case-grid > h2 {
+.phos-discover-grid > h3 {
   margin: 0;
   padding: 1.1rem 1.25rem 0;
   border: 1px solid rgba(73, 231, 255, 0.18);
@@ -1077,14 +1133,58 @@
   background: rgba(16, 31, 62, 0.7);
 }
 
-.phos-discover-grid > p,
-.phos-use-case-grid > p {
+.phos-discover-grid > p {
   margin: -1rem 0 0;
   padding: 0 1.25rem 1.2rem;
   border: 1px solid rgba(73, 231, 255, 0.18);
   border-top: 0;
   border-radius: 0 0 0.8rem 0.8rem;
   background: rgba(16, 31, 62, 0.7);
+}
+
+.md-typeset .phos-use-case-grid {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 28rem), 1fr));
+  align-items: stretch;
+}
+
+.md-typeset .phos-use-case-card {
+  min-width: 0;
+  padding: 1.2rem;
+  border: 1px solid var(--md-default-fg-color--lightest);
+  border-radius: 0.85rem;
+  background: var(--md-default-bg-color);
+  box-shadow: var(--md-shadow-z1);
+}
+
+.md-typeset .phos-use-case-card h2 {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.55rem;
+  margin: 0 0 0.9rem;
+  border: 0;
+  font-size: 1.2rem;
+  line-height: 1.35;
+}
+
+.md-typeset .phos-use-case-card h2 .twemoji {
+  display: inline-flex;
+  width: 1.5rem;
+  height: 1.5rem;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  color: #c084fc;
+}
+
+.md-typeset .phos-use-case-card h2 .twemoji svg {
+  display: block;
+  width: 1.35rem;
+  height: 1.35rem;
+  object-fit: contain;
+}
+
+.md-typeset .phos-use-case-card p {
+  margin-block: 0.7rem;
 }
 
 .phos-media-callout {

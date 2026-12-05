@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Skin Configuration Reference
 
 Portable manifests, local catalogs, and runtime selection are separate schemas.

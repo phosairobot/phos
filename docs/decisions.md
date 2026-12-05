@@ -1,3 +1,10 @@
+---
+hide:
+  - toc
+classes:
+  - phos-home
+---
+
 # Architecture Decisions
 
 ## ADR-001 — Python as primary language
@@ -287,7 +294,12 @@ silent reinterpretation. No behavior integration or other sensor scope is added.
 
 ## ADR-023 — CCS811 through the existing sensor service pattern
 
-**Status:** Accepted (explicit CCS811 integration request).
+**Status:** Historical — implemented, then removed by the ENS160 implementation
+change (`354062d`, “ENS160 implementation”). This decision records the former
+direct Pi integration, not current supported hardware. Current source uses
+controller-backed ENS160/AHT21 telemetry; it has no active CCS811 provider or
+`sensors.ccs811` configuration. PHOS-DOC-009 remains unresolved because the
+stale installer summary is outside this documentation-only scope.
 
 Add `AirQualitySensorProvider` / immutable `AirQualityReading` for eCO2 ppm and
 TVOC ppb alongside the environmental contract. eCO2 is estimated equivalent
