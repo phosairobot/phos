@@ -287,10 +287,9 @@ it with the virtual environment activated. CI also compiles Python sources and
 builds documentation with `mkdocs build --strict` after installing
 `requirements-docs.txt`.
 
-The base package metadata declares Python 3.9 or newer. The documented full
-Raspberry Pi installation baseline and MCP/ESPHome optional dependencies use
-Python 3.11 or newer. CI uses Python 3.11; broader compatibility has not been
-established by that matrix. The [installation guide](docs/installation.md)
+The base package metadata declares Python 3.10 or newer. MCP and ESPHome
+optional dependencies, the unified Raspberry Pi installation, and CI require
+Python 3.11 or newer. The [installation guide](docs/installation.md)
 covers the required display and optional camera, I2C, voice, Web Admin,
 controller, and service prerequisites.
 

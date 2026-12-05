@@ -15,9 +15,10 @@ classes:
 The documented full-install baseline is Raspberry Pi OS **with a graphical
 desktop**, Python 3.11 or newer and the 800×600 display on Raspberry Pi 3.
 Raspberry Pi OS Lite alone is not sufficient because the eye renderer needs an
-active graphical display. The project metadata permits Python 3.9+ for the base
-package; CI and the documented full installation baseline use Python 3.11. The
-exact Raspberry Pi OS release is not pinned.
+active graphical display. The project metadata permits Python 3.10+ for the
+base package; MCP and ESPHome require Python 3.11+, which is also the CI and
+documented full-install baseline. The exact Raspberry Pi OS release is not
+pinned.
 
 </div>
 

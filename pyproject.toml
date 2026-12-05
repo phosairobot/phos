@@ -3,7 +3,7 @@ name = "phos-robot"
 dynamic = ["version"]
 description = "Modular personal robot for Raspberry Pi"
 license = {text = "Apache-2.0"}
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0,<7", "cryptography>=48,<49"]
 
 [project.optional-dependencies]

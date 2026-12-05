@@ -83,9 +83,9 @@ independent unless a dependency is stated.
   a breakout, wiring arrangement, sensor accuracy, long-term reliability or
   simultaneous operation with the display.
 - The full installer is documented for Raspberry Pi OS with desktop and
-  Python 3.11+, while package metadata and installer checks have the unresolved
-  policy discrepancy tracked as PHOS-DOC-003. The separate YAML transfer issue
-  PHOS-DOC-002 is also unresolved. See the [installation guide](installation.md)
+  Python 3.11+, and now enforces that baseline. The base package remains
+  Python 3.10+; MCP and ESPHome require Python 3.11+. The separate YAML
+  transfer issue PHOS-DOC-002 is unresolved. See the [installation guide](installation.md)
   and the remediation report; do not treat this BOM as a fresh-install test.
 
 The detailed technical wiring map is maintained in [Hardware](hardware.md).

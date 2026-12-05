@@ -16,14 +16,22 @@ Use interfaces and fakes/mocks for hardware.
 ## Start contributing
 
 This repository does not define a single reproducible environment for every
-optional subsystem. The package metadata declares Python `>=3.9`, while the
-current GitHub Actions workflow runs on Ubuntu with Python 3.11. The MCP and
-ESPHome optional dependency groups are conditional on Python 3.11 or newer.
-Treat the metadata value as declared compatibility, not evidence that every
-Python version or operating system has been tested. The Raspberry Pi OS
-installation has platform-specific camera and hardware dependencies; a
-workstation can run hardware-independent tests and selected services with
-their optional dependencies, but cannot establish physical acceptance.
+optional subsystem. The package metadata declares Python `>=3.10`: the base
+source uses Python 3.10 union syntax. Feature requirements are intentionally
+more specific:
+
+| Scope | Minimum Python | Support status |
+| --- | --- | --- |
+| Base package and MQTT | 3.10 | Metadata-compatible; the MQTT library itself supports older Python, but PHOS does not. |
+| Vision and voice extras | 3.10 | Platform/provider dependencies still determine whether the feature can run. Python 3.13 additionally installs `audioop-lts`. |
+| MCP and ESPHome Native API extras | 3.11 | Enforced by dependency markers. |
+| Full Raspberry Pi installer, CI, and documented Pi baseline | 3.11 | The installer enforces this version; this is the tested baseline. |
+
+The Raspberry Pi OS installation has platform-specific camera and hardware
+dependencies; a workstation can run hardware-independent tests and selected
+services with their optional dependencies, but cannot establish physical
+acceptance. The matrix does not claim that every OS or Python version in a
+metadata range has been tested.
 
 The repository's documented web-development environment uses a virtual
 environment and the `web` extra with pytest. From a checkout, the commands are:
@@ -493,7 +501,10 @@ configuration persistence and an isolated local WSGI worker without hardware.
 ## Release version and installation
 
 `robot.__version__` in `src/robot/__init__.py` is authoritative. Setuptools derives
-metadata from that literal; do not add another independently maintained version.
+metadata from that literal, and the checked-in OpenAPI document must declare the
+same value; the release consistency test enforces both relationships. Do not add
+another independently maintained application version. Git tags and historical
+release records identify published history and are not running-version inputs.
 Source checkouts use `config/phos.yaml`; wheels install the same YAML asset
 under the environment's `share/phos/config/` data directory. Explicit `--config`
 remains the supported deployment boundary; no alternate schema is introduced.

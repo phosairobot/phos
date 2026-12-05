@@ -7,9 +7,10 @@ classes:
 
 # PHOS 1.9.0 release candidate
 
-This release-candidate record describes the Physical Context and Object
-Awareness work. `robot.__version__` now reports `1.9.0`; the current checkout
-is untagged, so this page is not evidence of a new publication or release tag.
+This historical release-candidate record describes the Physical Context and
+Object Awareness work. At that point, `robot.__version__` reported `1.9.0`.
+It does not describe the current development version or alter the existing
+1.9.0/1.9.1 tags.
 
 ## Added
 

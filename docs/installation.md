@@ -19,15 +19,13 @@ OS release is not pinned in this repository. The installer checks a Debian-like
 OS and `armv7l` or `aarch64`, but those broad checks do not establish support for
 every accepted distribution, board or Python version. CI uses Python 3.11;
 repository hardware reports do not establish a complete Python-version matrix.
-Package metadata declares Python 3.9 or newer; the MCP and ESPHome extras use
-Python 3.11 markers, and CI uses Python 3.11. The installer only checks that
-`python3` exists: it does not enforce a Python version or verify a reused
-virtual environment. Its smoke check imports `aioesphomeapi` and `zeroconf`
-unconditionally, even when ESPHome is disabled and those extras are excluded
-by their Python markers. Therefore the official full-install support range is
-not consistently enforced (PHOS-DOC-003 remains open). The recommended
-production launch is the user systemd service below; terminal launch is for
-diagnostics.
+Package metadata declares Python 3.10 or newer because the base source uses
+Python 3.10 syntax. MCP and ESPHome extras require Python 3.11 or newer. The
+unified installer installs all extras and therefore enforces Python 3.11+ before
+creating or reusing its virtual environment. Its smoke check imports
+`aioesphomeapi` and `zeroconf` because that complete installation includes
+ESPHome. The recommended production launch is the user systemd service below;
+terminal launch is for diagnostics.
 These instructions use the desktop user's `~/phos` (`/home/pi/phos` for user `pi`).
 The physical reference build also documents a microphone, but audio hardware is
 optional for the eyes-only baseline.

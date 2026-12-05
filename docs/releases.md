@@ -7,12 +7,19 @@ classes:
 
 # Releases
 
-## PHOS 1.9.0
+## PHOS 1.10.0 (unreleased)
 
-**Physical Context & Object Awareness.** `robot.__version__` reports **1.9.0**,
-but the current working commit is untagged. Treat development-branch additions
-as unreleased unless a published tag/release establishes otherwise. The source
-includes bounded RAM-only temporal physical history, a
+**Release Stabilization.** `robot.__version__` reports **1.10.0**. This
+development branch is not a published release: its version consistency and
+Python compatibility corrections do not rewrite the historical 1.9.1 tag or
+earlier release records.
+
+## PHOS 1.9.0 (historical)
+
+**Physical Context & Object Awareness.** At the 1.9.0 release candidate,
+`robot.__version__` reported **1.9.0**. This historical record does not describe
+the current development version or alter the existing 1.9.0/1.9.1 tags. The
+source added bounded RAM-only temporal physical history, a
 documented agent composition pattern for physical context, and optional
 on-demand NanoDet object awareness through MCP. Object awareness remains
 disabled by default and requires an operator-supplied local model; no images,

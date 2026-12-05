@@ -64,7 +64,7 @@ to enable the Pi-side serial connection and check advertised capabilities.
 
 ## Current source version
 
-`robot.__version__` reports **1.9.0**. The current working commit is not tagged,
+`robot.__version__` reports **1.10.0**. The current working commit is not tagged,
 so this development documentation does not by itself establish a newly published
 release.
 
