@@ -7,12 +7,16 @@ classes:
 
 # Releases
 
-## PHOS 1.10.0 (unreleased)
+## PHOS 1.10.0 (release candidate)
 
-**Release Stabilization.** `robot.__version__` reports **1.10.0**. This
-development branch is not a published release: its version consistency and
-Python compatibility corrections do not rewrite the historical 1.9.1 tag or
-earlier release records.
+**Physical Connectivity & Secure Agent Access.** `robot.__version__` reports
+**1.10.0**. This unpublished release candidate adds optional MQTT and encrypted
+ESPHome Native API observations through the provider-neutral physical context,
+Web Administration mapping/authorization controls, and fail-closed MCP bearer
+authentication. It does not rewrite the historical 1.9.1 tag or earlier release
+records.
+
+[Read the 1.10.0 release record](release-1.10.0.md){ .md-button .md-button--primary }
 
 ## PHOS 1.9.0 (historical)
 

@@ -46,13 +46,17 @@ for the current user, configuration, security, and projection contract.
 - [x] Device administration, native batch mapping save, responsive Web Admin,
   status refresh, shared-credential impact confirmation, and zone metadata
   propagation (05C.4C and later focused refinements).
-- [x] Maintainer-reported real ESP32 Native API → mapping → authorization → MCP
-  workflow acceptance.
+- [x] Maintainer-reported 1.10.0 essential real-device acceptance, including
+  the ESP32 Native API → mapping → authorization → MCP workflow.
 - [ ] Further hardware evidence: zone propagation on hardware, broader entity
   types, reconnect/failure cases, and credential-rotation behavior are not
   recorded as hardware-tested here.
-- [ ] Complete-project regression acceptance after the latest ESPHome and zone
-  changes is not recorded here.
+- [ ] Broader hardware evidence for zone propagation, every entity type,
+  reconnect/failure cases, and credential rotation remains unrecorded; it is
+  separate from the maintainer-reported essential 1.10.0 hardware acceptance.
+- [ ] A complete localhost-capable regression run is still required for release
+  closure. The restricted local sandbox ran 1,841 tests successfully but could
+  not bind the ten MCP, MQTT, and Web listener tests.
 
 The repository does not assign a “Milestone 06” number to work following
 ESPHome. A later feature-status note below names Semantic PHOS Capabilities as a

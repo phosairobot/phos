@@ -31,12 +31,14 @@ authorized ESPHome observation output; it does not change identities or trigger
 a provider restart. Full operation, security, and projection details are in the
 [ESPHome Native API guide](esphome-native-api.md).
 
-The maintainer has reported real ESP32 Native API → mapping → authorization →
-MCP workflow acceptance. This handoff does not claim that zone propagation,
-every entity type, or every recovery path has been hardware-tested. Focused
-automated coverage exists; a complete-project regression run after the latest
-zone changes is not recorded here. See the [roadmap](roadmap.md) for current
-acceptance gaps.
+The maintainer reports that the performed 1.10.0 essential real-device
+acceptance procedure completed successfully, including the implemented Native
+API workflow. This is maintainer-reported hardware evidence, not independent
+verification by the coding agent. It does not establish that every entity type,
+zone-propagation scenario, recovery path, or credential-rotation scenario was
+hardware-tested. Focused automated coverage exists; final automated regression
+evidence is recorded in the 1.10.0 release record. See the
+[roadmap](roadmap.md) for current limitations.
 
 The ESPHome UI intentionally exposes manual configured-device administration;
 internal candidate-registry and discovery services do not imply visible
@@ -64,9 +66,9 @@ to enable the Pi-side serial connection and check advertised capabilities.
 
 ## Current source version
 
-`robot.__version__` reports **1.10.0**. The current working commit is not tagged,
-so this development documentation does not by itself establish a newly published
-release.
+`robot.__version__` reports **1.10.0**. The current release candidate is not
+tagged, so this documentation does not by itself establish a published release.
+See the [1.10.0 release record](release-1.10.0.md) for its acceptance summary.
 
 ## Transient Overlay System v1
 
