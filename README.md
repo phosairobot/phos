@@ -23,6 +23,18 @@ speech, and visual signals—without writing hardware-specific agent integration
 
 <p align="center"><em>Bring your own agent. Bring your own hardware.</em></p>
 
+## AI Agent Integration
+
+PHOS provides **Physical I/O for AI Agents** through MCP. Connect an existing
+MCP client, review the [integration overview](docs/ai-agent-integration.md), or
+follow the [OpenAI Agents SDK tutorial](docs/openai-agents-sdk.md) and its
+interactive Jupyter notebook. The [ChatGPT integration guide](docs/chatgpt-integration.md)
+documents current authentication and connectivity requirements.
+
+**[Connect your first MCP client](docs/developer-quickstart.md)** ·
+[Integration overview](docs/ai-agent-integration.md) ·
+[Agents SDK tutorial](examples/openai_agents_sdk/physical_awareness.ipynb)
+
 🎥 **See it in action:** Watch hardware demos and animated eye expressions on the [PHOS YouTube Channel (@phosairobot)](https://www.youtube.com/@phosairobot).
 
 Your agent supplies reasoning; PHOS supplies physical perception and execution.
@@ -32,6 +44,15 @@ capabilities depend on configured hardware and providers.
 
 **[Connect your first MCP client](docs/developer-quickstart.md)** ·
 [How PHOS works](docs/how-phos-works.md) · [Build PHOS](docs/build-phos.md)
+
+## Try PHOS without hardware
+
+PHOS can run its original runtime and MCP server with deterministic simulated
+physical observations, no Raspberry Pi or peripherals required. The simulation
+uses the same provider ingress, semantic application services, authentication,
+authorization, and MCP contracts as a hardware runtime. See [Headless
+simulation](docs/headless-simulation.md) for setup, reproducible scenarios, and
+an optional OpenAI Agents SDK example.
 
 ## Watch PHOS in Action
 
