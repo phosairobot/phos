@@ -1,0 +1,1 @@
+{"id":"stale-observations","observations":[{"source_id":"environment","quantity":"temperature_c","value":20,"unit":"c","age_seconds":120,"stale_after_seconds":60}]}

@@ -1,0 +1,1 @@
+{"id":"partial-observations","observations":[{"source_id":"environment","quantity":"temperature_c","value":22,"unit":"c","stale_after_seconds":60}]}

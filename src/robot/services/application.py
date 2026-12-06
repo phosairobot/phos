@@ -1355,7 +1355,8 @@ class PhosApplicationService:
                         or (observation.provider_id, mapping_id) in self._esphome_pending_authorization):
                     return None
             for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
-                             *getattr(self._runtime, "_esphome_providers", ())):
+                             *getattr(self._runtime, "_esphome_providers", ()),
+                             *getattr(self._runtime, "_simulation_providers", ())):
                 if provider.provider_id == observation.provider_id:
                     state = provider.external_observation_state(observation.source_id)
                     if state is not None and device is not None:

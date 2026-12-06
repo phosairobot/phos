@@ -322,6 +322,7 @@ class CloudExpressionConfig:
 _SCHEMA = {
     "mqtt": {"enabled": "mqtt_enabled", "brokers": "mqtt_brokers"},
     "esphome": {"enabled": "esphome_enabled", "devices": "esphome_devices"},
+    "simulation": {"enabled": "simulation_enabled", "scenario_file": "simulation_scenario_file"},
     "web": {"enabled": "web_enabled", "host": "web_host", "port": "web_port"},
     "mcp": {"enabled": "mcp_enabled", "host": "mcp_host", "port": "mcp_port", "path": "mcp_path",
             "authentication": {"mode": "mcp_authentication_mode", "anonymous_permission_profile": "mcp_anonymous_permission_profile"}},
@@ -424,7 +425,7 @@ _SCHEMA = {
                                    "cooldown_seconds": "imu_motion_cooldown_seconds"}}},
     "logging": {"level": "log_level", "file": "log_file", "expression_diagnostics": "expression_diagnostics"},
 }
-_PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error"}
+_PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error", "simulation_scenario_file"}
 _TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
                  "interaction_supported_languages", "mqtt_brokers", "esphome_devices"}
@@ -493,6 +494,8 @@ class RuntimeConfig:
     mqtt_brokers: tuple
     esphome_enabled: bool
     esphome_devices: tuple
+    simulation_enabled: bool
+    simulation_scenario_file: Optional[Path]
     environmental_provider: str
     presence_led_reactions_enabled: bool
     presence_led_entered_duration_ms: int
@@ -801,6 +804,7 @@ class RuntimeConfig:
                 display["state_effects"].pop("smooth_transitions", None)
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
+            document.setdefault("simulation", {"enabled": False, "scenario_file": None})
             document.setdefault("mqtt", {"enabled": False, "brokers": []})
             if isinstance(document.get("mqtt"), dict):
                 for broker in document["mqtt"].get("brokers", ()):
@@ -907,6 +911,10 @@ class RuntimeConfig:
         from robot.esphome_config import validate_esphome_settings
         validate_mqtt_settings(self.mqtt_enabled, self.mqtt_brokers)
         validate_esphome_settings(self.esphome_enabled, self.esphome_devices)
+        if type(self.simulation_enabled) is not bool:
+            raise ConfigurationError("simulation.enabled must be a boolean")
+        if self.simulation_enabled and self.simulation_scenario_file is None:
+            raise ConfigurationError("simulation.scenario_file is required when simulation is enabled")
         def number(name, *, minimum=0, inclusive=False, maximum=None, integer=False):
             value = getattr(self, name)
             if (isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value)
@@ -1240,6 +1248,10 @@ class RuntimeConfig:
             model = self.resolve_path(self.voice_stt_model_path)
             if model is None or not model.is_dir() or not os.access(model, os.R_OK):
                 raise ConfigurationError(f"voice.stt.model_path: readable model directory required: {model}")
+        if self.simulation_enabled:
+            scenario = self.resolve_path(self.simulation_scenario_file)
+            if scenario is None or not scenario.is_file() or not os.access(scenario, os.R_OK):
+                raise ConfigurationError(f"simulation.scenario_file: readable file required: {scenario}")
         try:
             from robot.ui.backgrounds import validate_background_assets
             validate_background_assets(self)
