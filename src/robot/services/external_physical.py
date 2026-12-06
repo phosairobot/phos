@@ -23,9 +23,10 @@ class ExternalPhysicalObservationService:
 
     def accept(self, observation: PhysicalObservation) -> None:
         """Called only for observations accepted by canonical ingress."""
-        # Availability is tracked authoritatively by the active provider.  Do
-        # not replace the last accepted measurement with its null-value event.
-        if observation.kind is not ObservationKind.MEASUREMENT or observation.status is not ObservationStatus.AVAILABLE:
+        # Keep the latest explicit measurement status. Null-valued unavailable
+        # and unknown samples replace older values; document() suppresses them.
+        if (observation.kind is not ObservationKind.MEASUREMENT
+                or observation.status not in {ObservationStatus.AVAILABLE, ObservationStatus.UNAVAILABLE, ObservationStatus.UNKNOWN}):
             return
         key = (observation.provider_id, observation.source_id)
         with self._lock:

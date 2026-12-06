@@ -1,3 +1,5 @@
+import pytest
+
 from robot.physical import ObservationKind, ObservationStatus, PhysicalObservation
 from robot.services.external_physical import ExternalPhysicalObservationService
 
@@ -28,3 +30,33 @@ def test_unavailable_external_source_never_reports_a_current_value():
         status=ObservationStatus.AVAILABLE, provenance=("mqtt",)))
     row = service.document(lambda _: {"authorized": True, "availability": "offline", "stale_after_seconds": 60})[0]
     assert row["status"] == "unavailable" and row["available"] is False and row["value"] is None
+
+
+@pytest.mark.parametrize(
+    ("observation_status", "expected_status"),
+    [
+        (ObservationStatus.UNAVAILABLE, "unavailable"),
+        (ObservationStatus.UNKNOWN, "unknown"),
+    ],
+)
+def test_null_external_measurement_status_is_preserved_without_exposing_a_value(
+    observation_status, expected_status
+):
+    service = ExternalPhysicalObservationService(clock=lambda: 2.0)
+    service.accept(PhysicalObservation(
+        "mqtt-room", "mqtt-room/availability", 1, ObservationKind.MEASUREMENT,
+        {"quantity": "temperature_c", "value": None, "unit": "c"},
+        received_at=1.0, status=observation_status, provenance=("mqtt",),
+    ))
+
+    row = service.document(lambda _: {
+        "authorized": True,
+        "provider_type": "mqtt",
+        "availability": "online",
+        "stale_after_seconds": 60,
+    })[0]
+
+    assert row["status"] == expected_status
+    assert row["value"] is None
+    assert row["available"] is False and row["fresh"] is False
+    assert row["provenance"] == ["mqtt"]
