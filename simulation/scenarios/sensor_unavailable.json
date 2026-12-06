@@ -1,0 +1,1 @@
+{"id":"sensor-unavailable","observations":[{"source_id":"environment","quantity":"temperature_c","value":null,"unit":"c","status":"unavailable","stale_after_seconds":60}]}

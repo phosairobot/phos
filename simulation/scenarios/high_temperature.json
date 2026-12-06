@@ -1,0 +1,1 @@
+{"id":"high-temperature","observations":[{"source_id":"environment","quantity":"temperature_c","value":31.5,"unit":"c","stale_after_seconds":60},{"source_id":"environment","quantity":"humidity_percent","value":36,"unit":"%rh","stale_after_seconds":60}]}

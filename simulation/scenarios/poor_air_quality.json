@@ -1,0 +1,1 @@
+{"id":"poor-air-quality","observations":[{"source_id":"air","quantity":"eco2_ppm","value":2200,"unit":"ppm","stale_after_seconds":60},{"source_id":"air","quantity":"tvoc_ppb","value":720,"unit":"ppb","stale_after_seconds":60}]}
