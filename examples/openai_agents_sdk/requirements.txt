@@ -1,0 +1,4 @@
+# Reported working combination in the separate Python 3.11 Agents SDK venv.
+openai-agents==0.26.2
+mcp==2.3.0
+openai==3.65.0
