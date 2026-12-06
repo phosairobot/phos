@@ -1,0 +1,15 @@
+FROM python:3.11-slim
+
+WORKDIR /app
+COPY . /app
+RUN python -m pip install --no-cache-dir --upgrade pip \
+    && python -m pip install --no-cache-dir '.[mcp]' \
+    && useradd --create-home --uid 10001 phos \
+    && mkdir /data \
+    && chown -R phos:phos /app /data
+
+USER phos
+ENV PYTHONUNBUFFERED=1 PYTHONPATH=/app/src
+EXPOSE 8001
+ENTRYPOINT ["/app/docker/simulation-entrypoint.sh"]
+CMD ["python", "-m", "robot.main", "--config", "/data/simulation.yaml"]
