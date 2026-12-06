@@ -36,6 +36,27 @@ documents current authentication and connectivity requirements.
 [Agents SDK tutorial](examples/openai_agents_sdk/physical_awareness.ipynb)
 
 🎥 **See it in action:** Watch hardware demos and animated eye expressions on the [PHOS YouTube Channel (@phosairobot)](https://www.youtube.com/@phosairobot).
+## Featured PHOS videos
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=TgK_FGfqIG4">
+    <img src="https://img.youtube.com/vi/TgK_FGfqIG4/hqdefault.jpg" alt="Giving AI Agents Physical Senses with PHOS and MCP" width="720">
+  </a>
+</p>
+
+<p align="center"><strong>Giving AI Agents Physical Senses with PHOS and MCP</strong></p>
+
+<p align="center">AI Agents can reason, analyze information, and use digital tools. But without a physical interface, they cannot perceive their surrounding environment directly.</p>
+
+<p align="center">
+  <a href="https://www.youtube.com/watch?v=4wVs-dKRmZE">
+    <img src="https://img.youtube.com/vi/4wVs-dKRmZE/hqdefault.jpg" alt="Your LLM Doesn't Need Every Camera Frame | Raspberry Pi + Edge AI + MCP" width="720">
+  </a>
+</p>
+
+<p align="center"><strong>Your LLM Doesn't Need Every Camera Frame | Raspberry Pi + Edge AI + MCP</strong></p>
+
+<p align="center">What if your Raspberry Pi could handle visual perception locally, while an external LLM agent focuses on reasoning?</p>
 
 Your agent supplies reasoning; PHOS supplies physical perception and execution.
 The local runtime targets Raspberry Pi 3 with a 5-inch 800×600 display. Connect
@@ -55,6 +76,7 @@ simulation](docs/headless-simulation.md) for setup, reproducible scenarios, and
 an optional OpenAI Agents SDK example.
 
 ## Watch PHOS in Action
+## More PHOS demonstrations
 
 | Real-Time Physical Context via MCP | 3-Hour Environmental History Analysis |
 | :---: | :---: |
