@@ -161,6 +161,18 @@ def authorize(app):
     return client
 
 
+def test_physical_context_settings_navigation_and_editor(setup):
+    app, _path, _now = setup
+    client = authorize(app)
+    page = client.get('/configuration/physical_context')
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert 'Physical Context' in html
+    assert 'physical_context.locations' in html
+    assert 'physical_context.source_locations' in html
+    assert 'href="/configuration/physical_context"' in html
+
+
 def _agent_admin(tmp_path):
     document = load_document()
     # Isolated Web fixtures intentionally use the built-in catalog only.

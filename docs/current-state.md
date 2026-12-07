@@ -22,6 +22,23 @@ and ESPHome measurements remain separate from native sensor snapshots and
 native retained history. Authorized current external observations are exposed
 through the existing MCP physical-context projection.
 
+## Spatial Context and Physical Source Registry
+
+Canonical YAML configuration supports a small `physical_context` registry of
+stable location IDs/names and explicit provider/source-key assignments. It
+resolves MQTT and native sources by configured/fixed source key, and ESPHome
+by configured mapping ID rather than an observation authorization epoch.
+`zone` remains backwards-compatible descriptive provider metadata; it is not
+migrated or inferred as a canonical location. Authorized MCP physical context
+retains existing fields and adds `location`/`source` metadata to projected
+external observations plus authorized-only `locations` and `physical_sources`
+inventories. No provider lifecycle, ingress, authorization or source-fusion
+mechanism was added.
+Permanent ESPHome mapping or device removal retires matching spatial source
+assignments in the same canonical configuration save. Revocation and
+reapproval retain assignments while the existing observation and authorization
+fences govern what agents can see.
+
 ESPHome Native API uses explicitly configured encrypted devices, bounded
 inventory, numeric/binary mapping, separate authorization/revocation, and
 write-only credential handling. The Web Admin supports manual onboarding,

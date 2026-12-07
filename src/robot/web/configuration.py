@@ -181,7 +181,7 @@ def editor_sections(document, prefix=""):
                 nested[key] = value
                 continue
             field_name = f"{route}.{key}"
-            kind = ("structured" if field_name == "mqtt.brokers" else "checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
+            kind = ("structured" if field_name in {"mqtt.brokers", "physical_context.locations", "physical_context.source_locations"} else "checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
                     else "array" if isinstance(value, list) else "text")
             direct.append({"name": field_name, "label": FIELD_LABELS.get(field_name, key.replace("_", " ").capitalize()),
                            "kind": kind, "value": (json.dumps(value, ensure_ascii=False) if kind == "structured" else (", ".join(map(str, value)) if field_name == "expression.local.labels" else json.dumps(value, ensure_ascii=False)[1:-1]) if isinstance(value, list) else value),

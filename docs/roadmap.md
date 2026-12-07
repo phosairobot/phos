@@ -18,6 +18,17 @@ does not add device-control operations, source fusion, distributed history, or
 a spatial world model. See the [ESPHome Native API guide](esphome-native-api.md)
 for the current user, configuration, security, and projection contract.
 
+### Spatial Context and Physical Source Registry — 06 hardware acceptance pending
+
+- [x] Stable configured source selectors, explicit location IDs/names, and
+  source reassignment in canonical YAML configuration.
+- [x] Backward-compatible authorized MCP physical-context enrichment without
+  a new provider lifecycle, authorization model, or MCP operation.
+- [ ] Complete live Raspberry Pi acceptance for assignment, reassignment,
+  restart persistence, stale/offline behavior, and authorization fencing.
+- [ ] Hierarchical locations, geometry, inference, source fusion, and
+  distributed history remain deferred.
+
 ### MQTT acceptance closure — 04J complete
 
 - [x] **04J — MQTT Lifecycle Integration Verification and Final Acceptance**:

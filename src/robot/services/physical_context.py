@@ -22,6 +22,8 @@ class SemanticPhysicalContext:
     attention: Mapping[str, object]
     observed_expression: Mapping[str, object]
     external_observations: tuple[Mapping[str, object], ...] = ()
+    locations: tuple[Mapping[str, object], ...] = ()
+    physical_sources: tuple[Mapping[str, object], ...] = ()
 
     def document(self) -> dict:
         """Return a detached, serializable copy; never expose canonical state."""
@@ -29,13 +31,15 @@ class SemanticPhysicalContext:
                          "air_quality": dict(self.air_quality), "motion": dict(self.motion),
                          "presence": dict(self.presence), "attention": dict(self.attention),
                          "observed_expression": dict(self.observed_expression),
-                         "external_observations": [dict(item) for item in self.external_observations]})
+                         "external_observations": [dict(item) for item in self.external_observations],
+                         "locations": [dict(item) for item in self.locations],
+                         "physical_sources": [dict(item) for item in self.physical_sources]})
 
 
 class SemanticPhysicalContextService:
     """Build on read from existing semantic snapshots without polling providers."""
     def build(self, *, robot: dict, sensors: dict, presence: dict, attention: dict,
-              observed_expression: dict, external_observations=()) -> SemanticPhysicalContext:
+              observed_expression: dict, external_observations=(), locations=(), physical_sources=()) -> SemanticPhysicalContext:
         environmental = sensors.get("environmental", {})
         air = sensors.get("ens160", {})
         imu = sensors.get("imu", {})
@@ -71,4 +75,6 @@ class SemanticPhysicalContextService:
             _section({"state": robot.get("state", "idle")}), _section(environment), _section(air_quality),
             _section(motion), _section({key: presence.get(key) for key in ("state", "people_count", "confidence")}),
             _section(attention_view), _section(expression),
-            tuple(dict(item) for item in external_observations if isinstance(item, dict)))
+            tuple(dict(item) for item in external_observations if isinstance(item, dict)),
+            tuple(dict(item) for item in locations if isinstance(item, dict)),
+            tuple(dict(item) for item in physical_sources if isinstance(item, dict)))

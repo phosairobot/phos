@@ -31,6 +31,7 @@ DOMAINS = {
     "mqtt": {"title": "MQTT", "description": "Optional MQTT observation provider configuration and runtime diagnostics."},
     "mqtt_discovery": {"title": "MQTT Discovery", "description": "Review, authorize and monitor MQTT discovery candidates."},
     "esphome": {"title": "ESPHome", "description": "Discover and explicitly configure encrypted ESPHome Native API devices."},
+    "physical_context": {"title": "Physical Context", "description": "Manage explicit source-to-location metadata without changing provider authorization."},
     "mcp": {"title": "MCP", "description": "Local MCP listener settings and live runtime status."},
 }
 
@@ -85,6 +86,7 @@ GROUPS["voice"] = [("stt", "Speech-to-text", ("voice.enabled", "voice.stt.provid
                     ("audio", "Audio output", ("tts.audio_output.",), None)]
 GROUPS["controller"] = [("controller", "External hardware controller", ("hardware_controller.",), None)]
 GROUPS["mcp"] = [("mcp", "MCP", ("mcp.enabled", "mcp.port", "mcp.authentication."), None)]
+GROUPS["physical_context"] = [("physical-context", "Locations and source assignments", ("physical_context.",), None)]
 
 # Validator messages are discovered against the internal field group that owns
 # a setting.  Settings navigation deliberately uses different, user-facing
@@ -110,6 +112,7 @@ ERROR_DESTINATIONS = {
     "mqtt": "mqtt",
     "mqtt_discovery": "mqtt_discovery",
     "esphome": "esphome",
+    "physical_context": "physical_context",
 }
 
 

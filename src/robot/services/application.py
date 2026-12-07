@@ -518,7 +518,21 @@ class PhosApplicationService:
             if request["revision"] != revision:
                 raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
             try:
-                candidate = RuntimeConfig.from_dict(dict(previous, esphome=request["esphome"]), base_dir=self._lifecycle.path.parent)
+                # Deleting a mapping (or its whole device) retires its stable
+                # spatial selector. Keep this in the same validated YAML write
+                # as the ESPHome change so a reused ID cannot inherit it.
+                old_mappings = {(device["id"], mapping["id"])
+                                for device in previous["esphome"]["devices"] for mapping in device["mappings"]}
+                new_mappings = {(device["id"], mapping["id"])
+                                for device in request["esphome"]["devices"] for mapping in device["mappings"]}
+                removed = old_mappings - new_mappings
+                updated = dict(previous, esphome=request["esphome"])
+                if removed:
+                    spatial = dict(previous["physical_context"])
+                    spatial["source_locations"] = [assignment for assignment in spatial["source_locations"]
+                        if (assignment["provider_id"], assignment["source_key"]) not in removed]
+                    updated["physical_context"] = spatial
+                candidate = RuntimeConfig.from_dict(updated, base_dir=self._lifecycle.path.parent)
                 self._lifecycle.config_repository.save(candidate)
                 result = self._runtime.apply_esphome(candidate)
                 if not result.get("ok"):
@@ -1306,12 +1320,61 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
-        external = self._external_observations.document(self._external_source_state_reader())
+        config = self._physical_context_config()
+        esphome = config.to_dict()["esphome"] if config is not None else {"devices": (), "enabled": False}
+        external = self._external_observations.document(self._external_source_state_reader(
+            esphome.get("devices", ()), esphome_enabled=esphome.get("enabled", False)))
+        registry = self._physical_source_registry(config)
+        sources = []
+        visible_locations = {}
+        resolved_selectors = set()
+        for item in external:
+            resolved = registry.resolve(item["provider"]["id"], item["source_id"])
+            if resolved is None:
+                continue
+            item["source"] = {"provider_id": resolved["provider_id"], "source_key": resolved["source_key"]}
+            resolved_selectors.add((resolved["provider_id"], resolved["source_key"]))
+            item["location"] = resolved["location"]
+            if resolved["location"] is not None:
+                visible_locations[resolved["location"]["id"]] = resolved["location"]
+            sources.append({"provider": dict(item["provider"]), "source_key": resolved["source_key"],
+                            "location": resolved["location"], "quantity": item["quantity"],
+                            "status": item["status"], "available": item["available"],
+                            "authorization": item["authorization"]})
+        native_provider_id = getattr(self._runtime, "_native_provider_id", None)
+        for (provider_id, source_key), location_id in registry.assignments.items():
+            if provider_id != native_provider_id or (provider_id, source_key) in resolved_selectors:
+                continue
+            location = dict(registry.locations[location_id])
+            visible_locations[location_id] = location
+            sources.append({"provider": {"id": provider_id, "type": "native"}, "source_key": source_key,
+                            "location": location, "quantity": None, "status": "unknown",
+                            "available": False, "authorization": "authorized"})
         logger.debug("PHOS MCP physical context external_observations=%d", len(external))
         return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
                                             presence=self.presence(), attention=self.attention(),
                                             observed_expression=self.observed_expression(),
-                                            external_observations=external).document()
+                                            external_observations=external,
+                                            locations=tuple(visible_locations.values()),
+                                            physical_sources=sources).document()
+
+    def _physical_context_config(self):
+        try:
+            return (self._lifecycle.config_repository.load() if self._lifecycle is not None
+                    else getattr(self._runtime, "_config", None))
+        except Exception:
+            return None
+
+    def _physical_source_registry(self, config=None):
+        from robot.services.physical_source_registry import PhysicalSourceRegistry
+        try:
+            return PhysicalSourceRegistry.from_settings(
+                getattr(config, "physical_context_locations", ()),
+                getattr(config, "physical_context_source_locations", ()))
+        except Exception:
+            # Invalid/persistently unreadable configuration must not disclose
+            # metadata through the authorized context projection.
+            return PhysicalSourceRegistry.from_settings()
 
     def _on_physical_observation(self, event: Event) -> None:
         observation = event.data.get("observation")

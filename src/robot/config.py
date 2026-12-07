@@ -320,6 +320,7 @@ class CloudExpressionConfig:
 # The section structure maps to the existing typed RuntimeConfig surface. Values
 # Values live only in phos.yaml; this mapping is schema, not a second set of defaults.
 _SCHEMA = {
+    "physical_context": {"locations": "physical_context_locations", "source_locations": "physical_context_source_locations"},
     "mqtt": {"enabled": "mqtt_enabled", "brokers": "mqtt_brokers"},
     "esphome": {"enabled": "esphome_enabled", "devices": "esphome_devices"},
     "simulation": {"enabled": "simulation_enabled", "scenario_file": "simulation_scenario_file"},
@@ -428,7 +429,8 @@ _SCHEMA = {
 _PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error", "simulation_scenario_file"}
 _TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
-                 "interaction_supported_languages", "mqtt_brokers", "esphome_devices"}
+                 "interaction_supported_languages", "mqtt_brokers", "esphome_devices",
+                 "physical_context_locations", "physical_context_source_locations"}
 
 
 def _decode(document, schema=_SCHEMA, location="config"):
@@ -490,6 +492,8 @@ class RuntimeConfig:
     """
 
     environmental_type: str
+    physical_context_locations: tuple
+    physical_context_source_locations: tuple
     mqtt_enabled: bool
     mqtt_brokers: tuple
     esphome_enabled: bool
@@ -739,6 +743,7 @@ class RuntimeConfig:
                 overrides[name] = Path(overrides[name]).resolve()
         repository = ConfigRepository()
         document = repository.document()
+        document.setdefault("physical_context", {"locations": [], "source_locations": []})
         document.setdefault("mqtt", {"enabled": False, "brokers": []})
         document.setdefault("esphome", {"enabled": False, "devices": []})
         appearance = document.setdefault("appearance", {"config_file": None})
@@ -804,6 +809,7 @@ class RuntimeConfig:
                 display["state_effects"].pop("smooth_transitions", None)
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
+            document.setdefault("physical_context", {"locations": [], "source_locations": []})
             document.setdefault("simulation", {"enabled": False, "scenario_file": None})
             document.setdefault("mqtt", {"enabled": False, "brokers": []})
             if isinstance(document.get("mqtt"), dict):
@@ -909,6 +915,11 @@ class RuntimeConfig:
     def validate(self) -> None:
         from robot.mqtt_config import validate_mqtt_settings
         from robot.esphome_config import validate_esphome_settings
+        from robot.services.physical_source_registry import validate_physical_context_settings
+        try:
+            validate_physical_context_settings(self.physical_context_locations, self.physical_context_source_locations)
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from error
         validate_mqtt_settings(self.mqtt_enabled, self.mqtt_brokers)
         validate_esphome_settings(self.esphome_enabled, self.esphome_devices)
         if type(self.simulation_enabled) is not bool:

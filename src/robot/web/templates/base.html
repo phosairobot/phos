@@ -52,6 +52,7 @@
 <div class="nav-group-items">
 <a href="{{ url_for('configuration', area='network') }}" {% if area is defined and area == 'network' %}aria-current="page"{% endif %}><i>⌁</i>General</a>
 <a href="{{ url_for('configuration', area='mcp') }}" {% if area is defined and area == 'mcp' %}aria-current="page"{% endif %}><i>⌘</i>MCP</a>
+<a href="{{ url_for('configuration', area='physical_context') }}" {% if area is defined and area == 'physical_context' %}aria-current="page"{% endif %}><i>◌</i>Physical Context</a>
 </div></details>
 {% set runtime_active = area is defined and area in ('runtime_vision', 'runtime_camera_preview', 'runtime_expression', 'runtime_logging') %}
 <details class="nav-group{% if runtime_active %} is-active{% endif %}"{% if runtime_active %} open{% endif %}>
