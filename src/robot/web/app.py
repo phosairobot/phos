@@ -943,6 +943,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 if not auth.valid(session.get("sid")) or passwords.must_change:
                     return redirect(url_for("login"))
                 try:
+                    if area == "physical_context":
+                        from robot.web.physical_context import save_action
+                        save_action(config, request.form)
+                        flash("Physical Context saved.")
+                        return redirect(url_for("configuration", area=area))
                     if area == "mqtt":
                         if request.form.get("action") == "test":
                             if application_service is None:
@@ -1098,6 +1103,14 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             document = config.read()
         except (ConfigurationError, OSError):
             return render_template("error.html", error="Cannot load configuration. Repair the configuration file locally and reload."), 503
+        if area == "physical_context":
+            from robot.web.physical_context import sources
+            assignments = document["physical_context"]["source_locations"]
+            return render_template("physical_context.html", area=area, document=document,
+                                   physical_sources=sources(document),
+                                   assigned_ids={item["location_id"] for item in assignments},
+                                   revision=config.revision(document), error=error,
+                                   submitted=request.form if error else None), status
         # Sensors are a read-only status view just like System / Status.  The
         # lifecycle status service owns the cross-process, provider-neutral
         # runtime snapshot; the web worker must not reach into sensor adapters.

@@ -2477,3 +2477,42 @@ button:hover,
   .esphome-entity-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
   .esphome-entity-table tr { margin-block: .65rem; border: 1px solid var(--admin-border); border-radius: .5rem; }
 }
+/* Small responsive forms for the existing Physical Context settings route. */
+.physical-context-row { display: flex; flex-wrap: wrap; align-items: end; gap: .75rem; margin: .75rem 0; }
+.physical-context-row label { display: grid; gap: .25rem; min-width: min(100%, 12rem); }
+.physical-context-row > div { flex: 1 1 15rem; overflow-wrap: anywhere; }
+.physical-context-row input, .physical-context-row select { max-width: 100%; }
+.physical-context-table-wrap { overflow-x: auto; }
+.physical-context-table { width: 100%; border-collapse: collapse; }
+.physical-context-table th, .physical-context-table td { padding: .55rem .65rem; border-bottom: 1px solid var(--admin-border); vertical-align: middle; text-align: left; }
+.physical-context-table thead th { color: var(--admin-text-muted); font-size: .85rem; }
+.physical-context-table tbody th { font-weight: 600; overflow-wrap: anywhere; }
+.physical-context-table th:last-child, .physical-context-table td:last-child { width: 7.5rem; }
+.physical-context-table [hidden] { display: none !important; }
+.physical-context-table [data-location-rename] { margin: 0; }
+.physical-context-table [data-location-rename] input[name="name"] { display: block; width: 100%; min-width: 0; padding: .45rem .55rem; }
+.physical-context-visually-hidden { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+.physical-context-actions, .physical-context-toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.physical-context-actions { flex-wrap: nowrap; }
+.physical-context-actions form { margin: 0; }
+.physical-context-icon-button, .physical-context-actions button.physical-context-icon-button { display: inline-flex; align-items: center; justify-content: center; width: 2.25rem; height: 2.25rem; padding: 0; border: 1px solid transparent; border-radius: .4rem; background: transparent; box-shadow: none; line-height: 1; }
+.physical-context-actions button.physical-context-edit, .physical-context-actions button.physical-context-cancel { color: var(--admin-text-subtle); }
+.physical-context-actions button.physical-context-save { color: var(--admin-success); }
+.physical-context-actions button.physical-context-delete { color: var(--admin-danger); }
+.physical-context-icon-button:hover, .physical-context-actions button.physical-context-icon-button:hover { border-color: var(--admin-border-strong); background: rgb(var(--admin-brand-blue-rgb) / 15%); box-shadow: none; }
+.physical-context-actions button.physical-context-delete:hover:not(:disabled) { border-color: var(--admin-danger); background: var(--admin-danger-surface); }
+.physical-context-icon-button:focus-visible { outline: 3px solid var(--admin-focus); outline-offset: 2px; }
+.physical-context-actions button.physical-context-delete:disabled { opacity: .5; cursor: not-allowed; }
+.physical-context-toolbar { margin: 1rem 0; }
+.physical-context-source { display: flex; flex-wrap: wrap; justify-content: space-between; gap: .5rem; padding: .75rem 0; border-top: 1px solid var(--admin-border); }
+.physical-context-source label { display: flex; align-items: start; gap: .75rem; flex: 1 1 14rem; }
+.physical-context-source-label { display: grid; gap: .2rem; min-width: 0; }
+.physical-context-source-label strong { overflow-wrap: anywhere; }
+.physical-context-source-label small { display: flex; flex-wrap: wrap; align-items: center; gap: .35rem; }
+.physical-context-provider-badge { display: inline-block; padding: .1rem .4rem; border: 1px solid currentColor; border-radius: 999px; font-size: .7rem; font-weight: 700; line-height: 1.2; }
+.physical-context-provider-badge--usb { color: var(--admin-brand-cyan); background: rgb(var(--admin-brand-cyan-rgb) / 12%); }
+.physical-context-provider-badge--mqtt { color: var(--admin-warning); background: rgb(244 171 61 / 12%); }
+.physical-context-provider-badge--esphome { color: var(--admin-success); background: rgb(65 205 125 / 12%); }
+.physical-context-source-key { overflow-wrap: anywhere; }
+.physical-context-source small, .physical-context-current { color: var(--admin-text-subtle); }
+.physical-context-source details { flex-basis: 100%; }

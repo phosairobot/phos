@@ -38,6 +38,13 @@ Permanent ESPHome mapping or device removal retires matching spatial source
 assignments in the same canonical configuration save. Revocation and
 reapproval retain assignments while the existing observation and authorization
 fences govern what agents can see.
+Web Admin presents locations as named records and configured native, MQTT and
+ESPHome source assignments through the Sensors → Physical Context page. Its
+forms use the same validated YAML repository and revision checks; assigning a
+location does not authorize an external source.
+The page generates stable location IDs from names on creation, supports compact
+rename/delete controls with deletion confirmation, and applies checked source
+assignments together. Unchecked sources retain their previous assignments.
 
 ESPHome Native API uses explicitly configured encrypted devices, bounded
 inventory, numeric/binary mapping, separate authorization/revocation, and

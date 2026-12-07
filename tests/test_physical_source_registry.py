@@ -3,6 +3,7 @@ import pytest
 from robot.config import ConfigurationError, RuntimeConfig, load_document
 from robot.services.physical_source_registry import PhysicalSourceRegistry
 from robot.web.configuration import ConfigurationService
+from robot.web.physical_context import location_id_for, sources
 
 
 def settings():
@@ -65,3 +66,26 @@ def test_settings_form_updates_registry_as_structured_yaml_configuration(tmp_pat
             "physical_context.source_locations": '[{"provider_id":"mqtt-room","source_key":"temperature","location_id":"study"}]'}
     service.save_form(form, area="physical_context")
     assert service.read()["physical_context"]["source_locations"][0]["location_id"] == "study"
+
+
+def test_admin_source_choices_include_native_mqtt_and_esphome_configured_identities():
+    document = load_document()
+    document["mqtt"]["brokers"] = [{"id": "mqtt-room", "sources": [{"id": "temp", "quantity": "temperature_c", "entity_id": "Room temperature"}], "discovery_approvals": []}]
+    document["esphome"]["devices"] = [{"id": "esphome-room", "display_name": "Office", "mappings": [
+        {"id": "humidity", "display_name": "Room humidity", "quantity": "humidity_percent"}]}]
+    entries = sources(document)
+    assert any(item["provider_id"] == "native-controller" and item["source_key"] == "temperature" for item in entries)
+    assert any(item["provider_id"] == "mqtt-room" and item["name"] == "Room temperature" for item in entries)
+    assert any(item["provider_id"] == "esphome-room" and item["name"] == "Room humidity" for item in entries)
+
+
+def test_generated_location_ids_are_unique_and_duplicate_source_names_expose_details():
+    assert location_id_for("Living Room", []) == "living-room"
+    assert location_id_for("Living Room!", [{"id": "living-room"}]) == "living-room-2"
+    document = load_document()
+    document["esphome"]["devices"] = [{"id": "esphome-room", "display_name": "Office", "mappings": [
+        {"id": "temp-a", "display_name": "Temperature", "quantity": "temperature_c"},
+        {"id": "temp-b", "display_name": "Temperature", "quantity": "temperature_c"}]}]
+    twins = [item for item in sources(document) if item["provider_id"] == "esphome-room"]
+    assert all(item["duplicate_name"] for item in twins)
+    assert {item["source_key"] for item in twins} == {"temp-a", "temp-b"}

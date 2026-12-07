@@ -18,6 +18,7 @@ def validate_physical_context_settings(locations: object, source_locations: obje
     if len(locations) > 64 or len(source_locations) > 256:
         raise ValueError("physical_context registry exceeds its bounded capacity")
     location_ids = set()
+    location_names = set()
     for location in locations:
         if (not isinstance(location, dict) or set(location) != {"id", "name"}
                 or not _valid_id(location.get("id")) or not isinstance(location.get("name"), str)
@@ -26,7 +27,11 @@ def validate_physical_context_settings(locations: object, source_locations: obje
             raise ValueError("physical_context invalid location")
         if location["id"] in location_ids:
             raise ValueError("physical_context location ids must be unique")
+        normalized_name = location["name"].strip().casefold()
+        if normalized_name in location_names:
+            raise ValueError("physical_context location names must be unique")
         location_ids.add(location["id"])
+        location_names.add(normalized_name)
     selectors = set()
     for assignment in source_locations:
         if (not isinstance(assignment, dict) or set(assignment) != {"provider_id", "source_key", "location_id"}
