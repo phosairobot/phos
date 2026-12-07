@@ -11,7 +11,8 @@ speech, and visual signals—without writing hardware-specific agent integration
 
 [![GitHub Stars](https://img.shields.io/github/stars/phosairobot/phos?style=flat&logo=github)](https://github.com/phosairobot/phos/stargazers)
 [![License: Apache 2.0](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
-[![CI](https://img.shields.io/github/actions/workflow/status/phosairobot/phos/ci.yml?branch=dev&label=CI)](https://github.com/phosairobot/phos/actions/workflows/ci.yml?query=branch%3Adev)
+[![CI](https://img.shields.io/github/actions/workflow/status/phosairobot/phos/ci.yml?branch=main&label=CI)](https://github.com/phosairobot/phos/actions/workflows/ci.yml?query=branch%3Amain)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-Listed-brightgreen)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.phosairobot/phos)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs-526CFE.svg)](https://phosairobot.github.io/phos/)
 [![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 [![Protocol](https://img.shields.io/badge/protocol-MCP%20compatible%20%7C%20phos--hw%20v1-7C3AED.svg)](https://phosairobot.github.io/phos/mcp/)
@@ -165,6 +166,12 @@ The values are distinct observations, not fused evidence. See the [MQTT guide](d
 and [MCP reference](docs/mcp.md).
 
 ## MCP integration
+
+PHOS is listed in the [official Model Context Protocol Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.phosairobot/phos)
+as a physical I/O layer for AI agents (`io.github.phosairobot/phos`). The listing
+provides discovery metadata; it is not a public MCP endpoint. Run PHOS in an
+environment you operate: PHOS retains local hardware access and enforces its
+configured authentication and permissions.
 
 PHOS exposes 17 semantic tools and five resources over Streamable HTTP at the
 default loopback endpoint `http://127.0.0.1:8001/mcp`. Start with

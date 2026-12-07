@@ -129,6 +129,16 @@ agent's MCP integration. The default endpoint is `http://127.0.0.1:8001/mcp`; it
 reachable from the PHOS computer, not directly from another computer or a
 cloud-hosted AI service.
 
+PHOS is listed in the [official Model Context Protocol Registry](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.phosairobot/phos)
+as `io.github.phosairobot/phos`. The registry entry provides server metadata;
+it does not host a public PHOS MCP endpoint. PHOS is intended for custom,
+self-hosted deployment: follow the [installation overview](installation-overview.md)
+and [full installation guide](installation.md) for a Raspberry Pi, or try the
+[hardware-free Docker simulation](headless-simulation.md). Then connect your
+client to the endpoint of the PHOS instance you operate using the
+[MCP client quickstart](developer-quickstart.md). PHOS keeps physical hardware
+access, authentication, and authorization in the locally operated server.
+
 For remote access, arrange and secure a network route separately. PHOS does not
 provide a cloud relay. If the AI agent's integration requires stdio, the
 separately maintained [`phos-mcp-bridge`](https://github.com/phosairobot/phos-mcp-bridge)
