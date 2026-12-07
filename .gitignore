@@ -239,3 +239,4 @@ models/vision/*.onnx
 
 # macOS Finder metadata
 .DS_Store
+/.venv-agents

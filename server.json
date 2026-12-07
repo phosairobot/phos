@@ -1,0 +1,12 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.phosairobot/phos",
+  "title": "PHOS",
+  "description": "Physical I/O for AI agents: sensing, perception, expressive eyes and speech via MCP.",
+  "repository": {
+    "url": "https://github.com/phosairobot/phos",
+    "source": "github"
+  },
+  "websiteUrl": "https://phosairobot.github.io/phos/",
+  "version": "1.10.0"
+}
