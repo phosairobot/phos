@@ -8,6 +8,9 @@ mqtt:
 esphome:
   enabled: false
   devices: []
+simulation:
+  enabled: false
+  scenario_file: null
 mcp:
   enabled: true
   host: 127.0.0.1

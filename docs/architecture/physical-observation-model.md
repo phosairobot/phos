@@ -31,6 +31,12 @@ The latest 512 IDs are retained in RAM per provider. Matching ID and content is
 dropped; the same ID with different content emits an internal conflict event and
 is withheld. After eviction, or when no upstream ID is supplied, duplicate
 detection is unavailable. Equal values are never by themselves duplicates.
+Providers that periodically republish a current sample must assign a distinct
+`upstream_id` to each publication while keeping `source_id` and `generation`
+stable for the logical source and provider session. Reusing the same ID and
+content suppresses the event regardless of its new receipt time, so it cannot
+refresh downstream freshness. The deterministic simulation provider follows
+this event-ID contract while retaining its scenario values.
 
 The runtime-owned `ClockTrustPolicy` defaults to no trusted domains. A provider's
 reliability flag and clock-domain name are claims, not trust. A timestamp is

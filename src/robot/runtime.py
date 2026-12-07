@@ -36,7 +36,7 @@ from robot.core.touch import TOUCH_EVENT, TOUCH_EVENT_NAMES, TouchStatus
 from robot.core.expression_reaction import ExpressionReactionPolicy
 from robot.core.startup import StartupReadiness, StartupState
 from robot.ui import (CameraPreviewSettings, CameraPreviewView, EyeDisplay, EyeRenderer, LEDRingController,
-                      LEDRingSettings, TkEyeDisplay)
+                      LEDRingSettings, MemoryEyeDisplay, TkEyeDisplay)
 from robot.ui.backgrounds import BackgroundResolver
 from robot.ui.eye_safe import EyeSafeResolver
 from robot.ui.state_effects import StateEffectResolver
@@ -1454,7 +1454,7 @@ def build_runtime(
         EyeRenderer(width=config.display_width, height=config.display_height,
                     transition_seconds=config.display_transition_seconds, iris_color=config.iris_color,
                     shape=config.eye_shape),
-        eye_display or TkEyeDisplay(),
+        eye_display or (MemoryEyeDisplay() if config.simulation_enabled else TkEyeDisplay()),
         lambda: behavior_engine.face_state,
         fps=config.display_fps,
         fullscreen=config.fullscreen,
@@ -1501,6 +1501,12 @@ def build_runtime(
             provider = ESPHomeNativeAPIProvider(core, device, secrets_factory=esphome_secret_store)
             esphome_providers.append(provider)
             register_physical_provider(core, provider)
+    simulation_providers = []
+    if config.simulation_enabled:
+        from robot.simulation import SimulationPhysicalProvider
+        provider = SimulationPhysicalProvider(config.resolve_path(config.simulation_scenario_file))
+        simulation_providers.append(provider)
+        register_physical_provider(core, provider)
     # Provider lifecycle may yield during activation. Start rendering after
     # those boundaries so its first frame sees completed Core startup.
     core.add_behavior(eye_render_loop)
@@ -1594,6 +1600,7 @@ def build_runtime(
     runtime._temporal_history = temporal_history
     runtime._mqtt_providers = tuple(mqtt_providers)
     runtime._esphome_providers = tuple(esphome_providers)
+    runtime._simulation_providers = tuple(simulation_providers)
     runtime._native_provider_id = native_provider.provider_id
     native_quantities = {metric: name for name, (metric, _unit) in NATIVE_MEASUREMENTS.items()}
 

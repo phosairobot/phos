@@ -57,6 +57,8 @@ cover/
 
 # Django stuff:
 *.log
+*.tmp
+*.swp
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
@@ -151,6 +153,7 @@ activemq-data/
 .env
 .envrc
 .venv
+.venv-*/
 env/
 venv/
 ENV/

@@ -1,0 +1,1 @@
+{"id":"invalid-observations","observations":[{"source_id":"invalid","quantity":"not_a_phos_metric","value":1,"unit":"unit","stale_after_seconds":60}]}
