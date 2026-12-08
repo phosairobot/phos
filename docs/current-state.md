@@ -28,8 +28,8 @@ Canonical YAML configuration supports a small `physical_context` registry of
 stable location IDs/names and explicit provider/source-key assignments. It
 resolves MQTT and native sources by configured/fixed source key, and ESPHome
 by configured mapping ID rather than an observation authorization epoch.
-`zone` remains backwards-compatible descriptive provider metadata; it is not
-migrated or inferred as a canonical location. Authorized MCP physical context
+ESPHome device `zone` is rejected; MQTT `zone` remains provider metadata.
+Authorized MCP physical context
 retains existing fields and adds `location`/`source` metadata to projected
 external observations plus authorized-only `locations` and `physical_sources`
 inventories. No provider lifecycle, ingress, authorization or source-fusion
@@ -49,17 +49,20 @@ assignments together. Unchecked sources retain their previous assignments.
 ESPHome Native API uses explicitly configured encrypted devices, bounded
 inventory, numeric/binary mapping, separate authorization/revocation, and
 write-only credential handling. The Web Admin supports manual onboarding,
-device actions, per-device mapping batch save, and optional descriptive zone
-metadata. Zone comes from persisted device configuration and is included in
-authorized ESPHome observation output; it does not change identities or trigger
-a provider restart. Full operation, security, and projection details are in the
+device actions and per-device mapping batch save. The Add device Location choice is a redirect
+preference; new mapping rows preselect it, and mapping/location saves are atomic.
+Uninterrupted onboarding is convenient, while every mapping row has a Location
+selector if the preference is lost. The device stores no location field.
+Bulk reassignment is in Sensors → Physical Context; the Advanced device settings
+panel has no Location control.
+Full operation, security, and projection details are in the
 [ESPHome Native API guide](esphome-native-api.md).
 
 The maintainer reports that the performed 1.10.0 essential real-device
 acceptance procedure completed successfully, including the implemented Native
 API workflow. This is maintainer-reported hardware evidence, not independent
 verification by the coding agent. It does not establish that every entity type,
-zone-propagation scenario, recovery path, or credential-rotation scenario was
+location-assignment scenario, recovery path, or credential-rotation scenario was
 hardware-tested. Focused automated coverage exists; final automated regression
 evidence is recorded in the 1.10.0 release record. See the
 [roadmap](roadmap.md) for current limitations.

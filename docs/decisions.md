@@ -487,3 +487,25 @@ current authorized physical-context projection. The original decision remains
 the security and scope boundary: encrypted explicit devices, observation-only
 access, and no authorization from connectivity. See the [current ESPHome guide](esphome-native-api.md)
 and [roadmap](roadmap.md) for present status and verification limits.
+
+## ADR-030 — ESPHome uses canonical Physical Context locations
+
+**Status:** Accepted for the ESPHome Location replacement.
+
+ESPHome device `zone` is removed from canonical YAML and rejected on load,
+including null legacy values. Existing values require an explicit, reviewed
+migration to `physical_context.locations` and stable device/mapping assignments;
+PHOS does not infer a match or keep a parallel location field. MQTT `zone` is
+unchanged. ESPHome Web keeps Location selection during onboarding and mapping
+editing. Bulk reassignment is centralized in Sensors → Physical Context; Advanced
+device settings has no Location control. A device with no mappings stores no
+location preference. Location assignment does not authorize measurements or
+reconnect providers. The shared observation schema retains
+`zone` for MQTT compatibility; ESPHome observations expose canonical `location`
+and have `zone: null`.
+
+Add device may carry a Location preference through its redirect and subsequent
+Enable/Test actions. It is never written to device YAML. A newly saved mapping
+and its selected source location share one validated configuration write; the
+mapping remains unauthorized. Every mapping row also permits an explicit
+location choice when the temporary preference has been lost.

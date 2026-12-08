@@ -59,10 +59,10 @@ for the current user, configuration, security, and projection contract.
   propagation (05C.4C and later focused refinements).
 - [x] Maintainer-reported 1.10.0 essential real-device acceptance, including
   the ESP32 Native API → mapping → authorization → MCP workflow.
-- [ ] Further hardware evidence: zone propagation on hardware, broader entity
+- [ ] Further hardware evidence: canonical location assignment on hardware, broader entity
   types, reconnect/failure cases, and credential-rotation behavior are not
   recorded as hardware-tested here.
-- [ ] Broader hardware evidence for zone propagation, every entity type,
+- [ ] Broader hardware evidence for canonical location assignment, every entity type,
   reconnect/failure cases, and credential rotation remains unrecorded; it is
   separate from the maintainer-reported essential 1.10.0 hardware acceptance.
 - [ ] A complete localhost-capable regression run is still required for release

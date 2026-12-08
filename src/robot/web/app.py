@@ -735,20 +735,31 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         if application_service is None:
             abort(503)
         action = request.form.get("action", "")
+        onboarding_device, onboarding_location = None, None
         try:
+            if action in {"manual_onboard", "device_edit"} and "zone" in request.form:
+                raise ApplicationError("legacy_zone", "ESPHome Zone is no longer supported. Assign mapped measurements in Physical Context.")
+            if action in {"device_enable", "device_test"} and request.form.get("onboarding_location"):
+                hint = request.form["onboarding_location"]
+                if hint in {item["id"] for item in config.read()["physical_context"]["locations"]}:
+                    onboarding_device, onboarding_location = request.form.get("provider_id"), hint
             if action == "manual":
                 application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
             elif action == "manual_onboard":
+                location_id = request.form.get("location_id", "")
+                if location_id and location_id not in {item["id"] for item in config.read()["physical_context"]["locations"]}:
+                    raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
                 candidate = application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": candidate["candidate_id"]})
                 device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
-                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")),
-                              zone=request.form.get("zone", "").strip() or None)
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
                 result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
                     "candidate_last_seen": proposal["candidate_last_seen"], "device": device,
                     "encryption_key": request.form.get("encryption_key", ""), "revision": request.form.get("revision", "")})
+                if result.get("saved") and location_id:
+                    onboarding_device, onboarding_location = result.get("provider_id") or device["id"], location_id
                 flash("ESPHome device was added disabled with no authorized measurements." if result.get("saved") else "ESPHome device could not be applied.")
             elif action in {"mdns_start", "mdns_stop", "dismiss"}:
                 payload = {"action": action, "candidate_id": request.form.get("candidate_id")}
@@ -758,8 +769,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                            "action": action.removeprefix("device_")}
                 if payload["action"] == "edit":
                     payload["device"] = {"display_name": request.form.get("display_name", ""),
-                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0")),
-                                         "zone": request.form.get("zone", "").strip() or None}
+                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0"))}
                 result = application_service.esphome_device_action(payload)
                 if result.get("applied"):
                     flash("Configuration saved.", "success")
@@ -798,8 +808,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
                     "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")),
                     "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
-                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
-                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping})
+                payload = {"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping}
+                if "location_id" in request.form:
+                    payload["location_id"] = request.form["location_id"]
+                application_service.esphome_mapping_action(payload)
                 flash("Mapping saved for review. It is not authorized.")
             elif action == "mapping_edit":
                 mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
@@ -825,8 +838,13 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         "quantity": quantity, "unit": numeric.get(quantity) if entity_type == "numeric_sensor" else None,
                         "enabled": False, "stale_after_seconds": float(request.form.get(prefix + "freshness", "0")),
                         "value_map": ({"true": request.form.get(prefix + "true", ""), "false": request.form.get(prefix + "false", "")} if entity_type == "binary_sensor" else None)})
-                result = application_service.esphome_mapping_batch({"provider_id": provider_id,
-                    "revision": request.form.get("revision", ""), "mappings": mappings})
+                payload = {"provider_id": provider_id, "revision": request.form.get("revision", ""), "mappings": mappings}
+                selected_locations = {request.form.get(f"mapping_{index}_id", ""):
+                    request.form[f"mapping_{index}_location_id"] for index in selected
+                    if f"mapping_{index}_location_id" in request.form}
+                if selected_locations:
+                    payload["mapping_locations"] = selected_locations
+                result = application_service.esphome_mapping_batch(payload)
                 flash(f"{result['updated']} mapping(s) saved for review; authorization was not restored.")
             elif action == "proposal":
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": request.form.get("candidate_id", "")})
@@ -861,6 +879,9 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             flash("ESPHome action completed.")
         except (ApplicationError, ValueError) as error:
             flash(getattr(error, "message", "ESPHome request is invalid."), "error")
+        if onboarding_device and onboarding_location:
+            return redirect(url_for("configuration", area="esphome", onboarding_device=onboarding_device,
+                                    onboarding_location=onboarding_location))
         return redirect(url_for("configuration", area="esphome"))
 
     @app.get("/configuration/esphome/status")
@@ -1216,6 +1237,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
                                esphome_devices=esphome_devices,
+                               esphome_locations=document["physical_context"]["locations"],
+                               esphome_assignment_lookup={(entry["provider_id"], entry["source_key"]): entry["location_id"]
+                                                           for entry in document["physical_context"]["source_locations"]},
+                               esphome_onboarding_device=request.args.get("onboarding_device", ""),
+                               esphome_onboarding_location=request.args.get("onboarding_location", ""),
                                esphome_summary=esphome_summary,
                                esphome_mapping_options=esphome_mapping_options,
                                esphome_credential_impacts=esphome_credential_impacts,

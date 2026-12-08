@@ -729,14 +729,14 @@ include `device_name`. MQTT topics, credentials, and raw packets are never
 returned. A stale or unavailable item has `value: null`; an unapproved,
 revoked, removed, or retired source is omitted. These are distinct external
 sources, not automatically equivalent devices or independent physical evidence;
-PHOS performs no fusion, averaging, room assignment, or distributed history.
+PHOS performs no fusion, averaging, automatic room inference, or distributed history.
 
 For ESPHome, `device_name` is taken from the configured device's display name;
-`display_name` is the configured measurement mapping name. `zone` is the
-optional configured device zone, or `null` if absent. The
-authorized configuration is snapshotted once per physical-context read. Zone is
-descriptive metadata only and does not participate in source or authorization
-identity. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
+`display_name` is the configured measurement mapping name. `zone` remains in
+the shared observation shape for MQTT compatibility but is `null` for ESPHome.
+ESPHome location is supplied by the authorized `location` projection from
+`physical_context.source_locations`. The authorized configuration is snapshotted
+once per physical-context read. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
 mapping, and credential handling.
 
 Illustrative MQTT-backed temperature item (the source ID and timestamps are
@@ -777,7 +777,9 @@ strings and an illustrative timestamp:
   "entity_id": "605",
   "display_name": "Room temperature",
   "device_name": "Example room sensor",
-  "zone": "salotto",
+  "zone": null,
+  "location": {"id": "study", "name": "Study"},
+  "source": {"provider_id": "esphome-example", "source_key": "room-temperature"},
   "quantity": "temperature_c",
   "value": 21.0,
   "unit": "c",

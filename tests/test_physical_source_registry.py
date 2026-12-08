@@ -38,7 +38,7 @@ def test_invalid_or_duplicate_assignments_are_rejected(locations, assignments):
         PhysicalSourceRegistry.from_settings(locations, assignments)
 
 
-def test_yaml_config_persists_assignments_and_preserves_legacy_zones(tmp_path):
+def test_yaml_config_persists_assignments(tmp_path):
     document = load_document()
     document["physical_context"] = {"locations": [{"id": "study", "name": "Study"}],
                                     "source_locations": [{"provider_id": "mqtt-room", "source_key": "temperature", "location_id": "study"}]}

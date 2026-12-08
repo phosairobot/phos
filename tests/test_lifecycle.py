@@ -828,6 +828,7 @@ def test_lifecycle_channel_dispatches_complete_esphome_administration_transport(
             ("configure_esphome", ({"enabled": True},), {"enabled": True}),
             ("esphome_mapping_action", ({"action": "create"},), {"action": "create"}),
             ("esphome_device_action", ({"action": "edit"},), {"action": "edit"}),
+            ("esphome_device_location_action", ({"location_id": "study"},), {"location_id": "study"}),
             ("esphome_credentials", (), None),
             ("set_esphome_credential", ({"provider_id": "node", "value": "write-only"},), {"provider_id": "node", "value": "write-only"}),
             ("esphome_credential_impact", ("node",), "node"),

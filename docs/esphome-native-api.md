@@ -36,7 +36,7 @@ From a source checkout:
 ```
 
 ESPHome is disabled by default. In **Connectivity → ESPHome**, use **Add device**
-to enter a name, optional zone, host/IP, port, and encryption key. The key field
+to enter a name, optional canonical Location, host/IP, port, and encryption key. The key field
 is write-only: PHOS validates and stores the Noise key through its existing
 encrypted secret service and does not return it to the page. A new device starts
 disabled. Enable it and use **Test connection** to check the encrypted endpoint;
@@ -52,7 +52,6 @@ esphome:
   devices:
     - id: example-room
       display_name: Example room
-      zone: salotto
       enabled: true
       host: 192.0.2.10
       port: 6053
@@ -63,14 +62,28 @@ esphome:
       mappings: []
 ```
 
-`zone` is optional and backward-compatible. Missing, null, or blank input means
-no configured zone; non-empty values are trimmed and validated as descriptive
-text (up to 128 characters). PHOS does not impose a room taxonomy or infer a
-zone from a device name, host, MAC address, or discovery metadata. Changing the
-zone does not change provider, entity, source, mapping, or authorization
-identity, and does not require a Native API connection restart. The same
-free-form descriptive convention is used for MQTT source zones; there is no
-separate ESPHome zone taxonomy.
+ESPHome device `zone` is no longer accepted, including `zone: null`. Use
+`physical_context.locations` and `physical_context.source_locations` instead.
+In Connectivity → ESPHome, Add device Location is a short-lived preference carried in
+the onboarding redirect (and through Enable/Test actions); an unmapped device
+stores no location. New mapping rows preselect that preference. Saving selected
+mappings writes their chosen locations and mapping definitions in one validated
+YAML update, without authorizing them. If the redirect context is lost, each
+mapping row still has an explicit Location selector. Individual assignments
+remain editable in Sensors → Physical Context, where bulk assignment is managed.
+An unmapped device shows setup guidance: enable it explicitly if disabled,
+test its connection when no entities are available, then use Configure sensors
+to open the existing mapping editor. Physical Context lists configured mappings,
+not unmapped devices.
+
+Before loading an older YAML file containing `zone`, back it up. For each
+device, match the zone to exactly one existing canonical location ID or name;
+if that match is unambiguous and a mapping has no conflicting assignment, add
+one `source_locations` entry for each intended mapping using the device ID and
+mapping ID. Review mixed or conflicting assignments manually. Remove the
+device's `zone` key, including null values, then validate and load the YAML.
+PHOS rejects a remaining legacy key instead of guessing or silently dropping
+it. MQTT `zone` is unchanged and remains a separate consistency decision.
 
 Configuration supports up to eight explicitly configured devices and up to 64
 mappings per device. A mapping records its stable PHOS mapping ID, Native API
@@ -134,8 +147,9 @@ snapshots or enter native measurement history. The external projection includes
 provider/source/entity identity, quantity, value, unit, status, availability,
 freshness, timing and provenance fields. ESPHome records also include
 `device_name` from the configured device display name; `display_name` is the
-configured mapping name. `zone` comes only from the configured device zone and
-is `null` when not configured.
+configured mapping name. Canonical `location` and `source` metadata comes from
+authorized Physical Context registry resolution; the retained protocol `zone`
+field is `null` for ESPHome observations.
 
 For example, the following is a sanitized, illustrative subset of one fresh
 authorized observation (the actual document also includes source, provider,
@@ -145,7 +159,9 @@ entity, freshness and timing metadata):
 {
   "device_name": "Example room sensor",
   "display_name": "Room temperature",
-  "zone": "salotto",
+  "zone": null,
+  "location": {"id": "study", "name": "Study"},
+  "source": {"provider_id": "example-room", "source_key": "room-temperature"},
   "quantity": "temperature_c",
   "value": 21.0,
   "unit": "c"
@@ -170,7 +186,7 @@ protocol-reported device identity; `device_name` is the administrator's
 configured device display name; and `display_name` is the measurement mapping
 name. `entity_id` is the mapped Native API entity key. `source_id` identifies
 the provider, mapping and active generation/authorization epoch. The optional
-`zone` is descriptive device metadata only.
+The legacy `zone` field is not an ESPHome location assignment.
 
 ## Provider and security boundaries
 
@@ -204,11 +220,11 @@ The separately run `tests/test_mcp_server.py::test_streamable_http_listen_delive
 passed. The excluded discovery-admin test has an existing assertion mismatch:
 it expects the older mDNS status shape without current service counters. This is
 not live mDNS LAN verification. The project-wide test suite was not run after
-the latest ESPHome/zone work.
+the earlier ESPHome metadata work.
 
 The maintainer has reported successful real ESP32 Native API → mapping →
 authorization → MCP workflow acceptance. The recorded report does not enumerate
-the tested entity types or confirm that device name and zone metadata were
+the tested entity types or confirm that device name and canonical location metadata were
 checked on hardware. No claim is made here for every entity type, connection
-recovery case, mDNS LAN behavior, or hardware zone propagation. The roadmap
+recovery case, mDNS LAN behavior, or hardware location assignment. The roadmap
 records these evidence limits.

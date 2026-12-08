@@ -2442,7 +2442,14 @@ button:hover,
 .esphome-device-title { font-weight: 700; }
 .esphome-device-badges { color: var(--admin-text-subtle); font-size: .9rem; }
 .esphome-device-badges span { border: 1px solid var(--admin-border); border-radius: 999px; padding: .15rem .45rem; }
+.esphome-add-actions { display: flex; flex-wrap: wrap; align-items: stretch; justify-content: flex-end; gap: .75rem; margin-top: 1rem; }
+.esphome-add-actions button { min-height: 2.75rem; white-space: nowrap; }
+@media (max-width: 430px) { .esphome-add-actions button { flex: 1 1 7rem; } }
 .esphome-device-form .fields { align-items: end; }
+.esphome-sensor-setup { margin: .75rem 0; padding: .75rem 1rem; border: 1px solid var(--admin-border); border-radius: .5rem; }
+.esphome-sensor-setup h4 { margin: 0 0 .4rem; }
+.esphome-sensor-setup p { margin: .5rem 0 0; color: var(--admin-text-subtle); }
+.esphome-sensor-setup > button { margin-top: .75rem; }
 .esphome-actions { margin: .75rem 0; }
 .esphome-device-advanced { margin-block: .75rem; }
 .esphome-sensor-list { display: grid; gap: .6rem; margin-block: 1rem; }

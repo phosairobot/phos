@@ -44,6 +44,16 @@
     });
   });
 
+  root.querySelectorAll("[data-esphome-configure-sensors]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const section = button.closest("[data-esphome-device]")?.querySelector("[data-esphome-entities]");
+      if (!section) return;
+      section.open = true;
+      section.querySelector("summary")?.focus();
+      section.scrollIntoView({ block: "start", behavior: "smooth" });
+    });
+  });
+
   const search = root.querySelector("[data-esphome-search]");
   const empty = root.querySelector("[data-esphome-filter-empty]");
   let filter = "all";

@@ -143,17 +143,6 @@ def _keys(value, expected, location):
         raise ConfigurationError(f"{location}: unknown fields: {', '.join(sorted(unknown))}; secrets are not supported")
 
 
-def _normalize_esphome_zones(document: dict) -> None:
-    """Apply the optional physical-zone migration and canonical empty value."""
-    esphome = document.get("esphome") if isinstance(document, dict) else None
-    devices = esphome.get("devices") if isinstance(esphome, dict) else None
-    if isinstance(devices, (list, tuple)):
-        for device in devices:
-            if isinstance(device, dict):
-                zone = device.get("zone")
-                device["zone"] = (zone.strip() or None) if isinstance(zone, str) else zone
-
-
 def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
     """Read a YAML configuration document and apply explicit schema evolution."""
     try:
@@ -170,7 +159,6 @@ def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
             document.setdefault("object_awareness", {"enabled": False, "model_path": None,
                                                        "confidence": .35, "max_detections": 5,
                                                        "timeout_seconds": 2.0})
-            _normalize_esphome_zones(document)
         # Explicit schema evolution only: no general missing-key permissiveness.
         if path != DEFAULT_CONFIG_PATH.resolve():
             evolving_sections = ("presence", "attention", "expression_reactions", "startup", "touch", "voice", "tts")
@@ -787,7 +775,6 @@ class RuntimeConfig:
         # Step 4C adds an opt-in execution gate.  Older complete documents
         # remain observational rather than being rejected or implicitly enabled.
         document = copy.deepcopy(document)
-        _normalize_esphome_zones(document)
         interaction = document.get("interaction") if isinstance(document, dict) else None
         if isinstance(interaction, dict):
             interaction.setdefault("execution_enabled", False)

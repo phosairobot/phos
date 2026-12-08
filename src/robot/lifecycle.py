@@ -746,6 +746,7 @@ class LifecycleService:
             "application.esphome_mapping_action": lambda: self._application_service.esphome_mapping_action(payload),
             "application.esphome_mapping_batch": lambda: self._application_service.esphome_mapping_batch(payload),
             "application.esphome_device_action": lambda: self._application_service.esphome_device_action(payload),
+            "application.esphome_device_location_action": lambda: self._application_service.esphome_device_location_action(payload),
             "application.esphome_credentials": lambda: self._application_service.esphome_credentials(),
             "application.set_esphome_credential": lambda: self._application_service.set_esphome_credential(payload),
             "application.esphome_credential_impact": lambda: self._application_service.esphome_credential_impact(payload.get("provider_id", "")),
