@@ -436,8 +436,11 @@ class PhosApplicationService:
         import hashlib
         import json
         from robot.mqtt_config import preserve_mqtt_authorization
-        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"mqtt", "revision"}:
+        if (self._lifecycle is None or not isinstance(request, dict)
+                or set(request) not in ({"mqtt", "revision"}, {"mqtt", "revision", "mapping_locations"})):
             raise ApplicationError("invalid_request", "MQTT configuration and revision are required.")
+        if not isinstance(request["mqtt"], dict) or not isinstance(request["mqtt"].get("brokers"), list):
+            raise ApplicationError("invalid_request", "MQTT configuration is invalid.")
         # Lifecycle dispatch already takes this lock; direct service callers use
         # the same order. Discovery review never waits for the lifecycle lock.
         with self._lifecycle._lock, self._mqtt_review_lock:
@@ -447,11 +450,58 @@ class PhosApplicationService:
                 raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
             document = dict(previous, mqtt=request["mqtt"])
             try:
+                # Validate the requested broker shape before comparing source
+                # selectors; malformed requests must fail before any save.
+                document["mqtt"] = RuntimeConfig.from_dict(
+                    document, base_dir=self._lifecycle.path.parent).to_dict()["mqtt"]
+                old_sources = {(broker["id"], source["id"])
+                               for broker in previous["mqtt"]["brokers"]
+                               for source in broker["sources"]}
+                old_sources.update((broker["id"], approval["mapping"]["id"])
+                                   for broker in previous["mqtt"]["brokers"]
+                                   for approval in broker.get("discovery_approvals", []))
+                new_sources = {(broker["id"], source["id"])
+                               for broker in request["mqtt"]["brokers"]
+                               for source in broker["sources"]}
+                new_sources.update((broker["id"], approval["mapping"]["id"])
+                                   for broker in request["mqtt"]["brokers"]
+                                   for approval in broker.get("discovery_approvals", []))
+                removed_brokers = ({broker["id"] for broker in previous["mqtt"]["brokers"]} -
+                                   {broker["id"] for broker in request["mqtt"]["brokers"]})
+                spatial = dict(previous["physical_context"])
+                spatial["source_locations"] = [item for item in spatial["source_locations"]
+                    if item["provider_id"] not in removed_brokers
+                    and (item["provider_id"], item["source_key"]) not in (old_sources - new_sources)]
+                selection = request.get("mapping_locations")
+                if selection is not None:
+                    if (not isinstance(selection, dict) or set(selection) != {"provider_id", "assignments"}
+                            or not isinstance(selection["provider_id"], str)
+                            or not isinstance(selection["assignments"], dict)):
+                        raise ApplicationError("invalid_location", "MQTT source locations are invalid.")
+                    provider_id = selection["provider_id"]
+                    locations = {item["id"] for item in spatial["locations"]}
+                    assignments = selection["assignments"]
+                    if (any(device["id"] == provider_id for device in previous["esphome"]["devices"])
+                            or any(not isinstance(key, str) or (provider_id, key) not in new_sources
+                           or not isinstance(value, str) or (value and value not in locations)
+                           for key, value in assignments.items())):
+                        raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                    selected = {(provider_id, key) for key in assignments}
+                    spatial["source_locations"] = [item for item in spatial["source_locations"]
+                        if (item["provider_id"], item["source_key"]) not in selected]
+                    spatial["source_locations"].extend(
+                        {"provider_id": provider_id, "source_key": key, "location_id": value}
+                        for key, value in assignments.items() if value)
+                document["physical_context"] = spatial
                 candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
                 document["mqtt"] = preserve_mqtt_authorization(previous["mqtt"], candidate.to_dict()["mqtt"],
                     runtime=self.mqtt_authorization_settings())
                 candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
-                result = self._lifecycle.apply_mqtt_settings(candidate)
+                if selection is not None and document["mqtt"] == previous["mqtt"]:
+                    self._lifecycle.config_repository.save(candidate)
+                    result = {"saved": True, "ok": True}
+                else:
+                    result = self._lifecycle.apply_mqtt_settings(candidate)
             except ConfigurationError as error:
                 raise ApplicationError("invalid_configuration", "MQTT configuration is invalid.") from error
             except OSError as error:
@@ -964,8 +1014,33 @@ class PhosApplicationService:
             raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
         action, provider_id, candidate_id = (request.get(k) for k in ("action", "provider_id", "candidate_id"))
         revision = request.get("revision")
-        if action not in {"edit", "approve", "reject", "revoke", "delete"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
+        if action not in {"edit", "approve", "reject", "revoke", "delete", "location"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
             raise ApplicationError("invalid_request", "Invalid discovery request.")
+        if action == "location":
+            import hashlib, json
+            with self._mqtt_review_lock:
+                document = self._lifecycle.config_repository.load().to_dict()
+                current = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+                if request.get("config_revision") != current:
+                    raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                approval = next((a for a in broker.get("discovery_approvals", []) if a["candidate_id"] == candidate_id), None) if broker else None
+                if approval is None or approval.get("invalidated") or approval["revision"] != revision:
+                    raise ApplicationError("stale_review", "Source approval changed. Reload before saving.", status=409)
+                location_id = request.get("location_id")
+                if not isinstance(location_id, str) or (location_id and location_id not in
+                        {item["id"] for item in document["physical_context"]["locations"]}):
+                    raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                source_key = approval["mapping"]["id"]
+                assignments = document["physical_context"]["source_locations"]
+                assignments[:] = [item for item in assignments if (item["provider_id"], item["source_key"]) != (provider_id, source_key)]
+                if location_id:
+                    assignments.append({"provider_id": provider_id, "source_key": source_key, "location_id": location_id})
+                try:
+                    self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
+                except (ConfigurationError, OSError) as error:
+                    raise ApplicationError("persistence_failed", "Location assignment could not be saved.", status=503) from error
+            return {"status": "location_saved", "activation": "unchanged"}
         if action == "revoke":
             with self._mqtt_review_lock:
                 document = self._lifecycle.config_repository.load().to_dict()
@@ -1002,7 +1077,18 @@ class PhosApplicationService:
                     provider.reject_discovery_candidate(candidate_id, revision)
                     return {"status": "rejected"}
                 if action == "delete":
-                    provider.delete_discovery_candidate(candidate_id, revision)
+                    def clear_location():
+                        document = self._lifecycle.config_repository.load().to_dict()
+                        assignments = document["physical_context"]["source_locations"]
+                        retained = [item for item in assignments if (item["provider_id"], item["source_key"]) !=
+                                    (provider_id, "discovery-" + candidate_id)]
+                        if len(retained) != len(assignments):
+                            document["physical_context"]["source_locations"] = retained
+                            try:
+                                self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
+                            except (ConfigurationError, OSError) as error:
+                                raise ApplicationError("persistence_failed", "Discovery location could not be cleared.", status=503) from error
+                    provider.delete_discovery_candidate(candidate_id, revision, before_delete=clear_location)
                     return {"status": "deleted", "activation": "inactive"}
                 if action == "edit":
                     edit = request.get("edit")
@@ -1016,6 +1102,11 @@ class PhosApplicationService:
 
                 def persist(candidate, edit):
                     document = self._lifecycle.config_repository.load().to_dict()
+                    if request.get("config_revision"):
+                        import hashlib, json
+                        current = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+                        if request["config_revision"] != current:
+                            raise ApplicationError("stale_configuration", "Configuration changed. Reload before reviewing.", status=409)
                     broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
                     if broker is None:
                         raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
@@ -1036,12 +1127,25 @@ class PhosApplicationService:
                         for existing in broker["sources"]:
                             if existing.get("id") == mapping.get("id") or (existing.get("topic"), existing.get("quantity"), existing.get("field")) == (mapping.get("topic"), mapping.get("quantity"), mapping.get("field")):
                                 raise ApplicationError("mapping_conflict", "A manual mapping already uses this source.", status=409)
-                        if previous == approval:
+                        selected_location = request.get("location_id")
+                        if selected_location is not None and (not isinstance(selected_location, str) or
+                                (selected_location and selected_location not in
+                                 {item["id"] for item in document["physical_context"]["locations"]})):
+                            raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                        old_location = next((item["location_id"] for item in document["physical_context"]["source_locations"]
+                                             if (item["provider_id"], item["source_key"]) == (provider_id, mapping["id"])), "")
+                        if previous == approval and (selected_location is None or selected_location == old_location):
                             state = provider.discovery_runtime_status(candidate_id)
                             return {"status": "approved", "activation": "active" if state == "active" else "pending",
                                     "_approval": approval}
                         approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
                         approvals.append(approval)
+                        if selected_location is not None:
+                            assignments = document["physical_context"]["source_locations"]
+                            assignments[:] = [item for item in assignments if (item["provider_id"], item["source_key"]) != (provider_id, mapping["id"])]
+                            if selected_location:
+                                assignments.append({"provider_id": provider_id, "source_key": mapping["id"],
+                                                    "location_id": selected_location})
                     try:
                         config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
                         self._lifecycle.config_repository.save(config)

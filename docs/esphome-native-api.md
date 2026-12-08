@@ -83,7 +83,8 @@ one `source_locations` entry for each intended mapping using the device ID and
 mapping ID. Review mixed or conflicting assignments manually. Remove the
 device's `zone` key, including null values, then validate and load the YAML.
 PHOS rejects a remaining legacy key instead of guessing or silently dropping
-it. MQTT `zone` is unchanged and remains a separate consistency decision.
+it. MQTT source `zone` likewise requires explicit migration; see the
+[MQTT guide](mqtt.md#mqtt-location-migration).
 
 Configuration supports up to eight explicitly configured devices and up to 64
 mappings per device. A mapping records its stable PHOS mapping ID, Native API

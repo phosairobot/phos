@@ -28,7 +28,7 @@ Canonical YAML configuration supports a small `physical_context` registry of
 stable location IDs/names and explicit provider/source-key assignments. It
 resolves MQTT and native sources by configured/fixed source key, and ESPHome
 by configured mapping ID rather than an observation authorization epoch.
-ESPHome device `zone` is rejected; MQTT `zone` remains provider metadata.
+Legacy ESPHome and MQTT `zone` keys are rejected; source locations are canonical.
 Authorized MCP physical context
 retains existing fields and adds `location`/`source` metadata to projected
 external observations plus authorized-only `locations` and `physical_sources`
@@ -889,10 +889,11 @@ and ESPHome acceptance for scalar and JSON readings, multiple authorized
 entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
 candidate removal, MCP Inspector, and ChatGPT retrieval.
 
-Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
-current MQTT Web Admin supports explicit broker manual mappings and
-completion/edit of a Discovery candidate, but Topic Explorer does not create a
-mapping. ESPHome Native API is implemented as a separate provider; source fusion,
+The MQTT Web Admin supports manual source creation and editing per broker, with
+canonical Location selection per source. Discovery approval can assign a Location
+in the same YAML save; revocation retains it and permanent candidate deletion
+clears it. Topic Explorer does not create a mapping automatically. ESPHome Native
+API is implemented as a separate provider; source fusion,
 spatial inference, distributed history, and provider-specific MCP tools remain
 outside this completed MQTT milestone.
 

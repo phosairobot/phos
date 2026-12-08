@@ -665,9 +665,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             abort(503)
         try:
             operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision", "provider_token")}
+            operation["config_revision"] = request.form.get("config_revision", "")
             requested_action = operation["action"]
-            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete"}:
+            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete", "location"}:
                 raise ApplicationError("invalid_request", "Invalid discovery action.")
+            if requested_action in {"approve", "save_approve", "location"}:
+                operation["location_id"] = request.form.get("location_id", "")
             if requested_action in {"edit", "approve", "save_approve"}:
                 if "mapping" in request.form:
                     mapping = json.loads(request.form.get("mapping", ""))
@@ -701,7 +704,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         saved.get("provider_token", "") != operation["provider_token"] or
                         not saved.get("edit") or saved["edit"]["mapping"] != mapping):
                     raise ApplicationError("stale_review", "Mapping was saved but the candidate changed. Review it again before approval.", status=409)
-                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token")}
+                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token", "config_revision", "location_id")}
+                # Saving the proposal can advance the YAML revision before the
+                # approval half of this existing two-step action runs.
+                approval["config_revision"] = config.revision(config.read())
                 approval.update(action="approve", revision=saved["revision"], mapping=mapping)
                 try:
                     result = application_service.mqtt_discovery_action(approval)
@@ -711,7 +717,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             if wants_json:
                 candidates = application_service.mqtt_discovery_candidates()
                 current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
-                return jsonify({"result": result, "candidate": current})
+                return jsonify({"result": result, "candidate": current,
+                                "config_revision": config.revision(config.read())})
             flash("Discovery source " + result["status"] + ("; activation is pending." if result.get("activation") == "pending" else "."))
         except ApplicationError as error:
             if wants_json:
@@ -983,9 +990,15 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                 "connection_failed": "Connection failed. Check broker address and network."}
                             flash(messages.get(result.get("status"), "Connection test unavailable."))
                             return redirect(url_for("configuration", area=area))
-                        from robot.web.mqtt import prepare
+                        from robot.web.mqtt import prepare, prepare_source
                         with config.lock:
-                            candidate, writes = prepare(config, request.form)
+                            source_action = request.form.get("action") in {"source_save", "source_remove"}
+                            if source_action:
+                                candidate, mapping_locations = prepare_source(config, request.form)
+                                writes = []
+                            else:
+                                candidate, writes = prepare(config, request.form)
+                                mapping_locations = None
                             written, dispatched = [], False
                             try:
                                 for ref, value in writes:
@@ -993,8 +1006,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                     written.append(ref)
                                 if application_service is not None:
                                     dispatched = True
-                                    result = application_service.configure_mqtt({
-                                        "mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")})
+                                    payload = {"mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")}
+                                    if mapping_locations is not None:
+                                        payload["mapping_locations"] = mapping_locations
+                                    result = application_service.configure_mqtt(payload)
                                 else:
                                     config.repository.save(candidate)
                                     result = {"saved": True, "applied": False}
@@ -1008,7 +1023,9 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                     for ref in written:
                                         web_secrets.remove_mqtt_secret(ref)
                                 raise
-                        if result.get("applied"):
+                        if source_action and result.get("saved"):
+                            flash("MQTT source saved." if request.form.get("action") == "source_save" else "MQTT source removed.")
+                        elif result.get("applied"):
                             flash("MQTT configuration applied. Broker connection and sensor availability are reported separately below.")
                         else:
                             flash(result.get("error") or "MQTT configuration saved; runtime application is pending or failed. Check status and retry Apply MQTT. No PHOS restart is required.")
@@ -1236,6 +1253,9 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
+                               mqtt_locations=document["physical_context"]["locations"],
+                               mqtt_assignment_lookup={(entry["provider_id"], entry["source_key"]): entry["location_id"]
+                                                       for entry in document["physical_context"]["source_locations"]},
                                esphome_devices=esphome_devices,
                                esphome_locations=document["physical_context"]["locations"],
                                esphome_assignment_lookup={(entry["provider_id"], entry["source_key"]): entry["location_id"]

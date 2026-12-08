@@ -32,11 +32,15 @@
 <input type="hidden" name="provider_id" value="{{ candidate.provider_id }}">
 <input type="hidden" name="candidate_id" value="{{ candidate.candidate_id }}">
 <input type="hidden" name="revision" value="{{ candidate.revision }}">
+<input type="hidden" name="config_revision" value="{{ revision }}">
 <input type="hidden" name="provider_token" value="{{ candidate.provider_token | default('') }}">
 {% set m = candidate.edit.mapping if candidate.edit else (candidate.mapping or {}) %}
 <p>Compatibility: {% if candidate.edit %}Manually completed — review before approval{% elif candidate.mapping %}Supported{% elif candidate.diagnostic in ('missing_state_topic', 'ambiguous_semantics', 'unsupported_unit', 'invalid_availability', 'invalid_payload_mapping') %}Incomplete or partially supported — complete the fields and save an edit.{% else %}Unsupported — {{ candidate.diagnostic | default('unavailable', true) | replace('_', ' ') }}. Review the announcement before supplying a manual mapping.{% endif %}</p>
 <div class="fields discovery-fields">
 <label>Display name <input name="display_name" value="{{ candidate.edit.display_name or '' if candidate.edit else candidate.metadata.name or '' }}"></label>
+{% set discovery_source_key = m.get('id', 'discovery-' ~ candidate.candidate_id) %}{% set selected_location = mqtt_assignment_lookup.get((candidate.provider_id, discovery_source_key)) %}
+<label>Location <select name="location_id"><option value="" {{ 'selected' if not selected_location else '' }}>Unassigned</option>{% for location in mqtt_locations %}<option value="{{ location.id }}" {{ 'selected' if selected_location == location.id else '' }}>{{ location.name }}</option>{% endfor %}</select></label>
+{% if not mqtt_locations %}<p>No locations configured. <a href="{{ url_for('configuration', area='physical_context') }}">Add one in Sensors → Physical Context</a>.</p>{% endif %}
 <label>Broker identity <input value="{{ candidate.provider_id }}" readonly></label>
 {% for key, label in [('device_id','Device identity'),('entity_id','Entity identity'),('topic','State topic'),('unit','Input unit')] %}
 <label>{{ label }} <input name="{{ key }}" value="{{ m.get(key) or '' }}" {{ 'readonly' if key in ('device_id', 'entity_id') and m.get(key) else '' }} {{ 'required' if key == 'topic' else '' }}><small>{% if key == 'topic' %}The MQTT topic that carries this measurement.{% elif key == 'unit' %}Use the unit published by the sensor, such as c or %rh.{% elif key == 'device_id' %}Identity reported by the device, when available.{% else %}Identity reported for this sensor, when available.{% endif %}</small></label>{% endfor %}
@@ -50,7 +54,7 @@
 <label>Expected update interval (seconds) <input type="number" step="any" min="0.1" name="expected_interval_seconds" value="{{ m.get('expected_interval_seconds', '') }}"></label>
 <label>Freshness limit (seconds) <small>PHOS policy defaults to 120 seconds for discovery; it is not reported by the device. Review and adjust this value.</small><input type="number" step="any" min="0.1" max="86400" name="stale_after_seconds" value="{{ m.get('stale_after_seconds', '') }}" required></label>
 </div></details></div><p>Save a complete edit before approving it. No discovery candidate is approved automatically.</p><p>Delete removes this local candidate only; PHOS never deletes broker announcements. A retained announcement can be discovered again.</p>
-<p>Save changes stores a reviewed proposal; approval authorizes it separately.</p><p data-discovery-message role="status"></p></form></td></tr>
+<p>Save changes stores a reviewed proposal; approval authorizes it separately.</p>{% if current_approved %}<button type="submit" name="action" value="location" data-discovery-location disabled>Save Location</button>{% endif %}<p data-discovery-message role="status"></p></form></td></tr>
 {% else %}<tr data-discovery-empty><td colspan="9">No discovery candidates are currently available. Enable discovery on a configured MQTT broker to begin.</td></tr>{% endfor %}
 </tbody></table></div><p data-discovery-no-match hidden>No sensors match the current search and status filter.</p>
 </section>

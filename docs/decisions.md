@@ -496,13 +496,14 @@ ESPHome device `zone` is removed from canonical YAML and rejected on load,
 including null legacy values. Existing values require an explicit, reviewed
 migration to `physical_context.locations` and stable device/mapping assignments;
 PHOS does not infer a match or keep a parallel location field. MQTT `zone` is
-unchanged. ESPHome Web keeps Location selection during onboarding and mapping
+also removed with an explicit, reviewed migration to the same registry. ESPHome
+Web keeps Location selection during onboarding and mapping
 editing. Bulk reassignment is centralized in Sensors → Physical Context; Advanced
 device settings has no Location control. A device with no mappings stores no
 location preference. Location assignment does not authorize measurements or
 reconnect providers. The shared observation schema retains
-`zone` for MQTT compatibility; ESPHome observations expose canonical `location`
-and have `zone: null`.
+`zone` as a null compatibility field; MQTT and ESPHome observations expose
+canonical `location` and have `zone: null`.
 
 Add device may carry a Location preference through its redirect and subsequent
 Enable/Test actions. It is never written to device YAML. A newly saved mapping

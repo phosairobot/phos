@@ -128,7 +128,7 @@ Use the [provider lifecycle](physical-provider-interface.md), bounded ingress,
 and redacted diagnostics. Broker/device addresses are administrative metadata;
 MCP receives semantic observations rather than network connection details.
 ESPHome configuration is persisted and reconciled through the existing
-application/lifecycle boundary; zone-only metadata changes do not restart its
+application/lifecycle boundary; source-location metadata changes do not restart its
 connection. Do not copy native-controller hot-reconfiguration behavior to new
 providers without proving rollback semantics.
 

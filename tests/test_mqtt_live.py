@@ -662,6 +662,7 @@ def test_captured_esphome_announcement_web_approval_live_observation(tmp_path):
                 await eventually(lambda: provider.discovery_runtime_status(candidate['candidate_id']) == 'revoked')
                 assert (await mcp.call_tool('phos_get_physical_context', {})).structured_content['external_observations'] == []
                 form['action'] = 'approve'
+                form['config_revision'] = revoked.get_json()['config_revision']
                 reapproved = await asyncio.to_thread(browser.post, '/configuration/mqtt-discovery/review', data=form,
                                                       headers={'Accept': 'application/json'})
                 assert reapproved.status_code == 200
