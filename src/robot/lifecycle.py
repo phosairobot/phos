@@ -313,7 +313,9 @@ class LifecycleService:
 
     def _appearance_arbitration_changed(self, result) -> None:
         """Apply a new automatic intent; the tracker calls this after its lock."""
-        self.reconcile_effective_appearance(arbitration=result, reason="agent_activity_arbitration")
+        from robot.services.request_timing import stage
+        with stage("appearance_reconcile"):
+            self.reconcile_effective_appearance(arbitration=result, reason="agent_activity_arbitration")
 
     def appearance_arbitration_status(self) -> dict:
         if self._appearance_activity_tracker is None:
@@ -323,6 +325,7 @@ class LifecycleService:
 
     def reconcile_effective_appearance(self, *, arbitration=None, reason="unspecified") -> dict:
         """Apply mode-authoritative appearance without saving display config."""
+        from robot.services.request_timing import stage
         with self._lock:
             if self._agent_management_service is None:
                 self._presentation_activation = {"state": "unavailable", "message": "Presentation service is not ready."}
@@ -330,11 +333,8 @@ class LifecycleService:
             try:
                 if arbitration is None:
                     arbitration = self.appearance_arbitration_status()
-                candidate, resolved = self._agent_management_service.automatic_appearance_config(arbitration)
-                # Resolve the LED palette from the *applied* appearance.  A
-                # selected agent whose appearance has fallen back to global
-                # must not leave a mismatched LED theme behind.
-                palette = self._agent_management_service.effective_led_palette(arbitration, resolved=resolved)
+                with stage("appearance_bundle_resolution"):
+                    candidate, resolved, palette = self._agent_management_service.automatic_appearance_bundle(arbitration)
             except (ConfigurationError, OSError):
                 self._presentation_activation = {"state": "failed", "message": "Effective appearance could not be resolved."}
                 return {"ok": False, "error": self._presentation_activation["message"]}
@@ -351,7 +351,8 @@ class LifecycleService:
                          resolved.get("effective_skin_id"))
             self._presentation_activation = {"state": "applying", "message": "Applying resolved appearance.",
                                              "mode": resolved.get("mode"), "arbitration": arbitration}
-            result = self.apply_temporary_appearance(candidate)
+            with stage("appearance_apply"):
+                result = self.apply_temporary_appearance(candidate)
             if result.get("ok"):
                 if self._apply_physical_personality is not None:
                     self._apply_physical_personality(resolved.get("effective_personality", "analytical"))

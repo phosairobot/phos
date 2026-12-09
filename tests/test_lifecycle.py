@@ -20,6 +20,7 @@ from robot.lifecycle_channel import LifecycleClient, serve_lifecycle
 from robot.services.application import ApplicationError, PhosApplicationService, RemoteApplicationService
 from robot.services import (AgentAppearanceActivityTracker, AgentCredentialService, AgentManagementService,
                             AgentRegistryProvider)
+from robot.services import request_timing
 from robot.secrets import SecretsService
 from robot.ui.skins import SkinRepository, appearance_snapshot
 from robot.web.api import create_api
@@ -219,7 +220,14 @@ def test_follow_agent_runtime_activation_switches_on_expiry_and_restores_latest_
     assert applied[-1] == "#A670F5"
     assert palettes[-1]["state"] == "configured" and palettes[-1]["skin_id"] == "ambient"
     first_count = len(applied)
-    tracker.record(provider.get().get("local-agent"))
+    trace = request_timing.RequestTiming()
+    token = request_timing.bind(trace)
+    try:
+        tracker.record(provider.get().get("local-agent"))
+    finally:
+        request_timing.unbind(token)
+    assert trace._spans["config_repository_load"][3] == 2  # candidates and coherent display/LED bundle
+    assert trace._spans["yaml_parse"][3] == 2
     assert len(applied) == first_count  # same winner/snapshot is not re-applied
     now[0] = 10.0
     tracker.recompute()  # deterministic stand-in for the scheduled expiry callback
@@ -239,6 +247,35 @@ def test_follow_agent_runtime_activation_switches_on_expiry_and_restores_latest_
     assert status["resolved"]["legacy_presentation_owner_id"] == "local-agent"
     assert lifecycle.config_repository.load().to_dict()["display"]["iris_color"] == "#00FF00"
     tracker.close()
+
+
+def test_appearance_reconciliation_reads_config_saved_after_arbitration(runtime):
+    path, lifecycle, _, _ = runtime
+    repository = lifecycle.config_repository
+    provider = AgentRegistryProvider(repository.load().agent_registry)
+    management = AgentManagementService(repository, provider,
+                                        AgentCredentialService(provider, SecretsService(path.parent / ".secrets")))
+    applied = []
+    lifecycle.register_appearance_applier(lambda config: applied.append(config.iris_color))
+    lifecycle.register_backgrounds_applier(lambda config: None)
+    lifecycle.register_eye_safe_layer_applier(lambda config: None)
+    lifecycle.register_state_effects_applier(lambda config: None)
+    lifecycle.register_agent_management_service(management)
+    tracker = AgentAppearanceActivityTracker(provider, management.appearance_arbitration_candidates)
+    lifecycle.register_appearance_activity_tracker(tracker)
+
+    def save_between_candidate_and_reconciliation(result):
+        document = repository.document()
+        document["display"]["iris_color"] = "#123456"
+        repository.save(repository.load(document))
+        lifecycle._appearance_arbitration_changed(result)
+
+    tracker.set_change_callback(save_between_candidate_and_reconciliation)
+    try:
+        assert tracker.record(provider.get().default_identity)
+        assert applied[-1] == "#123456"
+    finally:
+        tracker.close()
 
 
 @pytest.mark.parametrize("assignment", [{"enabled": True, "id": "placeholder"}, {"enabled": False, "id": "placeholder"}])

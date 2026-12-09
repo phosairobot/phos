@@ -51,6 +51,7 @@ from robot.admin_access import RecoveryState
 from robot.services.physical_context import SemanticPhysicalContextService
 from robot.services.external_physical import ExternalPhysicalObservationService
 from robot.services.physical_assessment import PhysicalContextAssessmentService
+from robot.services.current_physical_assessments import build_current_assessments
 from robot.services.semantic_events import SemanticEvent, SemanticEventPublisher, SemanticSubscription
 from robot.services.temporal_history import TemporalHistoryService
 from robot.services.agent_permissions import AgentApplicationService
@@ -1190,6 +1191,10 @@ class PhosApplicationService:
         self._admin_recovery = RecoveryState(clock=clock)
         self._physical_context = SemanticPhysicalContextService()
         self._external_observations = ExternalPhysicalObservationService(clock=clock)
+        self._native_spatial_observations = ExternalPhysicalObservationService(clock=clock)
+        self._spatial_marks: dict[tuple[str, str], tuple[str, str | None, int | None, int | None, int,
+                                                        tuple[int, int] | None]] = {}
+        self._spatial_config_cache = None
         self._esphome_pending_authorization: set[tuple[str, str]] = set()
         self._semantic_events = SemanticEventPublisher()
         history = getattr(runtime, "_temporal_history", None)
@@ -1490,11 +1495,18 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
-        config = self._physical_context_config()
+        from robot.services.request_timing import stage
+        revision_before = self._spatial_config_revision()
+        with stage("configuration_load"):
+            config = self._physical_context_config()
         esphome = config.to_dict()["esphome"] if config is not None else {"devices": (), "enabled": False}
-        external = self._external_observations.document(self._external_source_state_reader(
-            esphome.get("devices", ()), esphome_enabled=esphome.get("enabled", False)))
+        with stage("external_source_projection"):
+            external = self._external_observations.document(self._external_source_state_reader(
+                esphome.get("devices", ()), esphome_enabled=esphome.get("enabled", False)), include_identity=True)
         registry = self._physical_source_registry(config)
+        spatial_revision = self._spatial_config_revision()
+        with stage("sensor_snapshot"):
+            sensors = self.sensors()
         sources = []
         visible_locations = {}
         resolved_selectors = set()
@@ -1511,6 +1523,14 @@ class PhosApplicationService:
                             "location": resolved["location"], "quantity": item["quantity"],
                             "status": item["status"], "available": item["available"],
                             "authorization": item["authorization"]})
+        with stage("native_source_projection"):
+            native_evidence = self._native_spatial_observations.document(
+                lambda observation: self._native_spatial_source_state(observation, config, sensors), include_identity=True)
+        for item in native_evidence:
+            resolved = registry.resolve(item["provider"]["id"], item["source_id"])
+            item["location"] = resolved["location"] if resolved else None
+            item["source"] = ({"provider_id": resolved["provider_id"], "source_key": resolved["source_key"]}
+                              if resolved else None)
         native_provider_id = getattr(self._runtime, "_native_provider_id", None)
         for (provider_id, source_key), location_id in registry.assignments.items():
             if provider_id != native_provider_id or (provider_id, source_key) in resolved_selectors:
@@ -1521,12 +1541,98 @@ class PhosApplicationService:
                             "location": location, "quantity": None, "status": "unknown",
                             "available": False, "authorization": "authorized"})
         logger.debug("PHOS MCP physical context external_observations=%d", len(external))
-        return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
+        # If configuration changed during composition, do not emit a derived
+        # result from a mixed authorization/location snapshot.
+        with stage("evidence_fencing"):
+            assessment_evidence = ([item for item in (*external, *native_evidence)
+                                    if self._spatial_evidence_valid(item, config)]
+                                   if (self._lifecycle is None or
+                                       revision_before is not None and
+                                       revision_before == spatial_revision == self._spatial_config_revision()) else [])
+        with stage("assessment_calculation"):
+            assessments = build_current_assessments(assessment_evidence, list(visible_locations.values()))
+        for item in (*external, *native_evidence):
+            item.pop("_observation_id", None)
+        return self._physical_context.build(robot=self.robot_state(), sensors=sensors,
                                             presence=self.presence(), attention=self.attention(),
                                             observed_expression=self.observed_expression(),
                                             external_observations=external,
                                             locations=tuple(visible_locations.values()),
-                                            physical_sources=sources).document()
+                                            physical_sources=sources, assessments=assessments).document()
+
+    def _spatial_config_revision(self) -> tuple[int, int] | None:
+        """Detect an in-flight atomic YAML replacement during one request."""
+        if self._lifecycle is None:
+            return None
+        try:
+            stat = self._lifecycle.config_repository.active_path.stat()
+            return stat.st_ino, stat.st_mtime_ns
+        except (AttributeError, OSError):
+            return None
+
+    def _spatial_config_for_event(self):
+        revision = self._spatial_config_revision()
+        if self._lifecycle is None:
+            return getattr(self._runtime, "_config", None)
+        if self._spatial_config_cache is not None and self._spatial_config_cache[0] == revision:
+            return self._spatial_config_cache[1]
+        config = self._physical_context_config()
+        self._spatial_config_cache = (revision, config)
+        return config
+
+    def _spatial_evidence_valid(self, item: dict, config) -> bool:
+        source = item.get("source")
+        if not source or item.get("location") is None:
+            return False
+        revision = (config.spatial_assignment_revision(source["provider_id"], source["source_key"])
+                    if config is not None else None)
+        key = (item["provider"]["id"], item["source_id"])
+        with self._lock:
+            mark = self._spatial_marks.get(key)
+        provider = self._spatial_provider(key[0])
+        return bool(mark and mark[0] == item.get("_observation_id") and
+                    mark[1] == item["location"]["id"] and mark[2] == revision and
+                    (revision != 0 or mark[5] == self._spatial_config_revision()) and
+                    provider is not None and mark[3] == id(provider) and
+                    (getattr(provider, "_generation", mark[4]) == mark[4] or key[0] == getattr(self._runtime, "_native_provider_id", None)))
+
+    def _spatial_provider(self, provider_id):
+        if provider_id == getattr(self._runtime, "_native_provider_id", None):
+            return getattr(self._runtime, "_controller", None)
+        return next((provider for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
+                                               *getattr(self._runtime, "_esphome_providers", ()),
+                                               *getattr(self._runtime, "_simulation_providers", ()))
+                     if provider.provider_id == provider_id), None)
+
+    def _native_spatial_source_state(self, observation, config, sensors):
+        from robot.hardware.native_provider import NATIVE_MEASUREMENTS
+        if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
+            return None
+        try:
+            controller = self._runtime.controller_status()
+        except (AttributeError, TypeError):
+            return None
+        if controller.get("state") != "connected" or controller.get("session_generation") != observation.generation:
+            return None
+        source_key = observation.source_id.removeprefix(observation.provider_id + "/")
+        definition = NATIVE_MEASUREMENTS.get(source_key)
+        if definition is None or observation.values.get("quantity") != definition[0]:
+            return None
+        quantity = definition[0]
+        if source_key in {"temperature", "pressure", "humidity"}:
+            if getattr(config, "environmental_provider", None) != "controller":
+                return None
+            state = sensors.get("environmental", {})
+            stale_after = getattr(config, "environmental_stale_after_seconds", None)
+            available = state.get("available") and (state.get("measurements") or {}).get(quantity) is not None
+        else:
+            state = sensors.get("aht21" if source_key == "aht21_temperature" else "ens160", {})
+            stale_after = getattr(config, "ens160_stale_after_seconds", None)
+            usable = state.get("measurement_usable") or {}
+            field = "temperature_c" if source_key == "aht21_temperature" else quantity
+            available = state.get("available") and usable.get(field, False)
+        return {"authorized": True, "provider_type": "native", "availability": "online" if available else "offline",
+                "stale_after_seconds": stale_after}
 
     def _physical_context_config(self):
         try:
@@ -1550,11 +1656,36 @@ class PhosApplicationService:
         observation = event.data.get("observation")
         if not isinstance(observation, PhysicalObservation):
             return
+        if observation.kind.value == "measurement":
+            config = self._spatial_config_for_event()
+            location = self._physical_source_registry(config).resolve(observation.provider_id, observation.source_id)
+            key = (observation.provider_id, observation.source_id)
+            provider = self._spatial_provider(observation.provider_id)
+            revision = (config.spatial_assignment_revision(location["provider_id"], location["source_key"])
+                        if config is not None and location is not None else None)
+            not_before_ns = (config.spatial_assignment_not_before_ns(location["provider_id"], location["source_key"])
+                             if config is not None and location is not None else None)
+            if not_before_ns:
+                try:
+                    received_ns = int(datetime.fromisoformat(observation.timestamp.replace("Z", "+00:00")).timestamp() * 1_000_000_000)
+                except (TypeError, ValueError, OverflowError):
+                    received_ns = -1
+                if received_ns < not_before_ns:
+                    revision = None
+            with self._lock:
+                self._spatial_marks[key] = (observation.observation_id,
+                                            location["location"]["id"] if location and location["location"] else None,
+                                            revision, id(provider) if provider is not None else None,
+                                            observation.generation, self._spatial_config_revision())
+                if len(self._spatial_marks) > 512:
+                    self._spatial_marks.pop(next(iter(self._spatial_marks)))
+            if observation.provider_id == getattr(self._runtime, "_native_provider_id", None):
+                self._native_spatial_observations.accept(observation, clock_trust=event.data.get("clock_trust"))
         # Native snapshots remain their established context fields.
         if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
             logger.debug("PHOS external observation event provider=%s source=%s status=%s",
                          observation.provider_id, observation.source_id, observation.status.value)
-            self._external_observations.accept(observation)
+            self._external_observations.accept(observation, clock_trust=event.data.get("clock_trust"))
 
     def _external_source_state_reader(self, esphome_devices=None, *, esphome_enabled=None):
         """Snapshot persisted ESPHome authorization once per read."""

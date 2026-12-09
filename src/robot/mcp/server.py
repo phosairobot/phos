@@ -16,6 +16,7 @@ from pydantic import ConfigDict, Field, StrictInt
 from robot.services import (AgentApplicationService, AgentPermissionDenied, ApplicationError, SemanticEvent,
                             USER_SIGNAL_INTENTS, AgentIdentity, AgentOperation, LocalAgentAuthenticator)
 from robot.services.application import COMMANDS
+from robot.services import request_timing
 
 logger = logging.getLogger(__name__)
 _REQUEST_IDENTITY: ContextVar[AgentIdentity | None] = ContextVar("mcp_request_identity", default=None)
@@ -28,7 +29,7 @@ MCP_TOOL_NAMES = frozenset({
     "phos_wake", "phos_signal_user", "phos_query_measurements", "phos_list_physical_transitions", "phos_get_visible_objects", "phos_set_state", "phos_get_physical_assessment",
 })
 MCP_RESOURCE_URIS = frozenset({"phos://status", "phos://physical-context", "phos://physical-context/assessment", "phos://environment", "phos://vision/snapshot"})
-PHYSICAL_CONTEXT_TOOL_DESCRIPTION = "Get PHOS's current semantic physical context, including available native environmental, air-quality, motion, presence, attention, and authorized external physical observations. External observations are distinct external sources; use their identity, availability, and freshness fields rather than assuming they are equivalent evidence. This tool does not establish historical continuity, measurement trends, or sufficient temporal evidence for longitudinal analysis. For evidence quality, use phos_get_physical_assessment."
+PHYSICAL_CONTEXT_TOOL_DESCRIPTION = "Get PHOS's current semantic physical context, including available native environmental, air-quality, motion, presence, attention, and authorized external physical observations. External observations are distinct external sources; use their identity, availability, and freshness fields rather than assuming they are equivalent evidence. Bounded current Location assessments group eligible readings and calculate unambiguous cross-Location temperature differences using PHOS receipt-time freshness. This tool does not establish historical continuity, measurement trends, sensor accuracy, or synchronized acquisition. For retained-history readiness, use phos_get_physical_assessment."
 PHYSICAL_ASSESSMENT_TOOL_DESCRIPTION = "Assess the temporal quality of PHOS's retained physical measurements, including source availability, freshness, sample coverage, observed discontinuities, and post-recovery evidence. Use this tool before interpreting changes over time or determining whether measurements collected after a sensor interruption are suitable for analysis. This tool does not return a current environmental reading as its primary purpose, calculate rising/falling/stable trends, or guarantee physical sensor accuracy. For current perceived conditions, use phos_get_physical_context."
 PHYSICAL_HISTORY_TOOL_DESCRIPTION = "Return bounded RAM-only native physical measurement history. Authorized external observations are current-only and are not retained in this history."
 _SNAPSHOT_TOOL_MIN_INTERVAL_SECONDS = 1.0
@@ -167,6 +168,7 @@ class McpSemanticAdapter:
 
     def _record_accepted_activity(self) -> None:
         """Refresh only a trusted identity after authorization accepted work."""
+        from robot.services.request_timing import stage
         identity = _REQUEST_IDENTITY.get()
         if identity is not None and self._activity_tracker is not None:
             is_anonymous = getattr(self._authenticator, "is_anonymous_identity", lambda _: False)
@@ -174,20 +176,26 @@ class McpSemanticAdapter:
             # anonymous request, even under an authentication mode that treats
             # it as an anonymous principal for compatibility.
             if is_anonymous(identity) and _REQUEST_WITHOUT_AUTHORIZATION.get():
-                self._activity_tracker.record_anonymous_mcp()
+                with stage("activity_tracker_record"):
+                    self._activity_tracker.record_anonymous_mcp()
             else:
-                self._activity_tracker.record(identity)
+                with stage("activity_tracker_record"):
+                    self._activity_tracker.record(identity)
 
     def _request_agent_service(self) -> AgentApplicationService:
         """Bind the facade to the identity resolved once by MCP middleware."""
-        identity = _REQUEST_IDENTITY.get()
-        if identity is None:
-            return self._agent_service
-        return AgentApplicationService(self._agent_service._application, identity)
+        from robot.services.request_timing import stage
+        with stage("agent_facade_bind"):
+            identity = _REQUEST_IDENTITY.get()
+            if identity is None:
+                return self._agent_service
+            return AgentApplicationService(self._agent_service._application, identity)
 
     def _call(self, operation: str, handler: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        from robot.services.request_timing import stage
         try:
-            result = handler()
+            with stage("adapter_delegate"):
+                result = handler()
         except AgentPermissionDenied as error:
             raise McpToolError(
                 f"permission_denied: operation={error.operation.value} required_permission={error.permission.value}"
@@ -195,12 +203,14 @@ class McpSemanticAdapter:
         except ApplicationError as error:
             # Authorization already passed; a domain rejection still represents
             # an accepted MCP interaction, not a transport keepalive.
-            self._record_accepted_activity()
+            with stage("accepted_activity"):
+                self._record_accepted_activity()
             raise McpToolError(_application_error_message(error)) from None
         except Exception:
             logger.exception("PHOS MCP tool failed operation=%s", operation)
             raise McpToolError("internal_error: PHOS could not complete the requested operation.") from None
-        self._record_accepted_activity()
+        with stage("accepted_activity"):
+            self._record_accepted_activity()
         return result
 
     async def _call_async(self, handler) -> dict[str, Any]:
@@ -324,7 +334,7 @@ def _application_error_message(error: ApplicationError) -> str:
 
 
 def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=None, authenticator=None,
-                      activity_tracker=None):
+                      activity_tracker=None, timing_enabled=False):
     """Create a server without constructing or owning a PHOS runtime."""
     try:
         from mcp.server.mcpserver import MCPServer
@@ -338,19 +348,54 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
     snapshot_limiter = _SnapshotToolRateLimiter()
 
     async def authenticate_request(request_context, call_next):
-        identity = await adapter._authenticator.authenticate(request_context)
-        token = _REQUEST_IDENTITY.set(identity)
-        headers = getattr(getattr(request_context, "request", None), "headers", None) or {}
-        authorization_token = _REQUEST_WITHOUT_AUTHORIZATION.set(
-            (headers.get("authorization") or headers.get("Authorization")) is None)
+        trace = None
+        timing_token = None
+        if timing_enabled:
+            request = getattr(request_context, "request", None)
+            trace = getattr(request, "scope", {}).get("phos_mcp_timing") if request is not None else None
+            if trace is None:
+                trace = request_timing.RequestTiming()
+            trace.mark("middleware_entry")
+            timing_token = request_timing.bind(trace)
         try:
-            return await call_next(request_context)
+            if trace is not None:
+                with trace.span("authentication"):
+                    identity = await adapter._authenticator.authenticate(request_context)
+            else:
+                identity = await adapter._authenticator.authenticate(request_context)
+            token = _REQUEST_IDENTITY.set(identity)
+            headers = getattr(getattr(request_context, "request", None), "headers", None) or {}
+            authorization_token = _REQUEST_WITHOUT_AUTHORIZATION.set(
+                (headers.get("authorization") or headers.get("Authorization")) is None)
+            try:
+                return await call_next(request_context)
+            finally:
+                _REQUEST_WITHOUT_AUTHORIZATION.reset(authorization_token)
+                _REQUEST_IDENTITY.reset(token)
         finally:
-            _REQUEST_WITHOUT_AUTHORIZATION.reset(authorization_token)
-            _REQUEST_IDENTITY.reset(token)
+            if trace is not None:
+                trace.mark("middleware_complete")
+                request_timing.unbind(timing_token)
+                if getattr(getattr(request_context, "request", None), "scope", {}).get("phos_mcp_timing") is None:
+                    trace.emit()
 
     server = MCPServer("PHOS", instructions="Trusted-local semantic PHOS adapter; no hardware controls.",
                        subscriptions=subscriptions, middleware=[authenticate_request])
+    if timing_enabled:
+        sdk_call_tool = server.call_tool
+
+        async def timed_sdk_call_tool(name, arguments, context=None):
+            trace = request_timing.current()
+            if trace is None or name not in {"phos_get_presence", "phos_get_physical_context"}:
+                return await sdk_call_tool(name, arguments, context)
+            trace.mark("sdk_dispatch_entry")
+            try:
+                with trace.span("sdk_dispatch_and_conversion"):
+                    return await sdk_call_tool(name, arguments, context)
+            finally:
+                trace.mark("sdk_dispatch_complete")
+
+        server.call_tool = timed_sdk_call_tool
 
     def tool(name: str, description: str, *, annotations=None):
         return server.tool(name=name, description=description, annotations=annotations, structured_output=True)
@@ -388,7 +433,7 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
 
     @tool("phos_get_physical_context", PHYSICAL_CONTEXT_TOOL_DESCRIPTION)
     def get_physical_context() -> dict[str, Any]:
-        return _tool_result(adapter.get_physical_context, ToolError)
+        return _timed_tool_result("phos_get_physical_context", adapter.get_physical_context, ToolError)
 
     @tool("phos_get_physical_assessment", PHYSICAL_ASSESSMENT_TOOL_DESCRIPTION,
           annotations=ToolAnnotations(readOnlyHint=True, destructiveHint=False, idempotentHint=True, openWorldHint=False))
@@ -397,7 +442,7 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
 
     @tool("phos_get_presence", "Return semantic presence state without identity.")
     def get_presence() -> dict[str, Any]:
-        return _tool_result(adapter.get_presence, ToolError)
+        return _timed_tool_result("phos_get_presence", adapter.get_presence, ToolError)
 
     @tool("phos_get_attention", "Return semantic attention state.")
     def get_attention() -> dict[str, Any]:
@@ -486,6 +531,19 @@ def _tool_result(handler: Callable[[], dict[str, Any]], error_type) -> dict[str,
         raise error_type(str(error)) from None
 
 
+def _timed_tool_result(name: str, handler: Callable[[], dict[str, Any]], error_type) -> dict[str, Any]:
+    trace = request_timing.current()
+    if trace is None:
+        return _tool_result(handler, error_type)
+    trace.tool = name
+    trace.mark("handler_entry")
+    try:
+        with trace.span("handler"):
+            return _tool_result(handler, error_type)
+    finally:
+        trace.mark("handler_complete")
+
+
 def _snapshot_tool_result(handler, error_type, *, source: str):
     """Build SDK-native image content from the authorized Vision JPEG."""
     try:
@@ -536,15 +594,49 @@ def _resource_bytes_result(handler: Callable[[], bytes]) -> bytes:
         raise ResourceError(str(error)) from None
 
 
+def _timed_http_app(app, path: str):
+    """Observe ASGI response boundaries without reading or changing request bodies."""
+    async def timed(scope, receive, send):
+        if scope.get("type") != "http" or scope.get("method") != "POST" or scope.get("path") != path:
+            return await app(scope, receive, send)
+        trace = request_timing.RequestTiming()
+        scope["phos_mcp_timing"] = trace
+        first_body = False
+
+        async def observed_send(message):
+            nonlocal first_body
+            final_body = False
+            if message["type"] == "http.response.start":
+                trace.mark("http_response_start")
+            elif message["type"] == "http.response.body":
+                if message.get("body") and not first_body:
+                    first_body = True
+                    trace.mark("http_first_body")
+                final_body = not message.get("more_body", False)
+            await send(message)
+            if final_body:
+                trace.mark("http_final_body_sent")
+
+        try:
+            return await app(scope, receive, observed_send)
+        finally:
+            trace.mark("http_complete")
+            trace.emit()
+
+    return timed
+
+
 class McpHttpServer:
     """One Streamable HTTP listener owned by the normal PHOS process."""
 
     def __init__(self, agent_service: AgentApplicationService, *, host: str, port: int, path: str,
-                 authenticator=None, activity_tracker=None) -> None:
+                 authenticator=None, activity_tracker=None, timing_enabled=False) -> None:
         self.host, self.port, self.path = host, port, path
+        self._timing_enabled = timing_enabled
         self._semantic_events = McpSemanticEventBridge(agent_service)
         self._mcp_server = create_mcp_server(agent_service, subscriptions=self._semantic_events.bus,
-                                             authenticator=authenticator, activity_tracker=activity_tracker)
+                                             authenticator=authenticator, activity_tracker=activity_tracker,
+                                             timing_enabled=timing_enabled)
         self._uvicorn_server = None
 
     @property
@@ -564,6 +656,8 @@ class McpHttpServer:
             logger.warning("PHOS MCP: non-loopback bind host=%s; require TLS and appropriate network controls", self.host)
         logger.info("PHOS MCP: starting host=%s port=%s path=%s", self.host, self.port, self.path)
         app = self._mcp_server.streamable_http_app(host=self.host, streamable_http_path=self.path)
+        if self._timing_enabled:
+            app = _timed_http_app(app, self.path)
         config = uvicorn.Config(app, host=self.host, port=self.port,
                                 log_level="warning", access_log=False)
         server = self._uvicorn_server = uvicorn.Server(config)
@@ -596,10 +690,12 @@ class McpServerManager:
     """Own only the MCP listener, never the PHOS runtime or service graph."""
 
     def __init__(self, agent_service: AgentApplicationService, *, host: str, path: str,
-                 enabled: bool, port: int, authenticator=None, activity_tracker=None) -> None:
+                 enabled: bool, port: int, authenticator=None, activity_tracker=None,
+                 timing_enabled=False) -> None:
         self._agent_service, self._host, self._path = agent_service, host, path
         self._enabled, self._configured_port, self._authenticator = enabled, port, authenticator
         self._activity_tracker = activity_tracker
+        self._timing_enabled = timing_enabled
         self._server = self._task = self._loop = None
         self._status, self._error = ("disabled" if not enabled else "starting"), None
         self._lock = asyncio.Lock()
@@ -641,7 +737,8 @@ class McpServerManager:
         # provide the listener adapter without changing lifecycle semantics.
         from robot.mcp import McpHttpServer as Listener
         server = Listener(self._agent_service, host=self._host, port=port, path=self._path,
-                          authenticator=self._authenticator, activity_tracker=self._activity_tracker)
+                          authenticator=self._authenticator, activity_tracker=self._activity_tracker,
+                          **({"timing_enabled": True} if self._timing_enabled else {}))
         task = asyncio.create_task(server.serve(), name="mcp-streamable-http")
         for _ in range(200):
             if server.started:

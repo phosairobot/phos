@@ -340,3 +340,4 @@ logging:
   level: INFO
   file: ../phos.log
   expression_diagnostics: false
+  mcp_timing_diagnostics: false

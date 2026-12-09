@@ -11,6 +11,7 @@ from robot.config import ConfigRepository, ConfigurationError, RuntimeConfig, lo
 from robot.services import (AgentCredentialError, AgentCredentialService, AgentIdentity, AgentRegistry,
                             AgentAppearanceActivityTracker, AgentManagementError, AgentManagementService,
                             AgentRegistryProvider, BearerAgentAuthenticator)
+from robot.services import request_timing
 
 
 def _registry():
@@ -31,6 +32,71 @@ def _skin_management(tmp_path, skin=None):
     repository = ConfigRepository(path); config = repository.load()
     provider = AgentRegistryProvider(config.agent_registry)
     return AgentManagementService(repository, provider, AgentCredentialService(provider, SecretsService(tmp_path / ".secrets"))), path
+
+
+def test_mcp_activity_timing_exposes_config_parse_and_recompute_stages(tmp_path):
+    management, _ = _skin_management(tmp_path)
+    tracker = AgentAppearanceActivityTracker(management._provider, management.appearance_arbitration_candidates,
+                                             timer_factory=_Timer)
+    trace = request_timing.RequestTiming()
+    token = request_timing.bind(trace)
+    try:
+        assert tracker.record(management._provider.get().default_identity)
+    finally:
+        request_timing.unbind(token)
+        tracker.close()
+    assert {"activity_registry_lookup", "activity_recompute", "appearance_candidate_supplier",
+            "appearance_candidate_config_load", "config_repository_load", "config_validation",
+            "yaml_file_read", "yaml_parse"} <= trace._spans.keys()
+    assert trace._spans["yaml_parse"][3] == 1
+
+
+def test_appearance_bundle_matches_separate_resolution_with_one_less_yaml_load(tmp_path):
+    management, _ = _skin_management(tmp_path)
+    arbitration = {"selected_agent_id": None, "selection_reason": "global_mode"}
+
+    def measured(operation):
+        trace = request_timing.RequestTiming()
+        token = request_timing.bind(trace)
+        try:
+            result = operation()
+        finally:
+            request_timing.unbind(token)
+        return result, trace._spans["config_repository_load"][3]
+
+    def separate():
+        management.appearance_arbitration_candidates()
+        candidate, resolved = management.automatic_appearance_config(arbitration)
+        return candidate, resolved, management.effective_led_palette(arbitration, resolved=resolved)
+
+    def combined():
+        management.appearance_arbitration_candidates()
+        return management.automatic_appearance_bundle(arbitration)
+
+    old, old_loads = measured(separate)
+    new, new_loads = measured(combined)
+    assert old == new
+    assert (old_loads, new_loads) == (3, 2)
+
+
+def test_concurrent_agent_activity_keeps_priority_and_refreshes_leases(tmp_path):
+    management, _ = _skin_management(tmp_path, {"enabled": True, "id": "ambient"})
+    management.create_agent("higher", "Higher", "observer", {"enabled": True, "id": "minimal"},
+                            {"participate": True, "priority": 100, "activity_timeout_seconds": 30})
+    document = management._repository.document()
+    document.setdefault("appearance", {"config_file": None, "presentation_owner": {"agent_id": None}})["mode"] = "follow_agent"
+    management._repository.save(management._repository.load(document))
+    tracker = AgentAppearanceActivityTracker(management._provider, management.appearance_arbitration_candidates,
+                                             timer_factory=_Timer)
+    lower = management._provider.get().default_identity
+    higher = management._provider.get().get("higher")
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(tracker.record, [lower, higher] * 8))
+    assert all(results)
+    status = tracker.status()
+    assert status["selected_agent_id"] == "higher"
+    assert {item["agent_id"] for item in status["agents"] if item["activity_active"]} >= {lower.id, higher.id}
+    tracker.close()
 
 
 def test_agent_skin_assignment_read_model_distinguishes_global_disabled_assigned_and_missing(tmp_path):

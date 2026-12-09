@@ -34,6 +34,30 @@ retains existing fields and adds `location`/`source` metadata to projected
 external observations plus authorized-only `locations` and `physical_sources`
 inventories. No provider lifecycle, ingress, authorization or source-fusion
 mechanism was added.
+
+Milestone 07B adds read-only `assessments` to the same context response. It
+groups eligible current environmental readings by visible canonical Location
+without averaging and calculates at most 16 unambiguous cross-Location
+temperature differences. Missing or stale evidence yields an explicit
+insufficient-evidence group; multiple temperature sources in one Location
+prevent a comparison. Each configured source assignment has an internal durable
+evidence revision, updated only when that source's Location assignment changes.
+An affected source needs a new reading; unrelated sources retain eligible
+evidence across configuration saves. Native USB observations may contribute
+only when their controller generation and native sensor snapshot are current.
+These assessments use PHOS receipt-time freshness and do not infer comfort,
+sensor accuracy, synchronized capture, or historical trends. The maintainer
+reports successful Raspberry Pi 3 hardware verification of Native USB, MQTT,
+and ESPHome. MQTT and ESPHome used the same ESP32 in separate test sessions;
+simultaneous operation was intentionally not tested. On that Pi,
+the verified appearance reconciliation change reduced Physical Context MCP
+configuration loads from four to three, handler time from about 3,000 ms to
+2,400 ms, and HTTP completion from about 4,000 ms to 3,350 ms. These are
+representative measurements, not a latency guarantee. The later candidate
+snapshot reuse proposal was not implemented because configuration can change
+between arbitration and its lifecycle callback. These observations do not
+establish simultaneous MQTT and ESPHome operation or every recovery path.
+
 Permanent ESPHome mapping or device removal retires matching spatial source
 assignments in the same canonical configuration save. Revocation and
 reapproval retain assignments while the existing observation and authorization

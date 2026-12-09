@@ -510,3 +510,17 @@ Enable/Test actions. It is never written to device YAML. A newly saved mapping
 and its selected source location share one validated configuration write; the
 mapping remains unauthorized. Every mapping row also permits an explicit
 location choice when the temporary preference has been lost.
+
+## ADR-031 — Source-specific spatial evidence revisions
+
+**Status:** Accepted for Milestone 07B source-specific fencing.
+
+Store internal per-assignment evidence revisions in the canonical YAML file,
+atomically with Location assignments. `ConfigRepository` advances the revision
+for a source when its assignment changes or is recreated; it preserves revisions
+for unrelated sources and settings. Existing YAML without revision metadata
+remains valid. The internal metadata is omitted from the public RuntimeConfig
+editor document. Current assessments compare the observation's captured source
+revision with the request's authorized assignment revision and require a new
+receipt after the changed assignment begins. Provider authorization, lifecycle
+generation, freshness, and native sensor availability remain separate gates.

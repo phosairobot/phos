@@ -24,6 +24,7 @@ class SemanticPhysicalContext:
     external_observations: tuple[Mapping[str, object], ...] = ()
     locations: tuple[Mapping[str, object], ...] = ()
     physical_sources: tuple[Mapping[str, object], ...] = ()
+    assessments: tuple[Mapping[str, object], ...] = ()
 
     def document(self) -> dict:
         """Return a detached, serializable copy; never expose canonical state."""
@@ -33,13 +34,14 @@ class SemanticPhysicalContext:
                          "observed_expression": dict(self.observed_expression),
                          "external_observations": [dict(item) for item in self.external_observations],
                          "locations": [dict(item) for item in self.locations],
-                         "physical_sources": [dict(item) for item in self.physical_sources]})
+                         "physical_sources": [dict(item) for item in self.physical_sources],
+                         "assessments": [dict(item) for item in self.assessments]})
 
 
 class SemanticPhysicalContextService:
     """Build on read from existing semantic snapshots without polling providers."""
     def build(self, *, robot: dict, sensors: dict, presence: dict, attention: dict,
-              observed_expression: dict, external_observations=(), locations=(), physical_sources=()) -> SemanticPhysicalContext:
+              observed_expression: dict, external_observations=(), locations=(), physical_sources=(), assessments=()) -> SemanticPhysicalContext:
         environmental = sensors.get("environmental", {})
         air = sensors.get("ens160", {})
         imu = sensors.get("imu", {})
@@ -77,4 +79,5 @@ class SemanticPhysicalContextService:
             _section(attention_view), _section(expression),
             tuple(dict(item) for item in external_observations if isinstance(item, dict)),
             tuple(dict(item) for item in locations if isinstance(item, dict)),
-            tuple(dict(item) for item in physical_sources if isinstance(item, dict)))
+            tuple(dict(item) for item in physical_sources if isinstance(item, dict)),
+            tuple(dict(item) for item in assessments if isinstance(item, dict)))
