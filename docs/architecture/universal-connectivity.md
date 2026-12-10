@@ -7,6 +7,19 @@ classes:
 
 # Universal connectivity within a bounded scope
 
+[![Native Raspberry Pi and supported external observation providers enter PHOS through bounded provider interfaces](../assets/diagrams/universal-connectivity.svg){ .phos-diagram }](../assets/diagrams/universal-connectivity.svg)
+
+“Universal” describes the architectural normalization goal across supported
+providers, not unlimited hardware compatibility. The documented Raspberry Pi
+baseline supplies native camera, display, voice and supported sensor paths.
+Compatible `phos-hw` controllers supply serial observations and
+capability-dependent LED output. MQTT mappings and the encrypted ESPHome Native
+API bring authorized external observations; ESPHome over MQTT uses the MQTT
+path. External network providers are observation-only and do not expose device
+control. Physical validation differs by device and integration path; see
+[hardware requirements](../hardware-overview.md), [MQTT](../mqtt.md), and
+[ESPHome Native API](../esphome-native-api.md).
+
 Status: native serial, optional MQTT, and optional ESPHome Native API observation
 providers are implemented. The broader universal-connectivity design remains
 proposed.

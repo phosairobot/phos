@@ -5,6 +5,16 @@ hide:
 
 # Headless simulation
 
+[![Deterministic simulation and supported hardware use the same PHOS runtime and MCP contracts](assets/diagrams/simulation-to-hardware.svg){ .phos-diagram }](assets/diagrams/simulation-to-hardware.svg)
+
+**Expected result:** after starting the runtime below, a permitted MCP client
+can call `phos_get_physical_context` and find scenario readings under
+`external_observations`, with simulation provenance. For a first walkthrough,
+start with `normal.json`, then restart with `poor_air_quality.json` and compare
+the returned semantic values and freshness. Use the
+[MCP client quickstart](developer-quickstart.md) for connection steps and the
+[OpenAI Agents SDK example](openai-agents-sdk.md) for an optional agent workflow.
+
 PHOS Headless Simulation runs the normal PHOS runtime and its normal Streamable
 HTTP MCP server without a Raspberry Pi, display, camera, microphone, audio
 device, GPIO, I2C, SPI, MQTT broker, or ESPHome node. It is intended for local
@@ -34,10 +44,14 @@ local fixture data; it is still independently supported by PHOS.
 ## Start locally
 
 Use the local administrative helper to derive a complete canonical configuration
-with an `observer` agent. It has no secret values:
+with an `observer` agent. From the repository root, create a Python 3.11+
+environment and install the MCP extra first. The generated YAML has no secret
+values:
 
 ```bash
-PYTHONPATH=src python -m robot.simulation prepare \
+python3 -m venv .venv
+.venv/bin/python -m pip install -e '.[mcp]'
+PYTHONPATH=src .venv/bin/python -m robot.simulation prepare \
   --output /absolute/path/to/simulation.yaml \
   --scenario "$PWD/simulation/scenarios/normal.json"
 ```
@@ -46,8 +60,7 @@ Issue the bearer locally; it prints exactly once and is stored encrypted outside
 the YAML document. Put it in a shell variable, never in the scenario or config:
 
 ```bash
-.venv/bin/python -m pip install -e '.[mcp]'
-export PHOS_MCP_TOKEN="$(PYTHONPATH=src python -m robot.simulation credential --config /absolute/path/to/simulation.yaml)"
+export PHOS_MCP_TOKEN="$(PYTHONPATH=src .venv/bin/python -m robot.simulation credential --config /absolute/path/to/simulation.yaml)"
 PYTHONPATH=src .venv/bin/python -m robot.main --config /absolute/path/to/simulation.yaml
 ```
 

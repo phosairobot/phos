@@ -7,6 +7,12 @@ classes:
 
 # How PHOS works
 
+[![Supported observations are interpreted locally into qualified semantic context for an external agent](assets/diagrams/semantic-perception.svg){ .phos-diagram }](assets/diagrams/semantic-perception.svg)
+
+The diagram illustrates semantic interpretation, not one universal API payload.
+Metadata varies by source. Native context and authorized external observations
+remain distinct; PHOS does not automatically fuse sources.
+
 <strong class="phos-text-lilac">Through MCP, compatible AI agents can read available physical context and request supported actions from PHOS.</strong>
 PHOS validates each request and handles local execution; its display and
 configured local behaviors also run without an external agent.
