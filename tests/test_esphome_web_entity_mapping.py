@@ -5,6 +5,7 @@ import pytest
 sys.path.insert(0, str(Path(__file__).parent))
 from test_esphome_web_device_management import authenticated, csrf
 from robot.services.application import ApplicationError
+from robot.config import RuntimeConfig, load_document
 
 
 def test_entity_mapping_forms_render_canonical_options_and_preserve_mappings(tmp_path):
@@ -17,6 +18,22 @@ def test_entity_mapping_forms_render_canonical_options_and_preserve_mappings(tmp
     assert 'name="mapping_1_true"' in page and 'name="mapping_1_false"' in page
     assert 'data-esphome-binary-options' in page
     assert b'binaryOptions[quantity.value]' in client.get("/static/esphome.js").data
+
+
+def test_onboarding_preference_preselects_new_mapping_location_without_persisting_device_field(tmp_path):
+    client, _service = authenticated(tmp_path)
+    path = Path(tmp_path) / "phos.yaml"
+    document = load_document(path)
+    document["physical_context"]["locations"] = [{"id": "study", "name": "Study"}]
+    RuntimeConfig.from_dict(document, base_dir=tmp_path).save(path)
+    html = client.get("/configuration/esphome?onboarding_device=node&onboarding_location=study").get_data(as_text=True)
+    row = re.search(r'<tr id="esphome-editor-node-1".*?</tr>', html, re.S).group(0)
+    assert 'name="mapping_0_location_id"' in row
+    assert '<option value="study" selected>Study</option>' in row
+    interrupted = client.get("/configuration/esphome").get_data(as_text=True)
+    row = re.search(r'<tr id="esphome-editor-node-1".*?</tr>', interrupted, re.S).group(0)
+    assert '<option value="" selected>Unassigned</option>' in row
+    assert load_document(path)["physical_context"]["source_locations"] == []
 
 
 def test_measurement_edit_icon_targets_its_own_keyboard_accessible_editor(tmp_path):

@@ -22,20 +22,71 @@ and ESPHome measurements remain separate from native sensor snapshots and
 native retained history. Authorized current external observations are exposed
 through the existing MCP physical-context projection.
 
+## Spatial Context and Physical Source Registry
+
+Canonical YAML configuration supports a small `physical_context` registry of
+stable location IDs/names and explicit provider/source-key assignments. It
+resolves MQTT and native sources by configured/fixed source key, and ESPHome
+by configured mapping ID rather than an observation authorization epoch.
+Legacy ESPHome and MQTT `zone` keys are rejected; source locations are canonical.
+Authorized MCP physical context
+retains existing fields and adds `location`/`source` metadata to projected
+external observations plus authorized-only `locations` and `physical_sources`
+inventories. No provider lifecycle, ingress, authorization or source-fusion
+mechanism was added.
+
+Milestone 07B adds read-only `assessments` to the same context response. It
+groups eligible current environmental readings by visible canonical Location
+without averaging and calculates at most 16 unambiguous cross-Location
+temperature differences. Missing or stale evidence yields an explicit
+insufficient-evidence group; multiple temperature sources in one Location
+prevent a comparison. Each configured source assignment has an internal durable
+evidence revision, updated only when that source's Location assignment changes.
+An affected source needs a new reading; unrelated sources retain eligible
+evidence across configuration saves. Native USB observations may contribute
+only when their controller generation and native sensor snapshot are current.
+These assessments use PHOS receipt-time freshness and do not infer comfort,
+sensor accuracy, synchronized capture, or historical trends. The maintainer
+reports successful Raspberry Pi 3 hardware verification of Native USB, MQTT,
+and ESPHome. MQTT and ESPHome used the same ESP32 in separate test sessions;
+simultaneous operation was intentionally not tested. On that Pi,
+the verified appearance reconciliation change reduced Physical Context MCP
+configuration loads from four to three, handler time from about 3,000 ms to
+2,400 ms, and HTTP completion from about 4,000 ms to 3,350 ms. These are
+representative measurements, not a latency guarantee. The later candidate
+snapshot reuse proposal was not implemented because configuration can change
+between arbitration and its lifecycle callback. These observations do not
+establish simultaneous MQTT and ESPHome operation or every recovery path.
+
+Permanent ESPHome mapping or device removal retires matching spatial source
+assignments in the same canonical configuration save. Revocation and
+reapproval retain assignments while the existing observation and authorization
+fences govern what agents can see.
+Web Admin presents locations as named records and configured native, MQTT and
+ESPHome source assignments through the Sensors → Physical Context page. Its
+forms use the same validated YAML repository and revision checks; assigning a
+location does not authorize an external source.
+The page generates stable location IDs from names on creation, supports compact
+rename/delete controls with deletion confirmation, and applies checked source
+assignments together. Unchecked sources retain their previous assignments.
+
 ESPHome Native API uses explicitly configured encrypted devices, bounded
 inventory, numeric/binary mapping, separate authorization/revocation, and
 write-only credential handling. The Web Admin supports manual onboarding,
-device actions, per-device mapping batch save, and optional descriptive zone
-metadata. Zone comes from persisted device configuration and is included in
-authorized ESPHome observation output; it does not change identities or trigger
-a provider restart. Full operation, security, and projection details are in the
+device actions and per-device mapping batch save. The Add device Location choice is a redirect
+preference; new mapping rows preselect it, and mapping/location saves are atomic.
+Uninterrupted onboarding is convenient, while every mapping row has a Location
+selector if the preference is lost. The device stores no location field.
+Bulk reassignment is in Sensors → Physical Context; the Advanced device settings
+panel has no Location control.
+Full operation, security, and projection details are in the
 [ESPHome Native API guide](esphome-native-api.md).
 
 The maintainer reports that the performed 1.10.0 essential real-device
 acceptance procedure completed successfully, including the implemented Native
 API workflow. This is maintainer-reported hardware evidence, not independent
 verification by the coding agent. It does not establish that every entity type,
-zone-propagation scenario, recovery path, or credential-rotation scenario was
+location-assignment scenario, recovery path, or credential-rotation scenario was
 hardware-tested. Focused automated coverage exists; final automated regression
 evidence is recorded in the 1.10.0 release record. See the
 [roadmap](roadmap.md) for current limitations.
@@ -862,10 +913,11 @@ and ESPHome acceptance for scalar and JSON readings, multiple authorized
 entities sharing a topic, lifecycle recovery after ESP32/PHOS/broker restarts,
 candidate removal, MCP Inspector, and ChatGPT retrieval.
 
-Guided Manual Mapping (04L.3) is not a separately implemented workflow. The
-current MQTT Web Admin supports explicit broker manual mappings and
-completion/edit of a Discovery candidate, but Topic Explorer does not create a
-mapping. ESPHome Native API is implemented as a separate provider; source fusion,
+The MQTT Web Admin supports manual source creation and editing per broker, with
+canonical Location selection per source. Discovery approval can assign a Location
+in the same YAML save; revocation retains it and permanent candidate deletion
+clears it. Topic Explorer does not create a mapping automatically. ESPHome Native
+API is implemented as a separate provider; source fusion,
 spatial inference, distributed history, and provider-specific MCP tools remain
 outside this completed MQTT milestone.
 

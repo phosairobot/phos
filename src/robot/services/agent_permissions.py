@@ -218,8 +218,11 @@ class AgentApplicationService:
         }
 
     def get_physical_context(self) -> dict[str, Any]:
-        self._require(AgentOperation.GET_PHYSICAL_CONTEXT)
-        return self._application.get_physical_context()
+        from .request_timing import stage
+        with stage("permission_check"):
+            self._require(AgentOperation.GET_PHYSICAL_CONTEXT)
+        with stage("application_service"):
+            return self._application.get_physical_context()
 
     def get_physical_assessment(self) -> dict[str, Any]:
         self._require(AgentOperation.GET_PHYSICAL_ASSESSMENT)
@@ -234,8 +237,11 @@ class AgentApplicationService:
         return self._application.list_physical_transitions(event_type=event_type, limit=limit)
 
     def presence(self) -> dict[str, Any]:
-        self._require(AgentOperation.PRESENCE)
-        value = self._application.presence()
+        from .request_timing import stage
+        with stage("permission_check"):
+            self._require(AgentOperation.PRESENCE)
+        with stage("application_service"):
+            value = self._application.presence()
         return {key: value.get(key) for key in ("state", "people_count", "confidence")}
 
     def attention(self) -> dict[str, Any]:

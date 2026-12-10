@@ -51,6 +51,7 @@ from robot.admin_access import RecoveryState
 from robot.services.physical_context import SemanticPhysicalContextService
 from robot.services.external_physical import ExternalPhysicalObservationService
 from robot.services.physical_assessment import PhysicalContextAssessmentService
+from robot.services.current_physical_assessments import build_current_assessments
 from robot.services.semantic_events import SemanticEvent, SemanticEventPublisher, SemanticSubscription
 from robot.services.temporal_history import TemporalHistoryService
 from robot.services.agent_permissions import AgentApplicationService
@@ -215,6 +216,7 @@ class RemoteApplicationService:
     def esphome_mapping_action(self, value): return self._call("esphome_mapping_action", value)
     def esphome_mapping_batch(self, value): return self._call("esphome_mapping_batch", value)
     def esphome_device_action(self, value): return self._call("esphome_device_action", value)
+    def esphome_device_location_action(self, value): return self._call("esphome_device_location_action", value)
     def esphome_credentials(self): return self._call("esphome_credentials")
     def set_esphome_credential(self, value): return self._call("set_esphome_credential", value)
     def esphome_credential_impact(self, provider_id): return self._call("esphome_credential_impact", {"provider_id": provider_id})
@@ -435,8 +437,11 @@ class PhosApplicationService:
         import hashlib
         import json
         from robot.mqtt_config import preserve_mqtt_authorization
-        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"mqtt", "revision"}:
+        if (self._lifecycle is None or not isinstance(request, dict)
+                or set(request) not in ({"mqtt", "revision"}, {"mqtt", "revision", "mapping_locations"})):
             raise ApplicationError("invalid_request", "MQTT configuration and revision are required.")
+        if not isinstance(request["mqtt"], dict) or not isinstance(request["mqtt"].get("brokers"), list):
+            raise ApplicationError("invalid_request", "MQTT configuration is invalid.")
         # Lifecycle dispatch already takes this lock; direct service callers use
         # the same order. Discovery review never waits for the lifecycle lock.
         with self._lifecycle._lock, self._mqtt_review_lock:
@@ -446,11 +451,58 @@ class PhosApplicationService:
                 raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
             document = dict(previous, mqtt=request["mqtt"])
             try:
+                # Validate the requested broker shape before comparing source
+                # selectors; malformed requests must fail before any save.
+                document["mqtt"] = RuntimeConfig.from_dict(
+                    document, base_dir=self._lifecycle.path.parent).to_dict()["mqtt"]
+                old_sources = {(broker["id"], source["id"])
+                               for broker in previous["mqtt"]["brokers"]
+                               for source in broker["sources"]}
+                old_sources.update((broker["id"], approval["mapping"]["id"])
+                                   for broker in previous["mqtt"]["brokers"]
+                                   for approval in broker.get("discovery_approvals", []))
+                new_sources = {(broker["id"], source["id"])
+                               for broker in request["mqtt"]["brokers"]
+                               for source in broker["sources"]}
+                new_sources.update((broker["id"], approval["mapping"]["id"])
+                                   for broker in request["mqtt"]["brokers"]
+                                   for approval in broker.get("discovery_approvals", []))
+                removed_brokers = ({broker["id"] for broker in previous["mqtt"]["brokers"]} -
+                                   {broker["id"] for broker in request["mqtt"]["brokers"]})
+                spatial = dict(previous["physical_context"])
+                spatial["source_locations"] = [item for item in spatial["source_locations"]
+                    if item["provider_id"] not in removed_brokers
+                    and (item["provider_id"], item["source_key"]) not in (old_sources - new_sources)]
+                selection = request.get("mapping_locations")
+                if selection is not None:
+                    if (not isinstance(selection, dict) or set(selection) != {"provider_id", "assignments"}
+                            or not isinstance(selection["provider_id"], str)
+                            or not isinstance(selection["assignments"], dict)):
+                        raise ApplicationError("invalid_location", "MQTT source locations are invalid.")
+                    provider_id = selection["provider_id"]
+                    locations = {item["id"] for item in spatial["locations"]}
+                    assignments = selection["assignments"]
+                    if (any(device["id"] == provider_id for device in previous["esphome"]["devices"])
+                            or any(not isinstance(key, str) or (provider_id, key) not in new_sources
+                           or not isinstance(value, str) or (value and value not in locations)
+                           for key, value in assignments.items())):
+                        raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                    selected = {(provider_id, key) for key in assignments}
+                    spatial["source_locations"] = [item for item in spatial["source_locations"]
+                        if (item["provider_id"], item["source_key"]) not in selected]
+                    spatial["source_locations"].extend(
+                        {"provider_id": provider_id, "source_key": key, "location_id": value}
+                        for key, value in assignments.items() if value)
+                document["physical_context"] = spatial
                 candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
                 document["mqtt"] = preserve_mqtt_authorization(previous["mqtt"], candidate.to_dict()["mqtt"],
                     runtime=self.mqtt_authorization_settings())
                 candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
-                result = self._lifecycle.apply_mqtt_settings(candidate)
+                if selection is not None and document["mqtt"] == previous["mqtt"]:
+                    self._lifecycle.config_repository.save(candidate)
+                    result = {"saved": True, "ok": True}
+                else:
+                    result = self._lifecycle.apply_mqtt_settings(candidate)
             except ConfigurationError as error:
                 raise ApplicationError("invalid_configuration", "MQTT configuration is invalid.") from error
             except OSError as error:
@@ -493,7 +545,7 @@ class PhosApplicationService:
                                             ("value", "unit", "status", "available", "fresh",
                                              "age_seconds", "received_at", "authorization")}
                 mappings.append(entry)
-            devices.append({"id": item["id"], "display_name": item["display_name"], "zone": item.get("zone"), "enabled": item["enabled"],
+            devices.append({"id": item["id"], "display_name": item["display_name"], "enabled": item["enabled"],
                             "host": item["host"], "port": item["port"], "encryption_key_ref": item["encryption_key_ref"],
                             "configured": True, "applied": bool(provider and not provider.retired),
                             "diagnostics": provider.diagnostics() if provider and not provider.retired else None,
@@ -509,7 +561,8 @@ class PhosApplicationService:
                 "binary": {quantity: sorted(values) for quantity, values in _BINARY.items()}}
 
     def configure_esphome(self, request):
-        if self._lifecycle is None or not isinstance(request, dict) or set(request) != {"esphome", "revision"}:
+        if (self._lifecycle is None or not isinstance(request, dict)
+                or set(request) not in ({"esphome", "revision"}, {"esphome", "revision", "mapping_locations"})):
             raise ApplicationError("invalid_request", "ESPHome configuration and revision are required.")
         import hashlib, json
         with self._lifecycle._lock:
@@ -518,7 +571,40 @@ class PhosApplicationService:
             if request["revision"] != revision:
                 raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
             try:
-                candidate = RuntimeConfig.from_dict(dict(previous, esphome=request["esphome"]), base_dir=self._lifecycle.path.parent)
+                # Deleting a mapping (or its whole device) retires its stable
+                # spatial selector. Keep this in the same validated YAML write
+                # as the ESPHome change so a reused ID cannot inherit it.
+                old_mappings = {(device["id"], mapping["id"])
+                                for device in previous["esphome"]["devices"] for mapping in device["mappings"]}
+                new_mappings = {(device["id"], mapping["id"])
+                                for device in request["esphome"]["devices"] for mapping in device["mappings"]}
+                removed = old_mappings - new_mappings
+                updated = dict(previous, esphome=request["esphome"])
+                if removed:
+                    spatial = dict(previous["physical_context"])
+                    spatial["source_locations"] = [assignment for assignment in spatial["source_locations"]
+                        if (assignment["provider_id"], assignment["source_key"]) not in removed]
+                    updated["physical_context"] = spatial
+                selections = request.get("mapping_locations")
+                if selections is not None:
+                    if (not isinstance(selections, dict) or set(selections) != {"provider_id", "assignments"}
+                            or not isinstance(selections["provider_id"], str) or not isinstance(selections["assignments"], dict)):
+                        raise ApplicationError("invalid_location", "Mapping locations are invalid.")
+                    provider_id = selections["provider_id"]
+                    locations = {item["id"] for item in previous["physical_context"]["locations"]}
+                    selected = selections["assignments"]
+                    if (any(not isinstance(key, str) or (provider_id, key) not in new_mappings
+                            or not isinstance(value, str) or (value and value not in locations)
+                            for key, value in selected.items())
+                            or any(broker["id"] == provider_id for broker in previous["mqtt"]["brokers"])):
+                        raise ApplicationError("invalid_location", "Select a configured location for each mapping.")
+                    spatial = dict(updated["physical_context"])
+                    spatial["source_locations"] = [item for item in spatial["source_locations"]
+                        if (item["provider_id"], item["source_key"]) not in {(provider_id, key) for key in selected}]
+                    spatial["source_locations"].extend({"provider_id": provider_id, "source_key": key, "location_id": value}
+                        for key, value in selected.items() if value)
+                    updated["physical_context"] = spatial
+                candidate = RuntimeConfig.from_dict(updated, base_dir=self._lifecycle.path.parent)
                 self._lifecycle.config_repository.save(candidate)
                 result = self._runtime.apply_esphome(candidate)
                 if not result.get("ok"):
@@ -564,7 +650,11 @@ class PhosApplicationService:
         else: raise ApplicationError("invalid_mapping", "ESPHome mapping action is invalid.")
         key = (request["provider_id"], request["mapping_id"])
         try:
-            result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+            update = {"esphome": document["esphome"], "revision": request["revision"]}
+            if action == "create" and "location_id" in request:
+                update["mapping_locations"] = {"provider_id": request["provider_id"],
+                                               "assignments": {request["mapping_id"]: request["location_id"]}}
+            result = self.configure_esphome(update)
             self._esphome_pending_authorization.discard(key)
             return result
         except ApplicationError:
@@ -577,7 +667,9 @@ class PhosApplicationService:
             raise
 
     def esphome_mapping_batch(self, request):
-        if not isinstance(request, dict) or set(request) != {"provider_id", "revision", "mappings"} or not isinstance(request["mappings"], list):
+        if (not isinstance(request, dict) or set(request) not in
+                ({"provider_id", "revision", "mappings"}, {"provider_id", "revision", "mappings", "mapping_locations"})
+                or not isinstance(request["mappings"], list)):
             raise ApplicationError("invalid_request", "ESPHome mapping batch is invalid.")
         document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
         if document is None: raise ApplicationError("service_unavailable", "ESPHome administration requires lifecycle service.", status=503)
@@ -593,7 +685,11 @@ class PhosApplicationService:
             item = dict(item, enabled=False)
             if item["id"] in existing: existing[item["id"]].clear(); existing[item["id"]].update(item)
             else: device["mappings"].append(item)
-        result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
+        update = {"esphome": document["esphome"], "revision": request["revision"]}
+        if "mapping_locations" in request:
+            update["mapping_locations"] = {"provider_id": request["provider_id"],
+                "assignments": request["mapping_locations"]}
+        result = self.configure_esphome(update)
         return {"updated": len(request["mappings"]), **result}
 
     def esphome_device_action(self, request):
@@ -617,8 +713,7 @@ class PhosApplicationService:
                 document["esphome"]["enabled"] = True
         elif action == "edit":
             edit = request.get("device")
-            if not isinstance(edit, dict) or set(edit) not in ({"display_name", "host", "port"},
-                                                                 {"display_name", "host", "port", "zone"}):
+            if not isinstance(edit, dict) or set(edit) != {"display_name", "host", "port"}:
                 raise ApplicationError("invalid_request", "ESPHome device edit is invalid.")
             endpoint_changed = (device["host"], device["port"]) != (edit["host"], edit["port"])
             device.update(edit)
@@ -628,6 +723,44 @@ class PhosApplicationService:
         result = self.configure_esphome({"esphome": document["esphome"], "revision": request["revision"]})
         return {"provider_id": request["provider_id"], "action": action,
                 "authorization_invalidated": action == "edit" and endpoint_changed, **result}
+
+    def esphome_device_location_action(self, request):
+        """Assign all current device mappings in one revision-checked YAML save."""
+        if (self._lifecycle is None or not isinstance(request, dict)
+                or set(request) != {"provider_id", "location_id", "revision"}):
+            raise ApplicationError("invalid_request", "ESPHome location request is invalid.")
+        import hashlib, json
+        with self._lifecycle._lock:
+            document = self._lifecycle.config_repository.load().to_dict()
+            revision = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+            if request["revision"] != revision:
+                raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+            device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
+            if device is None:
+                raise ApplicationError("provider_not_found", "ESPHome device is not configured.", status=404)
+            if any(broker["id"] == device["id"] for broker in document["mqtt"]["brokers"]):
+                raise ApplicationError("ambiguous_provider", "ESPHome device ID conflicts with an MQTT broker ID.")
+            mapping_ids = {item["id"] for item in device["mappings"]}
+            if not mapping_ids:
+                raise ApplicationError("no_mappings", "Configure measurements before assigning a location.")
+            location_id = request["location_id"]
+            if not isinstance(location_id, str) or (location_id and location_id not in
+                    {item["id"] for item in document["physical_context"]["locations"]}):
+                raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+            assignments = document["physical_context"]["source_locations"]
+            assignments[:] = [item for item in assignments if not
+                (item["provider_id"] == device["id"] and item["source_key"] in mapping_ids)]
+            if location_id:
+                assignments.extend({"provider_id": device["id"], "source_key": mapping_id,
+                                    "location_id": location_id} for mapping_id in sorted(mapping_ids))
+            try:
+                candidate = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
+                self._lifecycle.config_repository.save(candidate)
+            except ConfigurationError as error:
+                raise ApplicationError("invalid_configuration", "Physical Context configuration is invalid.") from error
+            except OSError as error:
+                raise ApplicationError("persistence_failed", "Location assignment could not be saved.", status=503) from error
+            return {"saved": True, "updated": len(mapping_ids)}
 
     def esphome_credentials(self):
         document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else {"esphome": {"devices": []}}
@@ -724,8 +857,6 @@ class PhosApplicationService:
         document = self._lifecycle.config_repository.load().to_dict() if self._lifecycle else None
         device = request.get("device")
         key = request.get("encryption_key")
-        if isinstance(device, dict) and isinstance(device.get("zone"), str):
-            device = {**device, "zone": device["zone"].strip() or None}
         if device is None and isinstance(request.get("provider_id"), str) and document is not None:
             device = next((item for item in document["esphome"]["devices"] if item["id"] == request["provider_id"]), None)
             if device is not None:
@@ -884,8 +1015,33 @@ class PhosApplicationService:
             raise ApplicationError("service_unavailable", "Configuration service is unavailable.", status=503)
         action, provider_id, candidate_id = (request.get(k) for k in ("action", "provider_id", "candidate_id"))
         revision = request.get("revision")
-        if action not in {"edit", "approve", "reject", "revoke", "delete"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
+        if action not in {"edit", "approve", "reject", "revoke", "delete", "location"} or not all(isinstance(v, str) for v in (provider_id, candidate_id, revision)):
             raise ApplicationError("invalid_request", "Invalid discovery request.")
+        if action == "location":
+            import hashlib, json
+            with self._mqtt_review_lock:
+                document = self._lifecycle.config_repository.load().to_dict()
+                current = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+                if request.get("config_revision") != current:
+                    raise ApplicationError("stale_configuration", "Configuration changed. Reload before saving.", status=409)
+                broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
+                approval = next((a for a in broker.get("discovery_approvals", []) if a["candidate_id"] == candidate_id), None) if broker else None
+                if approval is None or approval.get("invalidated") or approval["revision"] != revision:
+                    raise ApplicationError("stale_review", "Source approval changed. Reload before saving.", status=409)
+                location_id = request.get("location_id")
+                if not isinstance(location_id, str) or (location_id and location_id not in
+                        {item["id"] for item in document["physical_context"]["locations"]}):
+                    raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                source_key = approval["mapping"]["id"]
+                assignments = document["physical_context"]["source_locations"]
+                assignments[:] = [item for item in assignments if (item["provider_id"], item["source_key"]) != (provider_id, source_key)]
+                if location_id:
+                    assignments.append({"provider_id": provider_id, "source_key": source_key, "location_id": location_id})
+                try:
+                    self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
+                except (ConfigurationError, OSError) as error:
+                    raise ApplicationError("persistence_failed", "Location assignment could not be saved.", status=503) from error
+            return {"status": "location_saved", "activation": "unchanged"}
         if action == "revoke":
             with self._mqtt_review_lock:
                 document = self._lifecycle.config_repository.load().to_dict()
@@ -922,7 +1078,18 @@ class PhosApplicationService:
                     provider.reject_discovery_candidate(candidate_id, revision)
                     return {"status": "rejected"}
                 if action == "delete":
-                    provider.delete_discovery_candidate(candidate_id, revision)
+                    def clear_location():
+                        document = self._lifecycle.config_repository.load().to_dict()
+                        assignments = document["physical_context"]["source_locations"]
+                        retained = [item for item in assignments if (item["provider_id"], item["source_key"]) !=
+                                    (provider_id, "discovery-" + candidate_id)]
+                        if len(retained) != len(assignments):
+                            document["physical_context"]["source_locations"] = retained
+                            try:
+                                self._lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent))
+                            except (ConfigurationError, OSError) as error:
+                                raise ApplicationError("persistence_failed", "Discovery location could not be cleared.", status=503) from error
+                    provider.delete_discovery_candidate(candidate_id, revision, before_delete=clear_location)
                     return {"status": "deleted", "activation": "inactive"}
                 if action == "edit":
                     edit = request.get("edit")
@@ -936,6 +1103,11 @@ class PhosApplicationService:
 
                 def persist(candidate, edit):
                     document = self._lifecycle.config_repository.load().to_dict()
+                    if request.get("config_revision"):
+                        import hashlib, json
+                        current = hashlib.sha256(json.dumps(document, sort_keys=True).encode()).hexdigest()
+                        if request["config_revision"] != current:
+                            raise ApplicationError("stale_configuration", "Configuration changed. Reload before reviewing.", status=409)
                     broker = next((b for b in document["mqtt"]["brokers"] if b["id"] == provider_id), None)
                     if broker is None:
                         raise ApplicationError("provider_not_found", "MQTT provider is not configured.", status=404)
@@ -956,12 +1128,25 @@ class PhosApplicationService:
                         for existing in broker["sources"]:
                             if existing.get("id") == mapping.get("id") or (existing.get("topic"), existing.get("quantity"), existing.get("field")) == (mapping.get("topic"), mapping.get("quantity"), mapping.get("field")):
                                 raise ApplicationError("mapping_conflict", "A manual mapping already uses this source.", status=409)
-                        if previous == approval:
+                        selected_location = request.get("location_id")
+                        if selected_location is not None and (not isinstance(selected_location, str) or
+                                (selected_location and selected_location not in
+                                 {item["id"] for item in document["physical_context"]["locations"]})):
+                            raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
+                        old_location = next((item["location_id"] for item in document["physical_context"]["source_locations"]
+                                             if (item["provider_id"], item["source_key"]) == (provider_id, mapping["id"])), "")
+                        if previous == approval and (selected_location is None or selected_location == old_location):
                             state = provider.discovery_runtime_status(candidate_id)
                             return {"status": "approved", "activation": "active" if state == "active" else "pending",
                                     "_approval": approval}
                         approvals[:] = [a for a in approvals if a["candidate_id"] != candidate_id]
                         approvals.append(approval)
+                        if selected_location is not None:
+                            assignments = document["physical_context"]["source_locations"]
+                            assignments[:] = [item for item in assignments if (item["provider_id"], item["source_key"]) != (provider_id, mapping["id"])]
+                            if selected_location:
+                                assignments.append({"provider_id": provider_id, "source_key": mapping["id"],
+                                                    "location_id": selected_location})
                     try:
                         config = RuntimeConfig.from_dict(document, base_dir=self._lifecycle.path.parent)
                         self._lifecycle.config_repository.save(config)
@@ -1006,6 +1191,10 @@ class PhosApplicationService:
         self._admin_recovery = RecoveryState(clock=clock)
         self._physical_context = SemanticPhysicalContextService()
         self._external_observations = ExternalPhysicalObservationService(clock=clock)
+        self._native_spatial_observations = ExternalPhysicalObservationService(clock=clock)
+        self._spatial_marks: dict[tuple[str, str], tuple[str, str | None, int | None, int | None, int,
+                                                        tuple[int, int] | None]] = {}
+        self._spatial_config_cache = None
         self._esphome_pending_authorization: set[tuple[str, str]] = set()
         self._semantic_events = SemanticEventPublisher()
         history = getattr(runtime, "_temporal_history", None)
@@ -1306,25 +1495,200 @@ class PhosApplicationService:
 
     def get_physical_context(self) -> dict:
         """Compact perception context; distinct from operational status/capabilities."""
-        external = self._external_observations.document(self._external_source_state_reader())
+        from robot.services.request_timing import stage
+        revision_before = self._spatial_config_revision()
+        with stage("configuration_load"):
+            config = self._physical_context_config()
+        esphome = config.to_dict()["esphome"] if config is not None else {"devices": (), "enabled": False}
+        with stage("external_source_projection"):
+            external = self._external_observations.document(self._external_source_state_reader(
+                esphome.get("devices", ()), esphome_enabled=esphome.get("enabled", False)), include_identity=True)
+        registry = self._physical_source_registry(config)
+        spatial_revision = self._spatial_config_revision()
+        with stage("sensor_snapshot"):
+            sensors = self.sensors()
+        sources = []
+        visible_locations = {}
+        resolved_selectors = set()
+        for item in external:
+            resolved = registry.resolve(item["provider"]["id"], item["source_id"])
+            if resolved is None:
+                continue
+            item["source"] = {"provider_id": resolved["provider_id"], "source_key": resolved["source_key"]}
+            resolved_selectors.add((resolved["provider_id"], resolved["source_key"]))
+            item["location"] = resolved["location"]
+            if resolved["location"] is not None:
+                visible_locations[resolved["location"]["id"]] = resolved["location"]
+            sources.append({"provider": dict(item["provider"]), "source_key": resolved["source_key"],
+                            "location": resolved["location"], "quantity": item["quantity"],
+                            "status": item["status"], "available": item["available"],
+                            "authorization": item["authorization"]})
+        with stage("native_source_projection"):
+            native_evidence = self._native_spatial_observations.document(
+                lambda observation: self._native_spatial_source_state(observation, config, sensors), include_identity=True)
+        for item in native_evidence:
+            resolved = registry.resolve(item["provider"]["id"], item["source_id"])
+            item["location"] = resolved["location"] if resolved else None
+            item["source"] = ({"provider_id": resolved["provider_id"], "source_key": resolved["source_key"]}
+                              if resolved else None)
+        native_provider_id = getattr(self._runtime, "_native_provider_id", None)
+        for (provider_id, source_key), location_id in registry.assignments.items():
+            if provider_id != native_provider_id or (provider_id, source_key) in resolved_selectors:
+                continue
+            location = dict(registry.locations[location_id])
+            visible_locations[location_id] = location
+            sources.append({"provider": {"id": provider_id, "type": "native"}, "source_key": source_key,
+                            "location": location, "quantity": None, "status": "unknown",
+                            "available": False, "authorization": "authorized"})
         logger.debug("PHOS MCP physical context external_observations=%d", len(external))
-        return self._physical_context.build(robot=self.robot_state(), sensors=self.sensors(),
+        # If configuration changed during composition, do not emit a derived
+        # result from a mixed authorization/location snapshot.
+        with stage("evidence_fencing"):
+            assessment_evidence = ([item for item in (*external, *native_evidence)
+                                    if self._spatial_evidence_valid(item, config)]
+                                   if (self._lifecycle is None or
+                                       revision_before is not None and
+                                       revision_before == spatial_revision == self._spatial_config_revision()) else [])
+        with stage("assessment_calculation"):
+            assessments = build_current_assessments(assessment_evidence, list(visible_locations.values()))
+        for item in (*external, *native_evidence):
+            item.pop("_observation_id", None)
+        return self._physical_context.build(robot=self.robot_state(), sensors=sensors,
                                             presence=self.presence(), attention=self.attention(),
                                             observed_expression=self.observed_expression(),
-                                            external_observations=external).document()
+                                            external_observations=external,
+                                            locations=tuple(visible_locations.values()),
+                                            physical_sources=sources, assessments=assessments).document()
+
+    def _spatial_config_revision(self) -> tuple[int, int] | None:
+        """Detect an in-flight atomic YAML replacement during one request."""
+        if self._lifecycle is None:
+            return None
+        try:
+            stat = self._lifecycle.config_repository.active_path.stat()
+            return stat.st_ino, stat.st_mtime_ns
+        except (AttributeError, OSError):
+            return None
+
+    def _spatial_config_for_event(self):
+        revision = self._spatial_config_revision()
+        if self._lifecycle is None:
+            return getattr(self._runtime, "_config", None)
+        if self._spatial_config_cache is not None and self._spatial_config_cache[0] == revision:
+            return self._spatial_config_cache[1]
+        config = self._physical_context_config()
+        self._spatial_config_cache = (revision, config)
+        return config
+
+    def _spatial_evidence_valid(self, item: dict, config) -> bool:
+        source = item.get("source")
+        if not source or item.get("location") is None:
+            return False
+        revision = (config.spatial_assignment_revision(source["provider_id"], source["source_key"])
+                    if config is not None else None)
+        key = (item["provider"]["id"], item["source_id"])
+        with self._lock:
+            mark = self._spatial_marks.get(key)
+        provider = self._spatial_provider(key[0])
+        return bool(mark and mark[0] == item.get("_observation_id") and
+                    mark[1] == item["location"]["id"] and mark[2] == revision and
+                    (revision != 0 or mark[5] == self._spatial_config_revision()) and
+                    provider is not None and mark[3] == id(provider) and
+                    (getattr(provider, "_generation", mark[4]) == mark[4] or key[0] == getattr(self._runtime, "_native_provider_id", None)))
+
+    def _spatial_provider(self, provider_id):
+        if provider_id == getattr(self._runtime, "_native_provider_id", None):
+            return getattr(self._runtime, "_controller", None)
+        return next((provider for provider in (*getattr(self._runtime, "_mqtt_providers", ()),
+                                               *getattr(self._runtime, "_esphome_providers", ()),
+                                               *getattr(self._runtime, "_simulation_providers", ()))
+                     if provider.provider_id == provider_id), None)
+
+    def _native_spatial_source_state(self, observation, config, sensors):
+        from robot.hardware.native_provider import NATIVE_MEASUREMENTS
+        if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
+            return None
+        try:
+            controller = self._runtime.controller_status()
+        except (AttributeError, TypeError):
+            return None
+        if controller.get("state") != "connected" or controller.get("session_generation") != observation.generation:
+            return None
+        source_key = observation.source_id.removeprefix(observation.provider_id + "/")
+        definition = NATIVE_MEASUREMENTS.get(source_key)
+        if definition is None or observation.values.get("quantity") != definition[0]:
+            return None
+        quantity = definition[0]
+        if source_key in {"temperature", "pressure", "humidity"}:
+            if getattr(config, "environmental_provider", None) != "controller":
+                return None
+            state = sensors.get("environmental", {})
+            stale_after = getattr(config, "environmental_stale_after_seconds", None)
+            available = state.get("available") and (state.get("measurements") or {}).get(quantity) is not None
+        else:
+            state = sensors.get("aht21" if source_key == "aht21_temperature" else "ens160", {})
+            stale_after = getattr(config, "ens160_stale_after_seconds", None)
+            usable = state.get("measurement_usable") or {}
+            field = "temperature_c" if source_key == "aht21_temperature" else quantity
+            available = state.get("available") and usable.get(field, False)
+        return {"authorized": True, "provider_type": "native", "availability": "online" if available else "offline",
+                "stale_after_seconds": stale_after}
+
+    def _physical_context_config(self):
+        try:
+            return (self._lifecycle.config_repository.load() if self._lifecycle is not None
+                    else getattr(self._runtime, "_config", None))
+        except Exception:
+            return None
+
+    def _physical_source_registry(self, config=None):
+        from robot.services.physical_source_registry import PhysicalSourceRegistry
+        try:
+            return PhysicalSourceRegistry.from_settings(
+                getattr(config, "physical_context_locations", ()),
+                getattr(config, "physical_context_source_locations", ()))
+        except Exception:
+            # Invalid/persistently unreadable configuration must not disclose
+            # metadata through the authorized context projection.
+            return PhysicalSourceRegistry.from_settings()
 
     def _on_physical_observation(self, event: Event) -> None:
         observation = event.data.get("observation")
         if not isinstance(observation, PhysicalObservation):
             return
+        if observation.kind.value == "measurement":
+            config = self._spatial_config_for_event()
+            location = self._physical_source_registry(config).resolve(observation.provider_id, observation.source_id)
+            key = (observation.provider_id, observation.source_id)
+            provider = self._spatial_provider(observation.provider_id)
+            revision = (config.spatial_assignment_revision(location["provider_id"], location["source_key"])
+                        if config is not None and location is not None else None)
+            not_before_ns = (config.spatial_assignment_not_before_ns(location["provider_id"], location["source_key"])
+                             if config is not None and location is not None else None)
+            if not_before_ns:
+                try:
+                    received_ns = int(datetime.fromisoformat(observation.timestamp.replace("Z", "+00:00")).timestamp() * 1_000_000_000)
+                except (TypeError, ValueError, OverflowError):
+                    received_ns = -1
+                if received_ns < not_before_ns:
+                    revision = None
+            with self._lock:
+                self._spatial_marks[key] = (observation.observation_id,
+                                            location["location"]["id"] if location and location["location"] else None,
+                                            revision, id(provider) if provider is not None else None,
+                                            observation.generation, self._spatial_config_revision())
+                if len(self._spatial_marks) > 512:
+                    self._spatial_marks.pop(next(iter(self._spatial_marks)))
+            if observation.provider_id == getattr(self._runtime, "_native_provider_id", None):
+                self._native_spatial_observations.accept(observation, clock_trust=event.data.get("clock_trust"))
         # Native snapshots remain their established context fields.
         if observation.provider_id != getattr(self._runtime, "_native_provider_id", None):
             logger.debug("PHOS external observation event provider=%s source=%s status=%s",
                          observation.provider_id, observation.source_id, observation.status.value)
-            self._external_observations.accept(observation)
+            self._external_observations.accept(observation, clock_trust=event.data.get("clock_trust"))
 
     def _external_source_state_reader(self, esphome_devices=None, *, esphome_enabled=None):
-        """Snapshot persisted ESPHome authorization and zones once per read."""
+        """Snapshot persisted ESPHome authorization once per read."""
         persisted_fence_available = self._lifecycle is not None
         if esphome_devices is None:
             try:
@@ -1360,7 +1724,7 @@ class PhosApplicationService:
                 if provider.provider_id == observation.provider_id:
                     state = provider.external_observation_state(observation.source_id)
                     if state is not None and device is not None:
-                        state = {**state, "zone": device.get("zone"), "device_name": device.get("display_name")}
+                        state = {**state, "device_name": device.get("display_name")}
                     return state
             return None
 

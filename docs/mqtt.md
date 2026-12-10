@@ -120,8 +120,9 @@ integration](https://www.zigbee2mqtt.io/guide/usage/integrations/home_assistant.
 documentation for their respective formats.
 
 Each live source observation goes through the existing physical provider
-validation and Core event bus. Its provider, source, optional device/entity and
-zone identities remain distinct. Accepted, authorized MQTT measurements are
+validation and Core event bus. Provider, source and optional device/entity
+identities remain distinct. Canonical Location is resolved from the stable
+source selector. Accepted, authorized MQTT measurements are
 exposed as `external_observations` by `phos_get_physical_context` and as a
 separate source list in physical assessment. They do **not** overwrite native
 environment, air-quality, or motion fields; they do not enter native temporal
@@ -133,6 +134,20 @@ subscription is not proof that a measurement has passed validation. See
 [MCP physical context](mcp.md#physical-context-intelligence-v01-agent-composition-contract).
 Provider `capabilities` describe configured mapping quantities, not proof that
 the broker, a device or sensor is currently available.
+
+### MQTT Location migration
+
+MQTT source `zone` is no longer accepted in canonical YAML, including `zone: null`.
+Before upgrading an existing installation, back up `config/phos.yaml` and inspect
+every manual source and `discovery_approvals[].mapping` with a `zone` key. For each
+nonempty value, create or identify one explicit entry in
+`physical_context.locations`. Add a `physical_context.source_locations` entry
+using the broker `id` as `provider_id`, the manual source or approved mapping
+`id` as `source_key`, and the reviewed canonical location `id` as `location_id`.
+Resolve ambiguous names manually; PHOS does not infer a match. Remove every
+legacy `zone` key, including null values, then validate and load the YAML.
+The shared MCP observation shape retains `zone: null` for compatibility; the
+canonical `location` field is authoritative.
 
 ### External-observation lifecycle
 
@@ -218,7 +233,6 @@ mqtt:
           unit: c
           expected_interval_seconds: 30
           stale_after_seconds: 120
-          zone: room
         - id: humidity
           topic: room/environment
           quantity: humidity_percent
@@ -262,7 +276,7 @@ keys. JSON booleans map via lowercase `true`/`false`. The supported scalar and
 enumerated quantities are listed in the
 [observation model](architecture/physical-observation-model.md); MQTT vector
 payloads are not supported. Optional source fields are `device_id`, `entity_id`,
-`zone`, `timestamp_field`, `clock_domain`, `upstream_id_field`, and availability
+`timestamp_field`, `clock_domain`, `upstream_id_field`, and availability
 settings. Expected interval is validation/documentation, not a polling schedule.
 When an optional timestamp or upstream-ID JSON field is absent, the observation
 remains valid with that metadata unknown. If present, each must be a string.
@@ -339,6 +353,15 @@ QoS, initial/maximum reconnect delays, trusted clock domains and maximum skew.
 Discovery prefix follows the canonical topic validation rules. Manual mappings
 and discovery approvals are preserved when editing a broker; removing a broker
 removes its configuration and associated mappings/approvals.
+
+Each broker's Manual sources section can create, edit, or remove a source with
+a readable sensor name, payload mapping, freshness policy, and canonical Location.
+New sources receive a stable generated source ID. Source and Location are saved
+in one revision-checked YAML update; removing a source or broker removes its
+matching assignment. Changing Location alone does not reconnect the broker.
+Discovery review offers Location when approving a mapping and a separate Save
+Location action for approved mappings. Revocation keeps the assignment while
+withholding observations; permanent candidate deletion clears it.
 
 Optional username and password inputs are write-only. Blank inputs retain the
 selected references. Supplying a replacement creates a fresh encrypted secret

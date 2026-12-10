@@ -161,6 +161,128 @@ def authorize(app):
     return client
 
 
+def test_physical_context_settings_navigation_and_editor(setup):
+    app, _path, _now = setup
+    client = authorize(app)
+    page = client.get('/configuration/physical_context')
+    assert page.status_code == 200
+    html = page.get_data(as_text=True)
+    assert 'Physical Context' in html
+    assert 'No locations configured.' in html and 'Unassigned' in html
+    assert '<table class="physical-context-table"' not in html
+    assert 'data-select-all' in html and 'data-deselect-all' in html
+    assert 'physical_context.locations' not in html and 'physical_context.source_locations' not in html
+    assert html.count('href="/configuration/physical_context"') == 1
+    assert html.index('<summary><i>◫</i>Sensors</summary>') < html.index('href="/configuration/physical_context"') < html.index('<summary><i>⌁</i>Network</summary>')
+
+
+def test_physical_context_location_and_native_assignment_forms(setup):
+    app, path, _now = setup
+    client = authorize(app)
+    route = '/configuration/physical_context'
+    def save(action, **fields):
+        document = app.extensions['phos_config'].read()
+        return post(client, route, {'revision': app.extensions['phos_config'].revision(document), 'action': action, **fields})
+    assert save('add', name='Study').status_code == 302
+    assert save('add', name='study').status_code == 400
+    assert save('add', name='Study!').status_code == 302
+    assert [item['id'] for item in RuntimeConfig.from_file(path).to_dict()['physical_context']['locations']] == ['study', 'study-2']
+    invalid = save('rename', location_id='study', name='Study!')
+    assert invalid.status_code == 400
+    assert '<span data-location-display hidden>Study</span><form id="physical-context-rename-study" method="post" data-location-rename >' in invalid.get_data(as_text=True)
+    assert 'name="name" value="Study!" required' in invalid.get_data(as_text=True)
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['locations'][0] == {'id': 'study', 'name': 'Study'}
+    assert save('rename', location_id='study', name='Workspace').status_code == 302
+    assert save('assign', sources=['native-controller/temperature'], location_id='study').status_code == 302
+    assigned_page = client.get(route).get_data(as_text=True)
+    assert '<th scope="col">Location</th><th scope="col">Actions</th>' in assigned_page
+    assert '<tr data-location-row><th scope="row"><span data-location-display >Workspace</span><form' in assigned_page
+    assert 'id="physical-context-rename-study" method="post" data-location-rename hidden' in assigned_page
+    assert 'name="location_id" value="study"' in assigned_page
+    assert 'id="physical-context-name-study" name="name" value="Workspace"' in assigned_page
+    assert 'form="physical-context-rename-study" class="physical-context-icon-button physical-context-save"' in assigned_page
+    assert 'data-location-edit-actions hidden' in assigned_page
+    assert 'data-location-cancel' in assigned_page and 'type="button" class="physical-context-icon-button physical-context-cancel"' in assigned_page
+    assert 'title="Remove source assignments before deleting this location."' in assigned_page
+    assert re.search(r'aria-label="Delete Workspace\. Remove source assignments before deleting this location\."[^>]*disabled', assigned_page)
+    assert '<strong>Temperature</strong><small><span class="physical-context-provider-badge' in assigned_page
+    assert 'physical-context-provider-badge--usb">USB</span><span>PHOS Controller</span>' in assigned_page
+    assert 'native-controller / temperature' not in assigned_page
+    assert 'Remove source assignments before deleting.</small>' not in assigned_page
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['locations'][0]['id'] == 'study'
+    assert save('assign', sources=['native-controller/nonexistent'], location_id='study').status_code == 400
+    assert save('assign', sources=['native-controller/temperature'], location_id='unknown').status_code == 400
+    assert client.post(route, data={'action': 'delete', 'location_id': 'study'}).status_code == 400
+    assert save('delete', location_id='study').status_code == 400
+    assert save('delete', location_id='study', confirm='yes').status_code == 400
+    assert save('add', name='Living Room').status_code == 302
+    assert save('assign', sources=['native-controller/humidity'], location_id='study').status_code == 302
+    assert save('assign', sources=['native-controller/temperature'], location_id='living-room').status_code == 302
+    assert {item['source_key']: item['location_id'] for item in RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations']} == {
+        'humidity': 'study', 'temperature': 'living-room'}
+    assert save('assign', sources=['native-controller/temperature'], location_id='').status_code == 302
+    assert save('assign', sources=['native-controller/humidity'], location_id='').status_code == 302
+    stale = app.extensions['phos_config'].revision(app.extensions['phos_config'].read())
+    assert save('add', name='Another Room').status_code == 302
+    conflict = post(client, route, {'revision': stale, 'action': 'assign', 'location_id': 'living-room',
+                                    'sources': ['native-controller/temperature']})
+    assert conflict.status_code == 400
+    assert 'Configuration changed' in conflict.get_data(as_text=True)
+    assert 'value="native-controller/temperature" checked' in conflict.get_data(as_text=True)
+    rename_conflict = post(client, route, {'revision': stale, 'action': 'rename', 'location_id': 'study', 'name': 'Study Again'})
+    assert rename_conflict.status_code == 400
+    assert 'Configuration changed' in rename_conflict.get_data(as_text=True)
+    assert 'name="name" value="Study Again" required' in rename_conflict.get_data(as_text=True)
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['locations'][0] == {'id': 'study', 'name': 'Workspace'}
+    assert save('delete', location_id='study', confirm='yes').status_code == 302
+    saved = RuntimeConfig.from_file(path).to_dict()['physical_context']
+    assert saved == {'locations': [{'id': 'study-2', 'name': 'Study!'}, {'id': 'living-room', 'name': 'Living Room'}, {'id': 'another-room', 'name': 'Another Room'}], 'source_locations': []}
+    page = client.get(route).get_data(as_text=True)
+    assert 'Living Room' in page and '<table class="physical-context-table"' in page
+    assert 'ID: study-2' not in page
+    assert 'data-confirm-delete="Living Room"' in page and 'onsubmit=' not in page
+
+
+def test_physical_context_assigns_mqtt_and_esphome_without_authorizing_them(setup):
+    from tests.test_mqtt_provider import broker, source
+    from tests.test_esphome_provider import device, numeric_mapping
+    app, path, _now = setup
+    document = app.extensions['phos_config'].read()
+    document['mqtt']['brokers'] = [broker(sources=[source(id='room-temp')])]
+    document['esphome']['devices'] = [device(mappings=[numeric_mapping(id='office-temp', enabled=False)])]
+    app.extensions['phos_config'].repository.save(RuntimeConfig.from_dict(document, base_dir=path.parent))
+    client = authorize(app)
+    route = '/configuration/physical_context'
+    def save(action, **fields):
+        current = app.extensions['phos_config'].read()
+        return post(client, route, {'revision': app.extensions['phos_config'].revision(current), 'action': action, **fields})
+    assert save('add', name='Office').status_code == 302
+    page = client.get(route).get_data(as_text=True)
+    assert 'physical-context-provider-badge--mqtt">MQTT</span><span>mqtt-room</span>' in page
+    assert 'physical-context-provider-badge--esphome">ESPHome</span><span>Room ESPHome</span>' in page
+    assert save('assign', sources=['mqtt-room/room-temp', 'esphome-room/office-temp'], location_id='office').status_code == 302
+    saved = RuntimeConfig.from_file(path).to_dict()
+    assert {(item['provider_id'], item['source_key']) for item in saved['physical_context']['source_locations']} == {
+        ('mqtt-room', 'room-temp'), ('esphome-room', 'office-temp')}
+    assert saved['esphome']['devices'][0]['mappings'][0]['enabled'] is False
+    assert saved['mqtt']['brokers'][0]['sources'] == document['mqtt']['brokers'][0]['sources']
+
+
+def test_physical_context_rename_preserves_id_and_assignment(setup):
+    app, path, _now = setup
+    client = authorize(app)
+    route = '/configuration/physical_context'
+    def save(action, **fields):
+        current = app.extensions['phos_config'].read()
+        return post(client, route, {'revision': app.extensions['phos_config'].revision(current), 'action': action, **fields})
+    assert save('add', name='Study').status_code == 302
+    assert save('assign', sources=['native-controller/temperature'], location_id='study').status_code == 302
+    assert save('rename', location_id='study', name='Workspace').status_code == 302
+    saved = RuntimeConfig.from_file(path).to_dict()['physical_context']
+    assert saved['locations'] == [{'id': 'study', 'name': 'Workspace'}]
+    assert saved['source_locations'] == [{'provider_id': 'native-controller', 'source_key': 'temperature', 'location_id': 'study'}]
+
+
 def _agent_admin(tmp_path):
     document = load_document()
     # Isolated Web fixtures intentionally use the built-in catalog only.

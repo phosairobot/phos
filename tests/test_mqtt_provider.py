@@ -293,13 +293,13 @@ def test_connection_lifecycle_retained_availability_and_reconnect():
     asyncio.run(exercise())
 
 
-def test_multiple_sources_zones_boolean_payload_and_stale_state():
+def test_multiple_sources_boolean_payload_and_stale_state():
     async def exercise():
         core, seen, clients, now = RobotCore(), [], [], [10.0]
         settings = broker(
             sources=[
-                source(id="kitchen", zone="kitchen"),
-                source(id="unknown", topic="other", zone=None),
+                source(id="kitchen"),
+                source(id="unknown", topic="other"),
                 source(
                     id="contact",
                     topic="contact",
@@ -341,7 +341,7 @@ def test_multiple_sources_zones_boolean_payload_and_stale_state():
             "mqtt-room/contact",
         ]
         assert (
-            seen[0].zone == "kitchen"
+            seen[0].zone is None
             and seen[1].zone is None
             and seen[2].values["value"] == "open"
         )
@@ -754,6 +754,11 @@ def test_runtime_native_and_external_same_metric_stay_separate(monkeypatch):
             mqtt_brokers=(broker(),),
             startup_ready_sound_enabled=False,
         )
+        document = config.to_dict()
+        document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}]
+        document['physical_context']['source_locations'] = [
+            {'provider_id': 'mqtt-room', 'source_key': 'room', 'location_id': 'study'}]
+        config = RuntimeConfig.from_dict(document, base_dir=Path('config'))
         runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
         application = runtime._application_service
         events = []
@@ -773,6 +778,12 @@ def test_runtime_native_and_external_same_metric_stay_separate(monkeypatch):
                 application.get_physical_context()["environment"]["temperature_c"]
                 == original
             )
+            context = application.get_physical_context()
+            mqtt = next(item for item in context['external_observations'] if item['source_id'] == 'mqtt-room/room')
+            assert mqtt['location'] == {'id': 'study', 'name': 'Study'} and mqtt['zone'] is None
+            assert context['locations'] == [{'id': 'study', 'name': 'Study'}]
+            assert any(item['source_key'] == 'room' and item['location']['id'] == 'study'
+                       for item in context['physical_sources'])
             assert application.query_measurements("temperature_c")["samples"] == []
         finally:
             await runtime.stop()
@@ -826,7 +837,7 @@ def test_discovery_inactive_candidates_reconnect_and_removal():
     asyncio.run(exercise())
 
 
-def test_discovery_review_persistence_and_revision(tmp_path):
+def test_discovery_review_persistence_and_revision(tmp_path, monkeypatch):
     import copy
     from types import SimpleNamespace
     from robot.config import ConfigRepository
@@ -838,6 +849,9 @@ def test_discovery_review_persistence_and_revision(tmp_path):
     config = RuntimeConfig(
         mqtt_enabled=True, mqtt_brokers=(settings,), startup_ready_sound_enabled=False
     )
+    document = config.to_dict()
+    document['physical_context']['locations'] = [{'id': 'kitchen', 'name': 'Kitchen'}]
+    config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
     path = tmp_path / "phos.yaml"
     config.save(path)
     runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
@@ -856,14 +870,15 @@ def test_discovery_review_persistence_and_revision(tmp_path):
         "revision": candidate["revision"],
     }
     mapping = copy.deepcopy(candidate["mapping"])
-    mapping["zone"] = "kitchen"
+    mapping['stale_after_seconds'] = 90
+    legacy = {**mapping, "zone": "kitchen"}
     with pytest.raises(ApplicationError):
         service.mqtt_discovery_action(
             {
                 **base,
                 "action": "edit",
                 "edit": {
-                    "mapping": {**mapping, "unit": "wrong"},
+                    "mapping": legacy,
                     "display_name": "Kitchen",
                 },
             }
@@ -883,8 +898,12 @@ def test_discovery_review_persistence_and_revision(tmp_path):
             {**base, "action": "approve", "mapping": candidate["mapping"]}
         )
     assert stale.value.code == "stale_review"
+    with pytest.raises(ApplicationError, match='configured location'):
+        service.mqtt_discovery_action({**base, 'action': 'approve', 'mapping': mapping,
+                                       'location_id': 'missing'})
+    assert RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0].get('discovery_approvals', []) == []
     approved = service.mqtt_discovery_action(
-        {**base, "action": "approve", "mapping": mapping}
+        {**base, "action": "approve", "mapping": mapping, "location_id": "kitchen"}
     )
     assert approved == {"status": "approved", "activation": "pending"}
     assert (
@@ -896,6 +915,23 @@ def test_discovery_review_persistence_and_revision(tmp_path):
         saved["sources"] == [] and saved["discovery_approvals"][0]["mapping"] == mapping
     )
     assert not provider._sources
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == [
+        {'provider_id': settings['id'], 'source_key': mapping['id'], 'location_id': 'kitchen'}]
+    from robot.web.configuration import ConfigurationService
+    current_document = RuntimeConfig.from_file(path).to_dict()
+    change_location = {**base, 'action': 'location', 'location_id': '',
+                       'config_revision': ConfigurationService.revision(current_document)}
+    assert service.mqtt_discovery_action(change_location)['status'] == 'location_saved'
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == []
+    with pytest.raises(ApplicationError, match='Configuration changed'):
+        service.mqtt_discovery_action(change_location)
+    current_document = RuntimeConfig.from_file(path).to_dict()
+    with pytest.raises(ApplicationError, match='configured location'):
+        service.mqtt_discovery_action({**change_location,
+            'config_revision': ConfigurationService.revision(current_document), 'location_id': 'missing'})
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == []
+    assert service.mqtt_discovery_action({**change_location,
+        'config_revision': ConfigurationService.revision(current_document), 'location_id': 'kitchen'})['status'] == 'location_saved'
     restarted = build_runtime(
         config=RuntimeConfig.from_file(path), eye_display=MemoryEyeDisplay()
     )
@@ -925,6 +961,7 @@ def test_discovery_review_persistence_and_revision(tmp_path):
     assert not RuntimeConfig.from_file(path).to_dict()["mqtt"]["brokers"][0][
         "discovery_approvals"
     ]
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'][0]['location_id'] == 'kitchen'
     assert (
         service.mqtt_discovery_action(
             {**base, "revision": updated["revision"], "action": "reject"}
@@ -932,6 +969,21 @@ def test_discovery_review_persistence_and_revision(tmp_path):
         == "rejected"
     )
     assert service.mqtt_discovery_candidates()[0]["rejected"]
+    repository = service._lifecycle.config_repository
+    original_save = repository.save
+    monkeypatch.setattr(repository, 'save', lambda *_: (_ for _ in ()).throw(OSError('disk unavailable')))
+    with pytest.raises(ApplicationError, match='could not be cleared'):
+        service.mqtt_discovery_action({**base, 'revision': updated['revision'], 'action': 'delete'})
+    assert service.mqtt_discovery_candidates()[0]['rejected']
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'][0]['location_id'] == 'kitchen'
+    monkeypatch.setattr(repository, 'save', original_save)
+    assert service.mqtt_discovery_action({**base, 'revision': updated['revision'], 'action': 'delete'})['status'] == 'deleted'
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == []
+    provider._discovery_message(topic, json.dumps(payload).encode())
+    recreated = service.mqtt_discovery_candidates()[0]
+    service.mqtt_discovery_action({'provider_id': settings['id'], 'candidate_id': recreated['candidate_id'],
+        'revision': recreated['revision'], 'action': 'approve', 'mapping': recreated['mapping']})
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == []
 
 
 def test_discovery_approval_conflict_and_failed_write(tmp_path, monkeypatch):

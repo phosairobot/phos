@@ -724,19 +724,33 @@ from authorized external physical sources. Each item has `source_id`,
 `provider` (`id` and protocol-neutral `type`), optional `device_id`, `entity_id`,
 `display_name`, and `zone`, plus `quantity`, `value`, `unit`, `status`,
 `available`, `fresh`, `age_seconds`, `received_at`, optional `observed_at`,
-`source_time_reliable`, `provenance`, and `authorization`. ESPHome records also
+`source_time_reliable`, `clock_trust`, `provenance`, and `authorization`. ESPHome records also
 include `device_name`. MQTT topics, credentials, and raw packets are never
 returned. A stale or unavailable item has `value: null`; an unapproved,
 revoked, removed, or retired source is omitted. These are distinct external
 sources, not automatically equivalent devices or independent physical evidence;
-PHOS performs no fusion, averaging, room assignment, or distributed history.
+PHOS performs no fusion, averaging, automatic room inference, or distributed history.
+
+The `assessments` collection in `phos_get_physical_context` reports
+current environmental evidence grouped by visible canonical Location and up
+to 16 deterministic temperature comparisons between Locations. Each entry has
+a stable `type`, `rule_version`, `location`, `outcome`, `reason`, `evidence`, and
+`explanation`; comparisons also have `compared_with` and a calculated `result`.
+Only one eligible `temperature_c` source per Location permits a comparison.
+An empty or ineligible Location group has `outcome: insufficient_evidence` and
+`reason: no_eligible_observations`. Unassigned sources do not become located
+assessments. Evidence includes source identity, quantity, unit, value, PHOS
+receipt timestamp, age, optional source timestamp, source-time reliability,
+ingress clock-trust qualification, and provenance. The calculations do not
+claim sensor precision or synchronized acquisition. The separate
+`phos_get_physical_assessment` tool retains its native-history readiness role.
 
 For ESPHome, `device_name` is taken from the configured device's display name;
-`display_name` is the configured measurement mapping name. `zone` is the
-optional configured device zone, or `null` if absent. The
-authorized configuration is snapshotted once per physical-context read. Zone is
-descriptive metadata only and does not participate in source or authorization
-identity. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
+`display_name` is the configured measurement mapping name. `zone` remains in
+the shared observation shape for MQTT compatibility but is `null` for ESPHome.
+ESPHome location is supplied by the authorized `location` projection from
+`physical_context.source_locations`. The authorized configuration is snapshotted
+once per physical-context read. See the [ESPHome Native API guide](esphome-native-api.md) for setup,
 mapping, and credential handling.
 
 Illustrative MQTT-backed temperature item (the source ID and timestamps are
@@ -777,7 +791,9 @@ strings and an illustrative timestamp:
   "entity_id": "605",
   "display_name": "Room temperature",
   "device_name": "Example room sensor",
-  "zone": "salotto",
+  "zone": null,
+  "location": {"id": "study", "name": "Study"},
+  "source": {"provider_id": "esphome-example", "source_key": "room-temperature"},
   "quantity": "temperature_c",
   "value": 21.0,
   "unit": "c",

@@ -4,6 +4,7 @@ from dataclasses import asdict
 from datetime import datetime, timezone
 import inspect
 import json
+import logging
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -22,6 +23,7 @@ from robot.mcp.server import (
     McpToolError,
     _SnapshotToolRateLimiter,
     create_mcp_server,
+    _timed_http_app,
 )
 from robot.core.behavior_engine import BehaviorEngine
 from robot.core.agent_visual_state import AgentVisualStateLeaseManager
@@ -179,21 +181,83 @@ def test_physical_tool_discovery_and_calls_distinguish_current_and_temporal_ques
         denied.get_physical_assessment()
 
 
-def test_mcp_physical_context_preserves_configured_esphome_zone():
-    expected = {"device_name": "ESP32 Sala", "display_name": "Temperatura DHT11", "zone": "salotto",
+def test_mcp_physical_context_preserves_canonical_esphome_location():
+    expected = {"device_name": "ESP32 Sala", "display_name": "Temperatura DHT11", "zone": None,
+                "location": {"id": "study", "name": "Study"},
+                "source": {"provider_id": "esphome-sala", "source_key": "temperature"},
                 "quantity": "temperature_c", "value": 21.0, "unit": "c", "authorization": "authorized"}
 
-    class ZonedApplication(ApplicationSpy):
+    class LocatedApplication(ApplicationSpy):
         def get_physical_context(self):
             self._call("get_physical_context")
             return {"external_observations": [expected]}
 
-    adapter, _application = _adapter(ZonedApplication())
+    adapter, _application = _adapter(LocatedApplication())
     server = create_mcp_server(adapter._agent_service)
     result = asyncio.run(server.call_tool("phos_get_physical_context", {}))
 
     assert not result.is_error
     assert result.structured_content["external_observations"] == [expected]
+
+
+@pytest.mark.parametrize("enabled", [False, True])
+@pytest.mark.parametrize("json_response", [False, True])
+def test_mcp_timing_correlates_http_and_handler_without_changing_results(enabled, json_response, caplog):
+    from mcp.client import ClientSession
+    from mcp.client.streamable_http import httpx2 as httpx, streamable_http_client
+
+    class SensitiveApplication(ApplicationSpy):
+        def get_physical_context(self):
+            return {**super().get_physical_context(), "sentinel": "MCP_TIMING_SENSOR_SENTINEL"}
+
+    class ActivityTracker:
+        def record(self, _identity):
+            return True
+
+    adapter, _ = _adapter(SensitiveApplication())
+    server = create_mcp_server(adapter._agent_service, timing_enabled=enabled,
+                               activity_tracker=ActivityTracker())
+    app = server.streamable_http_app(host="127.0.0.1", streamable_http_path="/mcp",
+                                     json_response=json_response)
+    if enabled:
+        app = _timed_http_app(app, "/mcp")
+
+    async def exercise():
+        async with server.session_manager.run():
+            async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app),
+                                         base_url="http://127.0.0.1:8001") as http:
+                async with streamable_http_client("http://127.0.0.1:8001/mcp", http_client=http) as streams:
+                    async with ClientSession(*streams) as session:
+                        await session.initialize()
+                        presence = await session.call_tool("phos_get_presence", {})
+                        context = await session.call_tool("phos_get_physical_context", {})
+                        return presence, context
+
+    with caplog.at_level(logging.INFO, logger="robot.mcp.timing"):
+        presence, context = asyncio.run(exercise())
+    assert not presence.is_error and not context.is_error
+    assert presence.structured_content["state"] is None
+    assert context.structured_content["operation"] == "get_physical_context"
+    assert "MCP_TIMING_SENSOR_SENTINEL" not in caplog.text
+    rows = [record.message for record in caplog.records if record.name == "robot.mcp.timing"]
+    if enabled:
+        assert len(rows) == 2
+        assert "tool=phos_get_presence" in rows[0] and "tool=phos_get_physical_context" in rows[1]
+        assert all("request_arrival_at_ms=" in row and "handler_entry_at_ms=" in row
+                   and "handler_complete_at_ms=" in row and "http_final_body_sent_at_ms=" in row
+                   and "sdk_dispatch_entry_at_ms=" in row and "sdk_dispatch_complete_at_ms=" in row
+                   and "permission_check_ms=" in row and "application_service_ms=" in row
+                   and "accepted_activity_ms=" in row and "activity_tracker_record_ms=" in row
+                   and "handler_thread_cpu_ms=" in row for row in rows)
+        assert rows[0].split(" id=", 1)[1].split(" ", 1)[0] != rows[1].split(" id=", 1)[1].split(" ", 1)[0]
+        for row in rows:
+            fields = dict(part.split("=", 1) for part in row.split() if "=" in part)
+            if json_response:
+                assert float(fields["handler_complete_at_ms"]) <= float(fields["http_response_start_at_ms"])
+            else:
+                assert float(fields["http_response_start_at_ms"]) <= float(fields["middleware_entry_at_ms"])
+    else:
+        assert not rows
 
 
 def test_visual_state_tool_validates_arguments_and_forwards_only_authenticated_identity():

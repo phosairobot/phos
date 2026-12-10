@@ -7,6 +7,7 @@ import logging
 import math
 import os
 import tempfile
+import time
 import sys
 import copy
 import yaml
@@ -89,6 +90,58 @@ _UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
                                  _construct_unique_mapping)
 
 
+def _spatial_revisions(physical_context: dict) -> tuple[int, dict[tuple[str, str], dict]]:
+    """Validate internal, bounded assignment epochs; legacy YAML starts at zero."""
+    metadata = physical_context.get("_evidence_revisions")
+    assignments = physical_context.get("source_locations", ())
+    if (not isinstance(assignments, (list, tuple)) or any(
+            not isinstance(item, dict) or not isinstance(item.get("provider_id"), str)
+            or not isinstance(item.get("source_key"), str) for item in assignments)):
+        raise ConfigurationError("physical_context invalid source assignments")
+    active = {(item["provider_id"], item["source_key"]) for item in assignments}
+    if metadata is None:
+        return 0, {key: {"revision": 0, "not_before_ns": 0} for key in active}
+    if (not isinstance(metadata, dict) or set(metadata) != {"counter", "sources"}
+            or type(metadata["counter"]) is not int or not 0 <= metadata["counter"] < 2**63
+            or not isinstance(metadata["sources"], dict) or len(metadata["sources"]) > 256):
+        raise ConfigurationError("physical_context invalid evidence revisions")
+    revisions = {}
+    for selector, value in metadata["sources"].items():
+        if (not isinstance(selector, str) or "/" not in selector
+                or not isinstance(value, list) or len(value) != 2
+                or type(value[0]) is not int or not 0 <= value[0] <= metadata["counter"]
+                or type(value[1]) is not int or value[1] < 0):
+            raise ConfigurationError("physical_context invalid evidence revision source")
+        key = tuple(selector.split("/", 1))
+        if key in revisions or key not in active:
+            raise ConfigurationError("physical_context evidence revisions do not match assignments")
+        revisions[key] = {"revision": value[0], "not_before_ns": value[1]}
+    if set(revisions) != active:
+        raise ConfigurationError("physical_context evidence revisions do not match assignments")
+    return metadata["counter"], revisions
+
+
+def _next_spatial_revisions(previous: dict | None, current: dict) -> dict:
+    previous_context = previous.get("physical_context", {}) if previous else {}
+    counter, old = _spatial_revisions(previous_context)
+    legacy_unversioned = bool(previous and previous_context.get("_evidence_revisions") is None)
+    old_locations = {(item["provider_id"], item["source_key"]): item["location_id"]
+                     for item in previous_context.get("source_locations", ())}
+    revisions = {}
+    for item in current["source_locations"]:
+        key = item["provider_id"], item["source_key"]
+        if not legacy_unversioned and old_locations.get(key) == item["location_id"]:
+            revision, not_before_ns = old[key]["revision"], old[key]["not_before_ns"]
+        else:
+            if counter == 2**63 - 1:
+                raise ConfigurationError("physical_context evidence revision exhausted")
+            counter += 1
+            revision = counter
+            not_before_ns = time.time_ns()
+        revisions[f"{key[0]}/{key[1]}"] = [revision, not_before_ns]
+    return {"counter": counter, "sources": revisions}
+
+
 class ConfigRepository:
     """One active YAML configuration source and its validation/persistence boundary."""
 
@@ -122,11 +175,22 @@ class ConfigRepository:
         return load_document(self._active_path)
 
     def load(self, document=None, *, overrides=None) -> "RuntimeConfig":
-        return RuntimeConfig.from_dict(self.document() if document is None else document,
-                                       base_dir=self._active_path.parent, overrides=overrides)
+        from robot.services.request_timing import stage
+        with stage("config_repository_load"):
+            if document is None:
+                with stage("config_document_load"):
+                    document = self.document()
+            with stage("config_validation"):
+                return RuntimeConfig.from_dict(document, base_dir=self._active_path.parent,
+                                               overrides=overrides)
 
     def save(self, config: "RuntimeConfig") -> None:
-        content = yaml.safe_dump(config.persistence_document(self._active_path),
+        document = config.persistence_document(self._active_path)
+        previous = load_document(self._active_path) if self._active_path.exists() else None
+        spatial_revisions = _next_spatial_revisions(previous, document["physical_context"])
+        if spatial_revisions["counter"] or spatial_revisions["sources"]:
+            document["physical_context"]["_evidence_revisions"] = spatial_revisions
+        content = yaml.safe_dump(document,
                                  default_flow_style=False, allow_unicode=True, sort_keys=False)
         if not content.endswith("\n"):
             content += "\n"
@@ -143,17 +207,6 @@ def _keys(value, expected, location):
         raise ConfigurationError(f"{location}: unknown fields: {', '.join(sorted(unknown))}; secrets are not supported")
 
 
-def _normalize_esphome_zones(document: dict) -> None:
-    """Apply the optional physical-zone migration and canonical empty value."""
-    esphome = document.get("esphome") if isinstance(document, dict) else None
-    devices = esphome.get("devices") if isinstance(esphome, dict) else None
-    if isinstance(devices, (list, tuple)):
-        for device in devices:
-            if isinstance(device, dict):
-                zone = device.get("zone")
-                device["zone"] = (zone.strip() or None) if isinstance(zone, str) else zone
-
-
 def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
     """Read a YAML configuration document and apply explicit schema evolution."""
     try:
@@ -163,14 +216,17 @@ def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
                 f"Unsupported configuration file extension: {path.suffix or '<none>'}; "
                 "expected a YAML file (.yaml or .yml); JSON configuration is no longer supported"
             )
-        document = yaml.load(path.read_text(encoding="utf-8"), Loader=_UniqueKeyLoader)
+        from robot.services.request_timing import stage
+        with stage("yaml_file_read"):
+            content = path.read_text(encoding="utf-8")
+        with stage("yaml_parse"):
+            document = yaml.load(content, Loader=_UniqueKeyLoader)
         if not isinstance(document, dict):
             raise ConfigurationError(f"{path}: YAML root must be an object")
         if isinstance(document, dict):
             document.setdefault("object_awareness", {"enabled": False, "model_path": None,
                                                        "confidence": .35, "max_detections": 5,
                                                        "timeout_seconds": 2.0})
-            _normalize_esphome_zones(document)
         # Explicit schema evolution only: no general missing-key permissiveness.
         if path != DEFAULT_CONFIG_PATH.resolve():
             evolving_sections = ("presence", "attention", "expression_reactions", "startup", "touch", "voice", "tts")
@@ -320,6 +376,7 @@ class CloudExpressionConfig:
 # The section structure maps to the existing typed RuntimeConfig surface. Values
 # Values live only in phos.yaml; this mapping is schema, not a second set of defaults.
 _SCHEMA = {
+    "physical_context": {"locations": "physical_context_locations", "source_locations": "physical_context_source_locations"},
     "mqtt": {"enabled": "mqtt_enabled", "brokers": "mqtt_brokers"},
     "esphome": {"enabled": "esphome_enabled", "devices": "esphome_devices"},
     "simulation": {"enabled": "simulation_enabled", "scenario_file": "simulation_scenario_file"},
@@ -423,12 +480,14 @@ _SCHEMA = {
                                    "impact_threshold_m_s2": "imu_motion_impact_threshold_m_s2",
                                    "confirmation_seconds": "imu_motion_confirmation_seconds",
                                    "cooldown_seconds": "imu_motion_cooldown_seconds"}}},
-    "logging": {"level": "log_level", "file": "log_file", "expression_diagnostics": "expression_diagnostics"},
+    "logging": {"level": "log_level", "file": "log_file", "expression_diagnostics": "expression_diagnostics",
+                "mcp_timing_diagnostics": "mcp_timing_diagnostics"},
 }
 _PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error", "simulation_scenario_file"}
 _TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
-                 "interaction_supported_languages", "mqtt_brokers", "esphome_devices"}
+                 "interaction_supported_languages", "mqtt_brokers", "esphome_devices",
+                 "physical_context_locations", "physical_context_source_locations"}
 
 
 def _decode(document, schema=_SCHEMA, location="config"):
@@ -490,6 +549,8 @@ class RuntimeConfig:
     """
 
     environmental_type: str
+    physical_context_locations: tuple
+    physical_context_source_locations: tuple
     mqtt_enabled: bool
     mqtt_brokers: tuple
     esphome_enabled: bool
@@ -713,6 +774,7 @@ class RuntimeConfig:
     expression_swap_rb: bool
     expression_grayscale: bool
     expression_diagnostics: bool
+    mcp_timing_diagnostics: bool
     expression_crop_margin: float
     expression_reactions_enabled: bool
     expression_reactions_min_confidence: float
@@ -739,6 +801,7 @@ class RuntimeConfig:
                 overrides[name] = Path(overrides[name]).resolve()
         repository = ConfigRepository()
         document = repository.document()
+        document.setdefault("physical_context", {"locations": [], "source_locations": []})
         document.setdefault("mqtt", {"enabled": False, "brokers": []})
         document.setdefault("esphome", {"enabled": False, "devices": []})
         appearance = document.setdefault("appearance", {"config_file": None})
@@ -782,7 +845,12 @@ class RuntimeConfig:
         # Step 4C adds an opt-in execution gate.  Older complete documents
         # remain observational rather than being rejected or implicitly enabled.
         document = copy.deepcopy(document)
-        _normalize_esphome_zones(document)
+        spatial_context = document.get("physical_context") if isinstance(document, dict) else None
+        if isinstance(spatial_context, dict):
+            spatial_counter, spatial_revisions = _spatial_revisions(spatial_context)
+            spatial_context.pop("_evidence_revisions", None)
+        else:
+            spatial_counter, spatial_revisions = 0, {}
         interaction = document.get("interaction") if isinstance(document, dict) else None
         if isinstance(interaction, dict):
             interaction.setdefault("execution_enabled", False)
@@ -804,6 +872,9 @@ class RuntimeConfig:
                 display["state_effects"].pop("smooth_transitions", None)
                 display["state_effects"].setdefault("palette", "phos")
         if isinstance(document, dict):
+            if isinstance(document.get("logging"), dict):
+                document["logging"].setdefault("mcp_timing_diagnostics", False)
+            document.setdefault("physical_context", {"locations": [], "source_locations": []})
             document.setdefault("simulation", {"enabled": False, "scenario_file": None})
             document.setdefault("mqtt", {"enabled": False, "brokers": []})
             if isinstance(document.get("mqtt"), dict):
@@ -838,9 +909,19 @@ class RuntimeConfig:
                         sensors[name].setdefault("provider", "local")
         result = object.__new__(cls)
         result._assign(_decode(document), base_dir, overrides)
+        object.__setattr__(result, "_spatial_revision_counter", spatial_counter)
+        object.__setattr__(result, "_spatial_assignment_revisions", spatial_revisions)
         if check_paths:
             result.validate_paths()
         return result
+
+    def spatial_assignment_revision(self, provider_id: str, source_key: str) -> int | None:
+        item = getattr(self, "_spatial_assignment_revisions", {}).get((provider_id, source_key))
+        return item["revision"] if item is not None else None
+
+    def spatial_assignment_not_before_ns(self, provider_id: str, source_key: str) -> int | None:
+        item = getattr(self, "_spatial_assignment_revisions", {}).get((provider_id, source_key))
+        return item["not_before_ns"] if item is not None else None
 
     def to_dict(self) -> dict:
         """Return the complete secret-free dictionary used for editing/persistence."""
@@ -909,6 +990,11 @@ class RuntimeConfig:
     def validate(self) -> None:
         from robot.mqtt_config import validate_mqtt_settings
         from robot.esphome_config import validate_esphome_settings
+        from robot.services.physical_source_registry import validate_physical_context_settings
+        try:
+            validate_physical_context_settings(self.physical_context_locations, self.physical_context_source_locations)
+        except ValueError as error:
+            raise ConfigurationError(str(error)) from error
         validate_mqtt_settings(self.mqtt_enabled, self.mqtt_brokers)
         validate_esphome_settings(self.esphome_enabled, self.esphome_devices)
         if type(self.simulation_enabled) is not bool:
@@ -1142,7 +1228,7 @@ class RuntimeConfig:
             raise ConfigurationError("presence LED directions must be clockwise or counter_clockwise")
         for name in ("ens160_enabled", "environmental_enabled", "environmental_behavior_enabled", "imu_enabled", "led_ring_enabled", "led_ring_follow_visual_state", "led_ring_imu_reactions_enabled", "led_ring_clockwise", "presence_led_reactions_enabled", "voice_enabled", "voice_debug_dump_utterance_wav", "web_enabled", "mcp_enabled", "fullscreen", "face_tracking_enabled", "camera_preview_enabled",
                      "camera_preview_show_face_box", "camera_preview_show_expression", "camera_preview_show_confidence", "expression_enabled", "expression_neutral_enabled",
-                     "expression_swap_rb", "expression_grayscale", "expression_diagnostics", "expression_reactions_enabled",
+                     "expression_swap_rb", "expression_grayscale", "expression_diagnostics", "mcp_timing_diagnostics", "expression_reactions_enabled",
                      "startup_splash_enabled", "startup_ready_sound_enabled", "tts_enabled", "tts_audio_output_debug_retain_final_wav",
                      "interaction_enabled", "interaction_execution_enabled", "interaction_response_tts_enabled"):
             if type(getattr(self, name)) is not bool:

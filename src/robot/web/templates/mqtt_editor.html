@@ -37,5 +37,27 @@
 </div></details>
 <p>{{ broker.sources | length }} manual mapping(s); {{ broker.get('discovery_approvals', []) | length }} discovery approval(s). Existing mappings and approvals are preserved when saving.</p>
 <div class="mqtt-actions"><button name="action" value="save">{{ 'Add broker' if adding else 'Save broker' }}</button>{% if not adding %}<button name="action" value="remove" formnovalidate>Remove broker</button><button name="action" value="test" formnovalidate>Test Connection</button>{% endif %}</div>
-</form></details>
+</form>
+{% if not adding %}<section class="mqtt-sources" aria-label="Manual sources for {{ broker.id }}"><h4>Manual sources</h4>
+<p>Configure each measurement and its Location. Bulk assignment is in <a href="{{ url_for('configuration', area='physical_context') }}">Sensors → Physical Context</a>.</p>
+{% for source in broker.sources + [none] %}{% set new_source = source is none %}{% set m = source or {} %}{% set location = mqtt_assignment_lookup.get((broker.id, m.get('id'))) %}{% set values = m.get('value_map') or {} %}{% set pairs = values.items() | list %}
+<details class="mqtt-source" {{ 'open' if new_source else '' }}><summary><strong>{{ 'Add source' if new_source else m.get('entity_id') or m.get('device_id') or m.get('quantity', 'Source') | replace('_', ' ') }}</strong>{% if not new_source %}<small>MQTT · {{ broker.id }} · {{ m.topic }} · {{ (mqtt_locations | selectattr('id', 'equalto', location) | map(attribute='name') | first) if location else 'Unassigned' }}{% if broker.sources | selectattr('topic', 'equalto', m.topic) | list | length > 1 %} · {{ m.id }}{% endif %}</small>{% endif %}</summary>
+<form method="post" class="mqtt-source-form" data-mqtt-configuration><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><input type="hidden" name="revision" value="{{ revision }}"><input type="hidden" name="provider_id" value="{{ broker.id }}"><input type="hidden" name="source_id" value="{{ m.get('id', '') }}">
+<div class="fields">
+<label>Sensor name <input name="name" value="{{ m.get('entity_id', '') }}" {{ 'required' if new_source else '' }} maxlength="128"></label>
+<label>State topic <input name="topic" value="{{ m.get('topic', '') }}" required></label>
+<label>Semantic quantity <select name="quantity" required><option value="">Select quantity</option>{% for quantity in discovery_quantities %}<option value="{{ quantity }}" {{ 'selected' if m.get('quantity') == quantity else '' }}>{{ quantity | replace('_', ' ') }}</option>{% endfor %}</select></label>
+<label>Payload format <select name="format" required>{% for format in ('scalar', 'json', 'mapped') %}<option value="{{ format }}" {{ 'selected' if m.get('format', 'scalar') == format else '' }}>{{ format }}</option>{% endfor %}</select></label>
+<label>Input unit <input name="unit" value="{{ m.get('unit') or '' }}" placeholder="c, %rh, ..."></label>
+<label>JSON field <input name="field" value="{{ m.get('field') or '' }}" placeholder="readings.temperature"></label>
+<label>Freshness limit (seconds) <input name="stale_after_seconds" type="number" step="any" min="0.1" max="86400" value="{{ m.get('stale_after_seconds', 120) }}" required></label>
+<label>Location <select name="location_id"><option value="" {{ 'selected' if not location else '' }}>Unassigned</option>{% for place in mqtt_locations %}<option value="{{ place.id }}" {{ 'selected' if location == place.id else '' }}>{{ place.name }}</option>{% endfor %}</select></label>
+</div>{% if not mqtt_locations %}<p>No locations configured. <a href="{{ url_for('configuration', area='physical_context') }}">Add one in Sensors → Physical Context</a>.</p>{% endif %}
+<details><summary>More mapping options</summary><div class="fields">
+<label>Device identity <input name="device_id" value="{{ m.get('device_id') or '' }}"></label>
+<label>Expected interval (seconds) <input name="expected_interval_seconds" type="number" step="any" min="0.1" value="{{ m.get('expected_interval_seconds', '') }}"></label>
+{% for key, label in [('availability_topic', 'Availability topic'), ('available_payload', 'Available payload'), ('unavailable_payload', 'Unavailable payload'), ('timestamp_field', 'Timestamp JSON field'), ('clock_domain', 'Clock domain'), ('upstream_id_field', 'Upstream ID JSON field')] %}<label>{{ label }} <input name="{{ key }}" value="{{ m.get(key) or '' }}"></label>{% endfor %}
+{% for n in (0, 1) %}<label>Binary payload {{ n + 1 }} <input name="payload_{{ 'one' if n == 0 else 'two' }}" value="{{ pairs[n][0] if pairs | length > n else '' }}"></label><label>Binary state {{ n + 1 }} <select name="state_{{ 'one' if n == 0 else 'two' }}"><option value="">Select state</option>{% for state in ('present', 'absent', 'unknown', 'occupied', 'unoccupied', 'moving', 'stationary', 'open', 'closed', 'near', 'far') %}<option value="{{ state }}" {{ 'selected' if pairs | length > n and pairs[n][1] == state else '' }}>{{ state }}</option>{% endfor %}</select></label>{% endfor %}
+</div></details><div class="mqtt-actions"><button name="action" value="source_save">{{ 'Add source' if new_source else 'Save source' }}</button>{% if not new_source %}<button type="submit" name="action" value="source_remove" class="secondary-action" formnovalidate>Remove source</button>{% endif %}</div></form></details>
+{% endfor %}</section>{% endif %}</details>
 {% endfor %}

@@ -12,7 +12,7 @@ from robot.physical import MEASUREMENT_UNITS
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,63}\Z")
 _REF = re.compile(r"[a-z][a-z0-9_]*(?:\.[a-z][a-z0-9_]+)+\Z")
 _KEYS = {"id", "display_name", "enabled", "host", "port", "encryption_key_ref",
-         "timeout_seconds", "retry_initial_seconds", "retry_max_seconds", "mappings", "zone"}
+         "timeout_seconds", "retry_initial_seconds", "retry_max_seconds", "mappings"}
 _MAPPING_KEYS = {"id", "entity_key", "entity_type", "display_name", "quantity", "unit",
                  "enabled", "stale_after_seconds", "value_map"}
 _BINARY = {"presence": {"present", "absent", "unknown"}, "occupancy": {"occupied", "unoccupied", "unknown"},
@@ -47,10 +47,10 @@ def validate_esphome_settings(enabled: object, devices: object) -> None:
     identities: set[str] = set()
     endpoints: set[tuple[str, int]] = set()
     for device in devices:
-        if not isinstance(device, dict) or set(device) not in (_KEYS, _KEYS - {"zone"}):
-            _error()
-        zone = device.get("zone")
-        if zone is not None and (not _text(zone, 128) or zone != zone.strip()):
+        if isinstance(device, dict) and "zone" in device:
+            from robot.config import ConfigurationError
+            raise ConfigurationError("esphome: legacy zone is unsupported; assign mapped sources in physical_context.source_locations and remove zone")
+        if not isinstance(device, dict) or set(device) != _KEYS:
             _error()
         identifier = device["id"]
         if (not isinstance(identifier, str) or not _ID.fullmatch(identifier)
@@ -103,11 +103,8 @@ def validate_esphome_settings(enabled: object, devices: object) -> None:
 
 
 def esphome_settings_equal(left: dict | None, right: dict | None) -> bool:
-    """Compare transport and mapping settings; zone metadata is non-runtime."""
-    if left is None or right is None:
-        return left is right
-    return ({key: value for key, value in left.items() if key != "zone"}
-            == {key: value for key, value in right.items() if key != "zone"})
+    """Compare transport and mapping settings."""
+    return left == right
 
 
 def validate_encryption_key(value: object) -> None:

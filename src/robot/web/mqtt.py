@@ -42,6 +42,8 @@ def prepare(service, form):
         if existing is None:
             raise ConfigurationError('Broker no longer exists. Reload before saving.')
         brokers.remove(existing)
+        document['physical_context']['source_locations'] = [item for item in document['physical_context']['source_locations']
+            if item['provider_id'] != original]
     elif action == 'save':
         if original and existing is None:
             raise ConfigurationError('Broker no longer exists. Reload before saving.')
@@ -84,6 +86,95 @@ def prepare(service, form):
     document['mqtt'] = preserve_mqtt_authorization(service.read()['mqtt'], document['mqtt'])
     candidate = RuntimeConfig.from_dict(document, base_dir=service.path.parent)
     return candidate, writes if action == 'save' else []
+
+
+def prepare_source(service, form):
+    """Validate one manual source edit and its canonical location in one YAML candidate."""
+    import uuid
+    document = service.read()
+    if form.get('revision') != service.revision(document):
+        raise ConfigurationError('Configuration changed. Reload before saving.')
+    allowed = {'csrf_token', 'revision', 'action', 'provider_id', 'source_id', 'name', 'topic',
+               'device_id', 'quantity', 'format', 'field', 'unit', 'stale_after_seconds',
+               'expected_interval_seconds', 'availability_topic', 'available_payload',
+               'unavailable_payload', 'timestamp_field', 'clock_domain', 'upstream_id_field',
+               'payload_one', 'state_one', 'payload_two', 'state_two', 'location_id'}
+    if set(form) - allowed:
+        raise ConfigurationError('Unexpected MQTT source fields.')
+    provider_id = form.get('provider_id', '')
+    broker = next((item for item in document['mqtt']['brokers'] if item['id'] == provider_id), None)
+    if broker is None:
+        raise ConfigurationError('MQTT broker no longer exists. Reload before saving.')
+    source_id = form.get('source_id', '')
+    source = next((item for item in broker['sources'] if item['id'] == source_id), None) if source_id else None
+    if source_id and source is None:
+        raise ConfigurationError('MQTT source no longer exists. Reload before saving.')
+    action = form.get('action')
+    if action == 'source_remove':
+        if source is None:
+            raise ConfigurationError('Select a configured MQTT source to remove.')
+        broker['sources'].remove(source)
+        document['physical_context']['source_locations'] = [item for item in document['physical_context']['source_locations']
+            if (item['provider_id'], item['source_key']) != (provider_id, source_id)]
+        assignment = None
+    elif action == 'source_save':
+        if 'location_id' not in form:
+            raise ConfigurationError('Choose a Location or Unassigned for the MQTT source.')
+        if source is None and not form.get('name', '').strip():
+            raise ConfigurationError('Enter a readable MQTT sensor name.')
+        mapping = deepcopy(source) if source else {'id': 'manual-' + uuid.uuid4().hex[:16]}
+        for key in ('topic', 'quantity', 'format'):
+            mapping[key] = form.get(key, '').strip()
+        for key, field in (('entity_id', 'name'), ('device_id', 'device_id'), ('field', 'field'),
+                           ('availability_topic', 'availability_topic'), ('available_payload', 'available_payload'),
+                           ('unavailable_payload', 'unavailable_payload'), ('timestamp_field', 'timestamp_field'),
+                           ('clock_domain', 'clock_domain'), ('upstream_id_field', 'upstream_id_field')):
+            value = form.get(field, '').strip()
+            if value:
+                mapping[key] = value
+            else:
+                mapping.pop(key, None)
+        if mapping['format'] != 'json':
+            for key in ('field', 'timestamp_field', 'clock_domain', 'upstream_id_field'):
+                mapping.pop(key, None)
+        mapping['unit'] = form.get('unit', '').strip() or None
+        try:
+            mapping['stale_after_seconds'] = float(form.get('stale_after_seconds', ''))
+            interval = form.get('expected_interval_seconds', '').strip()
+            if interval:
+                mapping['expected_interval_seconds'] = float(interval)
+            else:
+                mapping.pop('expected_interval_seconds', None)
+        except ValueError:
+            raise ConfigurationError('Enter valid MQTT source timing values.') from None
+        if mapping['quantity'] in {'presence', 'occupancy', 'motion', 'contact', 'proximity'}:
+            values = dict(mapping.get('value_map') or {})
+            for key in list(values)[:2]:
+                values.pop(key)
+            one, two = form.get('payload_one', '').strip(), form.get('payload_two', '').strip()
+            if not one or not two or one == two:
+                raise ConfigurationError('Enter two distinct MQTT payload values.')
+            values.update({one: form.get('state_one', ''), two: form.get('state_two', '')})
+            mapping['value_map'] = values
+        else:
+            mapping.pop('value_map', None)
+        if source is None:
+            broker['sources'].append(mapping)
+        else:
+            broker['sources'][broker['sources'].index(source)] = mapping
+        location_id = form.get('location_id', '')
+        if location_id and location_id not in {item['id'] for item in document['physical_context']['locations']}:
+            raise ConfigurationError('Select a configured location or Unassigned.')
+        document['physical_context']['source_locations'] = [item for item in document['physical_context']['source_locations']
+            if (item['provider_id'], item['source_key']) != (provider_id, mapping['id'])]
+        if location_id:
+            document['physical_context']['source_locations'].append(
+                {'provider_id': provider_id, 'source_key': mapping['id'], 'location_id': location_id})
+        assignment = {'provider_id': provider_id, 'assignments': {mapping['id']: location_id}}
+    else:
+        raise ConfigurationError('Unknown MQTT source operation.')
+    candidate = RuntimeConfig.from_dict(document, base_dir=service.path.parent)
+    return candidate, assignment
 
 
 def broker_view(broker, form):

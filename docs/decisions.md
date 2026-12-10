@@ -487,3 +487,40 @@ current authorized physical-context projection. The original decision remains
 the security and scope boundary: encrypted explicit devices, observation-only
 access, and no authorization from connectivity. See the [current ESPHome guide](esphome-native-api.md)
 and [roadmap](roadmap.md) for present status and verification limits.
+
+## ADR-030 — ESPHome uses canonical Physical Context locations
+
+**Status:** Accepted for the ESPHome Location replacement.
+
+ESPHome device `zone` is removed from canonical YAML and rejected on load,
+including null legacy values. Existing values require an explicit, reviewed
+migration to `physical_context.locations` and stable device/mapping assignments;
+PHOS does not infer a match or keep a parallel location field. MQTT `zone` is
+also removed with an explicit, reviewed migration to the same registry. ESPHome
+Web keeps Location selection during onboarding and mapping
+editing. Bulk reassignment is centralized in Sensors → Physical Context; Advanced
+device settings has no Location control. A device with no mappings stores no
+location preference. Location assignment does not authorize measurements or
+reconnect providers. The shared observation schema retains
+`zone` as a null compatibility field; MQTT and ESPHome observations expose
+canonical `location` and have `zone: null`.
+
+Add device may carry a Location preference through its redirect and subsequent
+Enable/Test actions. It is never written to device YAML. A newly saved mapping
+and its selected source location share one validated configuration write; the
+mapping remains unauthorized. Every mapping row also permits an explicit
+location choice when the temporary preference has been lost.
+
+## ADR-031 — Source-specific spatial evidence revisions
+
+**Status:** Accepted for Milestone 07B source-specific fencing.
+
+Store internal per-assignment evidence revisions in the canonical YAML file,
+atomically with Location assignments. `ConfigRepository` advances the revision
+for a source when its assignment changes or is recreated; it preserves revisions
+for unrelated sources and settings. Existing YAML without revision metadata
+remains valid. The internal metadata is omitted from the public RuntimeConfig
+editor document. Current assessments compare the observation's captured source
+revision with the request's authorized assignment revision and require a new
+receipt after the changed assignment begins. Provider authorization, lifecycle
+generation, freshness, and native sensor availability remain separate gates.

@@ -46,7 +46,6 @@ _SOURCE_KEYS = {
     "available_payload",
     "unavailable_payload",
     "value_map",
-    "zone",
     "timestamp_field",
     "clock_domain",
     "upstream_id_field",
@@ -253,6 +252,8 @@ def validate_mqtt_settings(enabled, brokers):
             _error("discovery.enabled", "enable discovery for brokers without manual sensor mappings.")
         source_ids = set()
         for source in sources:
+            if isinstance(source, dict) and "zone" in source:
+                _error("sources.zone", "migrate legacy MQTT zone to physical_context.source_locations before loading.")
             if (
                 not isinstance(source, dict)
                 or set(source) - _SOURCE_KEYS
@@ -330,7 +331,7 @@ def validate_mqtt_settings(enabled, brokers):
                 or source["expected_interval_seconds"] >= source["stale_after_seconds"]
             ):
                 _error()
-            for key in ("device_id", "entity_id", "zone", "clock_domain"):
+            for key in ("device_id", "entity_id", "clock_domain"):
                 if source.get(key) is not None and not _text(source[key]):
                     _error()
             for key in ("field", "timestamp_field", "upstream_id_field"):

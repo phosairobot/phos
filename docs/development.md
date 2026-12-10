@@ -190,6 +190,19 @@ ENS160 and AHT21 are controller-acquired. `sensors.ens160` configures the contro
 Values/defaults are maintained in `config/phos.yaml`. All numeric values must be
 finite; booleans must be YAML booleans, not quoted strings or numbers.
 
+When a configured physical source is first saved, `ConfigRepository` may add
+`physical_context._evidence_revisions` to the same atomic YAML file. This is
+internal evidence-fencing metadata, not an editable runtime setting. It holds
+a bounded entry for each active source assignment and a monotonic counter.
+Changing or recreating an assignment advances only that source's revision;
+renaming a Location by stable ID or editing unrelated settings preserves it.
+Older YAML without this member remains valid and starts existing assignments
+at revision zero. Its first canonical save assigns revisions to existing
+sources, conservatively requiring new readings once during migration. The
+public `RuntimeConfig.to_dict()` and configuration editor
+omit the internal member. A reading accepted before its assignment revision
+was activated cannot support a spatial assessment; native history is unchanged.
+
 | Section                  | Fields and purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sensors.environmental`  | `type`: `"bme280"` or `"bmp280"`; `enabled`: boolean; `i2c_address`: string `"0x76"` or `"0x77"` on bus 1; `poll_interval_seconds`: finite 1–3600 seconds; `stale_after_seconds`: finite, greater than poll interval and at most 86400 seconds. Freshness is evaluated independently for this sensor family and applies to either local or controller providers; set it comfortably above the controller publication interval when controller-backed. All five require PHOS restart. |
@@ -249,6 +262,38 @@ A null JSON region defers resolution to the external environment/SDK. Parsing
 never imports boto3, searches for credentials or contacts AWS.
 
 ### Validation, precedence and migration
+
+### MCP timing diagnostics
+
+Temporary MCP request timing can be enabled by setting
+`logging.mcp_timing_diagnostics: true` in the canonical YAML and restarting PHOS.
+It is `false` by default; set it back to `false` and restart to disable it.
+The INFO-level `PHOS MCP TIMING` line records one numeric request ID and only
+monotonic elapsed wall/process CPU durations for `phos_get_presence` and
+`phos_get_physical_context`. Markers include request arrival, middleware and
+handler entry/completion, permission and application work, and HTTP response
+start/first body/final body sent. Physical Context adds configuration load,
+source projection, sensor snapshot, and assessment durations. The response
+start can precede the handler on the default SSE transport. Process CPU time
+includes other PHOS threads, so it is not per-request CPU attribution.
+Each span also records calling-thread CPU time, count, and maximum duration;
+repeated configuration loads are summed and counted. `accepted_activity`
+contains appearance arbitration and its lifecycle reconciliation, including
+their YAML loads. `sdk_dispatch_entry` and `sdk_dispatch_complete` surround
+the SDK's validation, worker handoff, callback, and result conversion. The
+interval after `sdk_dispatch_complete` through `http_final_body_sent` includes
+streaming and HTTP serialization visible to ASGI. `http_final_body_sent`
+records completion of the ASGI send call, not delivery to the client socket.
+Appearance reconciliation resolves display and LED palette from one validated
+configuration snapshot. Candidate arbitration still reloads the canonical YAML
+for each accepted activity; no configuration is cached across requests. On a
+steady successful read, activity normally performs two complete configuration
+loads rather than three. Physical Context has its own separate load.
+
+The locally installed MCP SDK exposes `json_response=True` on
+`MCPServer.streamable_http_app`; PHOS production remains on its default SSE
+setting. Compare JSON response only in a separate diagnostic process using
+the same server factory and configuration, without changing production transport.
 
 ### MCP agent configuration
 

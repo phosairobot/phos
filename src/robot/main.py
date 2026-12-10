@@ -189,6 +189,7 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
                     host=config.mcp_host, port=config.mcp_port, path=config.mcp_path,
                     authenticator=authenticator,
                     enabled=config.mcp_enabled,
+                    timing_enabled=config.mcp_timing_diagnostics,
                     activity_tracker=appearance_activity,
                 )
                 application_service.register_mcp_manager(mcp_manager)

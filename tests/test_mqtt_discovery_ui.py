@@ -48,6 +48,8 @@ class ReviewService:
             self.candidate['approval'] = None
             self.candidate['runtime_status'] = 'revoked'
             return {'status': 'revoked', 'activation': 'inactive'}
+        if operation['action'] == 'location':
+            return {'status': 'location_saved', 'activation': 'unchanged'}
         if operation['action'] == 'delete':
             if self.candidate['approval']:
                 raise ApplicationError('candidate_approved', 'Revoke approval before deleting this candidate.', status=409)
@@ -87,6 +89,28 @@ def test_table_renders_status_controls_and_no_global_save(ui):
     with pytest.raises(ConfigurationError, match='Unexpected fields'):
         config.prepare_form_update({'area': 'mqtt_discovery', 'revision': config.revision(doc)}, area='mqtt_discovery')
     assert client.post('/configuration/mqtt_discovery', data={'csrf_token': csrf(client.get('/configuration/mqtt_discovery'))}).status_code == 400
+
+
+def test_discovery_location_selector_and_save_action_use_canonical_registry(ui):
+    app, client, service, path = ui
+    from robot.config import load_document
+    document = load_document(path)
+    document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}]
+    document['physical_context']['source_locations'] = [{
+        'provider_id': 'mqtt-room', 'source_key': service.candidate['mapping']['id'], 'location_id': 'study'}]
+    RuntimeConfig.from_dict(document, base_dir=path.parent).save(path)
+    service.candidate['approval'] = {'revision': service.candidate['revision'], 'mapping': service.candidate['mapping']}
+    text = client.get('/configuration/mqtt_discovery').get_data(as_text=True)
+    assert 'name="location_id"' in text and '>Study</option>' in text
+    assert 'data-discovery-location disabled>Save Location</button>' in text
+    assert 'name="config_revision"' in text
+    page = client.get('/configuration/mqtt_discovery')
+    response = client.post('/configuration/mqtt-discovery/review', data={
+        'csrf_token': csrf(page), 'action': 'location', 'provider_id': 'mqtt-room',
+        'candidate_id': service.candidate['candidate_id'], 'revision': service.candidate['revision'],
+        'config_revision': re.search(r'name="config_revision" value="([^"]+)"', text).group(1),
+        'location_id': ''})
+    assert response.status_code == 302 and service.actions[-1]['location_id'] == ''
 
 
 def test_candidate_action_url_uses_form_attribute_despite_action_controls(ui):
@@ -184,6 +208,9 @@ def test_real_review_service_save_approve_and_revocation(tmp_path):
     from robot.ui import MemoryEyeDisplay
     settings = broker(sources=[], discovery={'enabled': True, 'prefix': 'homeassistant'})
     config = RuntimeConfig(mqtt_enabled=True, mqtt_brokers=(settings,), startup_ready_sound_enabled=False)
+    document = config.to_dict()
+    document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}]
+    config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
     path = tmp_path / 'phos.yaml'; config.save(path)
     runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
     runtime._application_service._lifecycle = SimpleNamespace(config_repository=ConfigRepository(path), path=path)
@@ -196,11 +223,15 @@ def test_real_review_service_save_approve_and_revocation(tmp_path):
     data = {'csrf_token': csrf(client.get('/configuration/mqtt_discovery')), 'action': 'save_approve',
             'provider_id': candidate['provider_id'], 'candidate_id': candidate['candidate_id'],
             'revision': candidate['revision'], 'provider_token': candidate['provider_token'],
-            'mapping': json.dumps(dict(candidate['mapping'], topic='room/new')), 'display_name': 'Room'}
+            'mapping': json.dumps(dict(candidate['mapping'], topic='room/new')), 'display_name': 'Room',
+            'config_revision': ConfigurationService.revision(ConfigRepository(path).load().to_dict()),
+            'location_id': 'study'}
     response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
     assert response.status_code == 200
     approval = RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals'][0]
     assert approval['revision'] == candidate['revision'] and approval['mapping']['topic'] == 'room/new'
+    assert RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations'] == [
+        {'provider_id': candidate['provider_id'], 'source_key': approval['mapping']['id'], 'location_id': 'study'}]
     data['action'] = 'delete'
     blocked = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
     assert blocked.status_code == 409 and 'Revoke approval before deleting' in blocked.get_json()['error']
@@ -210,11 +241,13 @@ def test_real_review_service_save_approve_and_revocation(tmp_path):
     assert response.get_json()['result'] == {'status': 'revoked', 'activation': 'inactive'}
     assert response.get_json()['candidate']['runtime_status'] == 'revoked'
     assert not RuntimeConfig.from_file(path).to_dict()['mqtt']['brokers'][0]['discovery_approvals']
+    assert len(RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations']) == 1
     data['action'] = 'delete'
     response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})
     assert response.status_code == 200 and response.get_json()['result']['status'] == 'deleted'
     assert response.get_json()['candidate'] is None
     assert not provider.discovery_candidates()
+    assert not RuntimeConfig.from_file(path).to_dict()['physical_context']['source_locations']
     provider._discovery_message(topic, json.dumps({'stat_t': 'room/changed', 'dev_cla': 'temperature', 'unit_of_meas': '°C'}).encode())
     data['action'] = 'save_approve'
     response = client.post('/configuration/mqtt-discovery/review', data=data, headers={'Accept': 'application/json'})

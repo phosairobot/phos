@@ -26,7 +26,12 @@
 <a href="{{ url_for('configuration', area='esphome') }}" {% if area is defined and area == 'esphome' %}aria-current="page"{% endif %}><i>◇</i>ESPHome</a>
 </div></details>
 <p class="nav-heading">Advanced</p>
-<a href="{{ url_for('configuration', area='sensors') }}" {% if area is defined and area == 'sensors' %}aria-current="page"{% endif %}><i>◫</i>Sensors</a>
+{% set sensors_active = area is defined and area in ('sensors', 'physical_context') %}
+<details class="nav-group{% if sensors_active %} is-active{% endif %}"{% if sensors_active %} open{% endif %}>
+<summary><i>◫</i>Sensors</summary><div class="nav-group-items">
+<a href="{{ url_for('configuration', area='sensors') }}" {% if area is defined and area == 'sensors' %}aria-current="page"{% endif %}><i>◫</i>Overview</a>
+<a href="{{ url_for('configuration', area='physical_context') }}" {% if area is defined and area == 'physical_context' %}aria-current="page"{% endif %}><i>◌</i>Physical Context</a>
+</div></details>
 <a href="{{ url_for('configuration', area='api') }}" {% if area is defined and area == 'api' %}aria-current="page"{% endif %}><i>⌘</i>API</a>
 <a href="{{ url_for('configuration', area='diagnostics') }}" {% if area is defined and area == 'diagnostics' %}aria-current="page"{% endif %}><i>◇</i>Diagnostics</a>
 <a href="{{ url_for('system') }}" {% if request.endpoint == 'system' or request.endpoint == 'reload_configuration' or request.endpoint == 'restart_phos' %}aria-current="page"{% endif %}><i>⚠</i>System Actions</a>

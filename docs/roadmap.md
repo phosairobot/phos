@@ -18,6 +18,17 @@ does not add device-control operations, source fusion, distributed history, or
 a spatial world model. See the [ESPHome Native API guide](esphome-native-api.md)
 for the current user, configuration, security, and projection contract.
 
+### Spatial Context and Physical Source Registry — 06 hardware acceptance pending
+
+- [x] Stable configured source selectors, explicit location IDs/names, and
+  source reassignment in canonical YAML configuration.
+- [x] Backward-compatible authorized MCP physical-context enrichment without
+  a new provider lifecycle, authorization model, or MCP operation.
+- [ ] Complete live Raspberry Pi acceptance for assignment, reassignment,
+  restart persistence, stale/offline behavior, and authorization fencing.
+- [ ] Hierarchical locations, geometry, inference, source fusion, and
+  distributed history remain deferred.
+
 ### MQTT acceptance closure — 04J complete
 
 - [x] **04J — MQTT Lifecycle Integration Verification and Final Acceptance**:
@@ -48,10 +59,10 @@ for the current user, configuration, security, and projection contract.
   propagation (05C.4C and later focused refinements).
 - [x] Maintainer-reported 1.10.0 essential real-device acceptance, including
   the ESP32 Native API → mapping → authorization → MCP workflow.
-- [ ] Further hardware evidence: zone propagation on hardware, broader entity
+- [ ] Further hardware evidence: canonical location assignment on hardware, broader entity
   types, reconnect/failure cases, and credential-rotation behavior are not
   recorded as hardware-tested here.
-- [ ] Broader hardware evidence for zone propagation, every entity type,
+- [ ] Broader hardware evidence for canonical location assignment, every entity type,
   reconnect/failure cases, and credential rotation remains unrecorded; it is
   separate from the maintainer-reported essential 1.10.0 hardware acceptance.
 - [ ] A complete localhost-capable regression run is still required for release
