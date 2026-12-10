@@ -1,5 +1,5 @@
 site_name: PHOS
-site_description: Bringing AI agents into the physical world. Eyes, voice and senses through MCP.
+site_description: Open-source physical I/O for AI agents. Explore semantic physical context through MCP and try headless simulation.
 site_url: https://phosairobot.github.io/phos/
 
 repo_url: https://github.com/phosairobot/phos
@@ -95,7 +95,8 @@ nav:
 
   - AI Agent Integration:
       - Overview: ai-agent-integration.md
-      - MCP client quickstart: developer-quickstart.md
+      - Developer Quickstart: developer-quickstart.md
+      - Headless Simulation: headless-simulation.md
       - MCP capabilities and transports: mcp-overview.md
       - ChatGPT integration: chatgpt-integration.md
       - OpenAI Agents SDK: openai-agents-sdk.md
@@ -106,7 +107,6 @@ nav:
           - Core capabilities: features.md
           - How PHOS works: how-phos-works.md
           - Use cases: use-cases.md
-          - Headless simulation: headless-simulation.md
       - Hardware & Requirements:
           - Build overview: build-phos.md
           - Hardware requirements: hardware-overview.md

@@ -1,0 +1,44 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="905" viewBox="0 0 620 905" role="img" aria-labelledby="event_driven_awareness_title event_driven_awareness_desc">
+<title id="event_driven_awareness_title">Event-driven awareness</title>
+<desc id="event_driven_awareness_desc">Meaningful physical changes may cue a compatible MCP client. The client separately reads a resource; the host and agent decide whether to react or invoke an optional authorized output tool.</desc>
+<defs><marker id="event_driven_awareness_arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="#8B5CF6"/></marker></defs>
+<rect x="58" y="18" width="504" height="73" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="310.0" y="48.66" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">PHYSICAL CHANGE</text>
+<text x="310.0" y="75.66" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Meaningful condition or availability transition</text>
+<rect x="58" y="118" width="504" height="73" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="310.0" y="148.66" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">PHOS CONTEXT</text>
+<text x="310.0" y="175.66" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Current semantic resource updated</text>
+<rect x="58" y="218" width="504" height="73" rx="14" fill="#10264B" stroke="#1976FF" stroke-width="2"/>
+<text x="310.0" y="248.66" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">MCP UPDATE CUE</text>
+<text x="310.0" y="275.65999999999997" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Best effort · URI only · compatible listen client</text>
+<rect x="58" y="318" width="504" height="73" rx="14" fill="#10264B" stroke="#1976FF" stroke-width="2"/>
+<text x="310.0" y="348.66" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">CLIENT READS RESOURCE</text>
+<text x="310.0" y="375.66" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Separate read · permission checked</text>
+<path d="M310 93 L310 116" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<path d="M310 193 L310 216" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<path d="M310 293 L310 316" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<path d="M310 394 L310 423" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<polygon points="310,427 490,485 310,543 130,485" fill="#0B1730" stroke="#8B5CF6" stroke-width="2.5"/>
+<text x="310" y="480" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">SHOULD THE HOST</text>
+<text x="310" y="504" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">REACT?</text>
+<rect x="25" y="573" width="158" height="61" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="104.0" y="598.62" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" text-anchor="middle">NO FURTHER</text>
+<text x="104.0" y="625.62" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">ACTION</text>
+<rect x="245" y="573" width="350" height="68" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="420.0" y="601.56" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="middle">EXTERNAL AGENT LOGIC</text>
+<text x="420.0" y="628.56" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Agent decides whether to act</text>
+<path d="M130 485 L104 485 L104 571" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<path d="M490 485 L550 485 L550 571" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<rect x="510" y="525" width="75" height="31" rx="14" fill="#0B1730" stroke="#A9BBD2" stroke-width="2"/>
+<text x="547.5" y="544.92" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" text-anchor="middle">YES</text>
+<rect x="245" y="684" width="350" height="69" rx="14" fill="#10264B" stroke="#1976FF" stroke-width="2"/>
+<text x="420.0" y="712.98" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="middle">OPTIONAL MCP TOOL CALL</text>
+<text x="420.0" y="739.98" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">PHOS checks permission and capability</text>
+<path d="M420 644 L420 682" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<rect x="245" y="794" width="350" height="69" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="420.0" y="822.98" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="middle">LOCAL PHYSICAL EXPRESSION</text>
+<text x="420.0" y="849.98" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Supported eyes · speech · signal</text>
+<path d="M420 756 L420 792" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#event_driven_awareness_arrow)"/>
+<rect x="25" y="868" width="570" height="29" rx="14" fill="#101F3E" stroke="#FF6B6B" stroke-width="2"/>
+<text x="310.0" y="886.58" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="700" text-anchor="middle">No raw telemetry or camera-frame cues; no automatic LLM call.</text>
+</svg>

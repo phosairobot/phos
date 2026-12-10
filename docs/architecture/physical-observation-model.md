@@ -7,6 +7,22 @@ classes:
 
 # Physical observations, provenance and temporal evidence
 
+[![A provider candidate passes mapping, validation, provenance and freshness checks before authorized retrieval](../assets/diagrams/observation-lifecycle.svg){ .phos-diagram }](../assets/diagrams/observation-lifecycle.svg)
+
+This is an observation flow, not a persisted state machine. Native adapters and
+configured external providers submit candidates to the shared ingress. Mapping
+and validation establish accepted semantic values and provenance; invalid data
+is rejected. Receipt time informs freshness, while source timestamps carry the
+clock-trust limits described below. An accepted value can later be stale or
+unavailable. External current values are held in memory and enter MCP context
+only for currently authorized sources. Native domain views and external
+observations retain distinct projections; there is no automatic source fusion.
+
+[![A conceptual device reading becomes qualified context with source and quality information](../assets/diagrams/semantic-perception.svg){ .phos-diagram }](../assets/diagrams/semantic-perception.svg)
+
+The illustrative reading above is not a literal MCP payload. See
+[the MCP Resource and tool contract](../mcp.md) for exact returned fields.
+
 Status: internal ingress validation, bounded diagnostics and conservative clock
 assessment implemented. Existing public payloads remain unchanged.
 See the [audit](physical-intelligence-vision.md) and

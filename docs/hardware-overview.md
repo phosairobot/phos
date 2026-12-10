@@ -8,6 +8,15 @@ classes:
 
 # Hardware & sensors
 
+[![Supported native Pi, phos-hw, MQTT and ESPHome observation paths converge on PHOS provider boundaries](assets/diagrams/universal-connectivity.svg){ .phos-diagram }](assets/diagrams/universal-connectivity.svg)
+
+The diagram shows supported integration paths, not compatibility with arbitrary
+boards or controllers. MQTT and ESPHome observations require explicit mapping
+and authorization. The Native API path is read-only; controller output is
+limited to supported `phos-hw` capabilities. See
+[connectivity architecture](architecture/universal-connectivity.md) and each
+provider guide for implementation and verification status.
+
 ## Start with the local face
 
 The documented eyes-only baseline is a **Raspberry Pi 3**, an attached

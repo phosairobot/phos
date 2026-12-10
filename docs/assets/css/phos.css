@@ -1409,3 +1409,22 @@
     transform: none;
   }
 }
+
+/* Shared architecture diagrams keep their native aspect ratio on narrow pages. */
+.md-typeset .phos-diagram {
+  display: block;
+  width: 100%;
+  height: auto;
+  max-width: 100%;
+  margin: 1.25rem auto;
+}
+
+.md-typeset .phos-demo-video {
+  width: min(100%, 34rem);
+  margin: 1rem 0;
+}
+
+.md-typeset .phos-landing-hero .phos-diagram {
+  width: min(100%, 44rem);
+  margin: 2rem auto 0;
+}

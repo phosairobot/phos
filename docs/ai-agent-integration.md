@@ -5,10 +5,44 @@ hide:
 
 # AI Agent Integration
 
-PHOS provides **Physical I/O for AI Agents** through the Model Context
-Protocol (MCP). An agent connects through a standard MCP client; PHOS keeps
-device access, observation validation, and supported physical outputs inside
-its runtime. PHOS is an integration boundary, not an agent orchestrator.
+PHOS provides a physical I/O layer through the Model Context Protocol (MCP).
+The external agent and its host decide what to ask and when to reason. PHOS
+provides qualified physical context and executes supported, authorized requests
+through its local runtime. PHOS does not automatically invoke an LLM when a
+physical observation changes.
+
+[![The external agent and host own reasoning while PHOS owns physical observation, authorization and execution](assets/diagrams/separation-of-responsibilities.svg){ .phos-diagram }](assets/diagrams/separation-of-responsibilities.svg)
+
+## Host, client and PHOS
+
+The **host** runs the agent workflow and decides whether to invoke its model.
+Its **MCP client** connects to PHOS's Streamable HTTP MCP server, retrieves
+Resources and calls tools. A client must support the relevant transport and
+features; compatibility is not guaranteed for every MCP product. PHOS checks
+the configured agent identity, permission profile and current capability before
+returning protected data or executing a supported action. Device drivers and
+GPIO remain behind PHOS services.
+
+`phos_get_status` works as a first tool call. `phos_get_physical_context`
+retrieves current semantic context, including separately authorized external
+observations when present. Read-only Resources such as `phos://physical-context`
+offer another retrieval path. A `standard` agent may request supported
+expressive outputs such as `phos_set_expression` or `phos_speak`; an `observer`
+agent cannot. See the [tool, Resource and permission inventory](mcp.md).
+
+## React to changes
+
+[![A PHOS resource change produces a URI-only cue; the MCP client rereads the resource and the external host decides whether to reason](assets/diagrams/event-driven-awareness.svg){ .phos-diagram }](assets/diagrams/event-driven-awareness.svg)
+
+Clients that support MCP revision `2026-07-28` and `subscriptions/listen` can
+listen for selected Resource changes. A notification contains a URI only. The
+client must call `resources/read` for current data; the host then decides
+whether to invoke the agent. Delivery is best effort, with no replay, and
+ordinary numeric samples and camera snapshots do not generate these cues.
+PHOS currently authenticates subscription requests but does not check the
+requested URI's read permission at registration or broadcast. Cue timing can
+therefore reveal change metadata; Resource reads remain permission checked.
+See the [subscription contract and limitation](mcp.md#async-resource-change-subscriptions).
 
 ## Choose an integration path
 
