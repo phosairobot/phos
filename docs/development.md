@@ -149,6 +149,21 @@ contains these top-level sections: `web`, `mqtt`, `esphome`, `mcp`, `agents`,
 and `logging`. Optional capabilities are controlled by their configuration;
 their presence in the schema does not mean they are enabled.
 
+`display.backend` selects `auto`, `tk`, or `memory`. `auto` probes Tk in an
+isolated subprocess with a bounded timeout, exercising the configured
+fullscreen mode: it selects Tk when graphical initialization succeeds and the
+memory display otherwise. The selection does
+not inspect simulation settings. The probe handles native Tk initialization
+failure without risking the main process, but a successful probe cannot
+guarantee that the graphical session remains available later. Choose `memory`
+for deterministic headless operation; it does not enable simulated
+observations. Choose `tk` to explicitly require graphical output. Simulation
+does not require headless execution, and headless execution is not a simulation
+mode. Workflows that require headless operation must select `memory` explicitly.
+The explicit `tk` choice bypasses auto-detection and should be used when
+graphical rendering is required and startup should fail if it cannot be
+provided. This setting takes effect at startup and requires a PHOS restart.
+
 See [the canonical file](https://github.com/phosairobot/phos/blob/main/config/phos.yaml)
 for the complete structure and defaults. To start from the repository root:
 

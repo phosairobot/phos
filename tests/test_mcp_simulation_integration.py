@@ -71,6 +71,9 @@ def _reserve_port() -> socket.socket:
 def _simulation_config(tmp_path, scenario: str, port: int) -> RuntimeConfig:
     document = load_document()
     document["simulation"] = {"enabled": True, "scenario_file": str((Path.cwd() / "simulation/scenarios" / scenario).resolve())}
+    # This transport regression exercises deterministic headless execution;
+    # simulation itself does not imply a display backend.
+    document["display"]["backend"] = "memory"
     document["mcp"].update({"enabled": True, "host": "127.0.0.1", "port": port, "path": "/mcp",
                             "authentication": {"mode": "bearer", "anonymous_permission_profile": "observer"}})
     document["agents"] = {"default_agent": "observer", "entries": [{"id": "observer", "display_name": "Observer",

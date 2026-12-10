@@ -64,9 +64,12 @@ export PHOS_MCP_TOKEN="$(PYTHONPATH=src .venv/bin/python -m robot.simulation cre
 PYTHONPATH=src .venv/bin/python -m robot.main --config /absolute/path/to/simulation.yaml
 ```
 
-Simulation selects the in-memory display adapter automatically and does not open
-a graphical session. MCP remains loopback-only by default and bearer
-authentication remains enabled; do not switch authentication off for a demo.
+The preparation command explicitly writes `display.backend: memory` so this
+Cookbook workflow is deterministic and does not open a graphical session. This
+is a headless workflow choice; simulation itself can use graphical output when
+`display.backend` is independently configured as `auto` or `tk`. MCP remains
+loopback-only by default and bearer authentication remains enabled; do not
+switch authentication off for a demo.
 
 Rotate with `credential --rotate`; revoke with `credential --revoke`. Credentials
 are stored only in PHOS's encrypted secret store and never in YAML or scenario files.

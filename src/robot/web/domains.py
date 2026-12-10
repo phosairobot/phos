@@ -64,7 +64,7 @@ GROUPS = {
 
 # The unified Settings editor keeps the existing canonical groups and schema;
 # it changes navigation only, not configuration meaning or validation.
-GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.fullscreen"), None), *GROUPS["display"][1:3]]
+GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.backend", "display.fullscreen"), None), *GROUPS["display"][1:3]]
 GROUPS["eyes"] = [("eyes", "Eye appearance", ("display.iris_color", "display.base_visual_source", "display.environment_overlays_enabled"), None)]
 GROUPS["runtime_vision"] = [GROUPS["vision"][0], GROUPS["vision"][2], GROUPS["vision"][3]]
 GROUPS["runtime_camera_preview"] = [GROUPS["vision"][1]]

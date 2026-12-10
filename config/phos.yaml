@@ -39,6 +39,7 @@ display:
   width: 800
   height: 600
   fps: 30
+  backend: auto
   fullscreen: true
   transition_seconds: 0.18
   iris_color: "#28CEEB"

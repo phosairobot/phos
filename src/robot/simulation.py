@@ -30,6 +30,7 @@ def prepare_config(source: Path, output: Path, scenario: Path, *, mcp_host: str 
     from robot.config import RuntimeConfig, atomic_write_text, load_document
     document = load_document(source)
     document["simulation"] = {"enabled": True, "scenario_file": str(Path(scenario).resolve())}
+    document["display"]["backend"] = "memory"
     document["mcp"]["host"] = mcp_host
     document["mcp"]["authentication"] = {"mode": "bearer", "anonymous_permission_profile": "observer"}
     document["agents"] = {"default_agent": "simulation-observer", "entries": [{

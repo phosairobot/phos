@@ -2283,6 +2283,18 @@ def test_domain_pages_partition_canonical_fields_and_are_protected(setup):
     assert client.get("/configuration/not-an-area").status_code == 404
 
 
+def test_display_backend_uses_canonical_web_configuration(setup):
+    app, path, _ = setup
+    client = authorize(app)
+    page = client.get("/configuration/appearance").get_data(as_text=True)
+    assert 'name="display.backend"' in page
+
+    data = form(client, "appearance")
+    data["display.backend"] = "memory"
+    assert client.post("/configuration/appearance", data=data).status_code == 302
+    assert RuntimeConfig.from_file(path).display_backend == "memory"
+
+
 def test_each_domain_save_preserves_other_domains_and_rejects_injected_fields(setup):
     app, path, _ = setup
     client = authorize(app)

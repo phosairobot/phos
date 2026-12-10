@@ -37,6 +37,7 @@ from robot.core.expression_reaction import ExpressionReactionPolicy
 from robot.core.startup import StartupReadiness, StartupState
 from robot.ui import (CameraPreviewSettings, CameraPreviewView, EyeDisplay, EyeRenderer, LEDRingController,
                       LEDRingSettings, MemoryEyeDisplay, TkEyeDisplay)
+from robot.ui.display_detection import graphical_environment_available
 from robot.ui.backgrounds import BackgroundResolver
 from robot.ui.eye_safe import EyeSafeResolver
 from robot.ui.state_effects import StateEffectResolver
@@ -64,6 +65,21 @@ from robot.admin_access import AdminOverlayState, NetworkInfoService, QRMatrixCa
 from robot.services.temporal_history import TemporalHistoryService
 
 logger = logging.getLogger(__name__)
+
+
+def _configured_eye_display(backend: str, *, fullscreen: bool = True) -> EyeDisplay:
+    """Resolve output backend from display configuration and GUI availability."""
+    if backend == "memory":
+        # MemoryEyeDisplay keeps histories for tests by default. A long-running
+        # headless runtime retains only current data, including admin overlays.
+        return MemoryEyeDisplay(history_limit=1)
+    if backend == "auto":
+        if not graphical_environment_available(fullscreen=fullscreen):
+            return MemoryEyeDisplay(history_limit=1)
+        return TkEyeDisplay()
+    if backend == "tk":
+        return TkEyeDisplay()
+    raise ValueError(f"Unsupported display backend: {backend}")
 
 
 def _esphome_authorization_only(current, replacement):
@@ -1454,7 +1470,8 @@ def build_runtime(
         EyeRenderer(width=config.display_width, height=config.display_height,
                     transition_seconds=config.display_transition_seconds, iris_color=config.iris_color,
                     shape=config.eye_shape),
-        eye_display or (MemoryEyeDisplay() if config.simulation_enabled else TkEyeDisplay()),
+        eye_display if eye_display is not None else _configured_eye_display(
+            config.display_backend, fullscreen=config.fullscreen),
         lambda: behavior_engine.face_state,
         fps=config.display_fps,
         fullscreen=config.fullscreen,

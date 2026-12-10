@@ -250,12 +250,19 @@ class EyeDisplay(ABC):
 
 
 class MemoryEyeDisplay(EyeDisplay):
-    """Headless display adapter used by tests."""
+    """Headless display adapter used by tests and configured headless runtime."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, history_limit: Optional[int] = None) -> None:
+        if history_limit is not None and (type(history_limit) is not int or history_limit <= 0):
+            raise ValueError("history_limit must be a positive integer or None")
+        self._history_limit = history_limit
         self.frames: List[EyeFrame] = []
         self.startup_frames: List[tuple[str, str]] = []
         self.admin_overlays: List[AdminOverlayState] = []
+
+    def _retain_latest(self, history: list) -> None:
+        if self._history_limit is not None and len(history) > self._history_limit:
+            del history[:-self._history_limit]
 
     def open(self, width: int, height: int, *, fullscreen: bool) -> None:
         return None
@@ -264,9 +271,11 @@ class MemoryEyeDisplay(EyeDisplay):
              preview_settings: Optional[CameraPreviewSettings] = None, *, background: Optional[BackgroundAsset] = None,
              eye_safe: Optional[EyeSafeParams] = None, state_effect: Optional[StateEffectParams] = None, effect_timestamp: float = 0.0, transient_overlay: Optional[OverlayViewState] = None) -> None:
         self.frames.append(frame)
+        self._retain_latest(self.frames)
 
     def draw_startup(self, *, state: str, message: str, image_path=None, title="PHOS", subtitle="Starting...") -> None:
         self.startup_frames.append((state, message))
+        self._retain_latest(self.startup_frames)
 
     def poll_keys(self) -> List[str]:
         return []
@@ -276,6 +285,7 @@ class MemoryEyeDisplay(EyeDisplay):
 
     def set_admin_overlay(self, overlay: AdminOverlayState) -> None:
         self.admin_overlays.append(overlay)
+        self._retain_latest(self.admin_overlays)
 
 
 class TkEyeDisplay(EyeDisplay):

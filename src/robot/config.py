@@ -389,7 +389,7 @@ _SCHEMA = {
                    "anonymous_mcp_use_default_agent_skin": "anonymous_mcp_use_default_agent_skin",
                    "presentation_owner": {"agent_id": "presentation_owner_agent_id"}},
     "display": {"width": "display_width", "height": "display_height", "fps": "display_fps",
-                "fullscreen": "fullscreen", "transition_seconds": "display_transition_seconds",
+                "backend": "display_backend", "fullscreen": "fullscreen", "transition_seconds": "display_transition_seconds",
                 "iris_color": "iris_color", "eye_shape": "eye_shape", "base_visual_source": "base_visual_source",
                 "environment_overlays_enabled": "environment_overlays_enabled",
                 "backgrounds": {"enabled": "backgrounds_enabled", "idle": "background_idle",
@@ -683,6 +683,7 @@ class RuntimeConfig:
     display_width: int
     display_height: int
     display_fps: int
+    display_backend: str
     fullscreen: bool
     display_transition_seconds: float
     iris_color: str
@@ -857,6 +858,7 @@ class RuntimeConfig:
             interaction.setdefault("response_tts_enabled", False)
         display = document.get("display") if isinstance(document, dict) else None
         if isinstance(display, dict):
+            display.setdefault("backend", "auto")
             display.setdefault("backgrounds", {"enabled": False, "idle": None, "listening": None,
                                                 "thinking": None, "speaking": None, "sleeping": None,
                                                 "error": None, "max_upload_bytes": 4 * 1024 * 1024})
@@ -1253,6 +1255,8 @@ class RuntimeConfig:
             raise ConfigurationError("display.iris_color must be a supported preset name or #RRGGBB") from error
         if self.eye_shape not in {"classic_oval", "round", "expressive", "angular", "compact"}:
             raise ConfigurationError("display.eye_shape must be a supported eye shape")
+        if not isinstance(self.display_backend, str) or self.display_backend not in {"auto", "tk", "memory"}:
+            raise ConfigurationError("display.backend must be auto, tk, or memory")
         if self.base_visual_source not in {item.value for item in VisualSource}:
             raise ConfigurationError("display.base_visual_source must be manual, environment or state")
         if type(self.environment_overlays_enabled) is not bool:

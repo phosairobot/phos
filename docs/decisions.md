@@ -524,3 +524,51 @@ editor document. Current assessments compare the observation's captured source
 revision with the request's authorized assignment revision and require a new
 receipt after the changed assignment begins. Provider authorization, lifecycle
 generation, freshness, and native sensor availability remain separate gates.
+
+## ADR-032 — Native Python as the cross-platform reference distribution
+
+**Status:** Accepted (maintainer approval, 2026-12-10).
+
+PHOS uses one Python codebase, runtime, canonical configuration model, MCP
+implementation, application-service boundary, and authorization model. Native
+Python with platform-specific optional dependencies is the reference runtime
+for ordinary computers and physical-I/O deployments. Workstation support is
+introduced incrementally after platform-specific verification; Python 3.11 is
+the initial workstation MCP verification baseline. This does not change the
+global Python compatibility metadata or existing Raspberry Pi configurations.
+
+Runtime execution, display selection, and physical observation sources are
+independent. Display and simulation are separate subsystems: display selection
+controls graphical representation of PHOS state, while simulation controls
+observation generation only. `display.backend: auto` selects `TkEyeDisplay`
+when an isolated bounded Tk probe succeeds using the configured fullscreen
+mode, and `MemoryEyeDisplay` otherwise. The probe does not inspect simulation
+configuration. Explicit
+`display.backend: memory` always selects the memory display without probing or
+initializing Tk. Simulation does not require headless execution, and headless
+execution is not a simulation mode. Workflows that require deterministic
+headless execution must select `display.backend: memory` explicitly. The
+existing `robot.simulation prepare` workflow now writes that setting into its
+generated configuration; it does not change the simulation provider's
+requirements. Physical observations remain unavailable when no real providers
+are configured.
+
+The probe limits the risk of native Tk initialization terminating the main
+runtime process, but it cannot guarantee later window creation: the GUI session
+may disappear or become unusable after the probe succeeds.
+
+`display.backend: tk` remains an explicit override for deployments that require
+graphical rendering and prefer a visible startup failure over automatic
+headless fallback. `auto` is the safe workstation default; `memory` is the
+deterministic headless choice.
+
+Docker is optional and is not the primary installation prerequisite. A general
+Linux runtime container may be proposed later for demonstrated headless/server
+needs, but is outside this decision's P0.1 implementation. The existing
+OpenAI Cookbook/Agents SDK simulation files, scenarios, preparation and
+credential commands, examples, and documented workflows remain unchanged.
+Native OS installers, package publication, and new credential-bootstrap
+mechanisms are deferred. The cross-platform assessment is recorded in
+`docs-audit/cross-platform-installation-assessment.md`; the P0.1 root-cause,
+implementation, compatibility, and verification handoff is in
+`docs-audit/p0.1-headless-runtime.md`.
