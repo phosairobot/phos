@@ -321,9 +321,17 @@ def main() -> None:
                 capture_output=True,
                 text=True,
                 timeout=120,
+                env={
+                    **os.environ,
+                    "PIP_NO_INDEX": "1",
+                    "PIP_FIND_LINKS": str(wheelhouse),
+                },
             )
             if upgrade.returncode != 0:
-                raise RuntimeError(f"pipx upgrade exited with status {upgrade.returncode}")
+                output = "\n".join(part for part in (upgrade.stdout, upgrade.stderr) if part)
+                raise RuntimeError(
+                    f"pipx upgrade exited with status {upgrade.returncode}: {output[-2000:]}"
+                )
             installed = subprocess.run(
                 [pipx, "runpip", "phos-robot", "show", "phos-robot"],
                 capture_output=True,
