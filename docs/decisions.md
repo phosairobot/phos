@@ -575,3 +575,13 @@ does not add a credential-management system. The cross-platform assessment is re
 implementation, compatibility, and verification handoff is in
 `docs-audit/p0.1-headless-runtime.md`. P0.3 installation and artifact
 verification is recorded in `docs-audit/p0.3-native-installation.md`.
+
+The standard workstation installation includes Core, MCP, REST API, and Web
+Admin dependencies without extras; hardware-specific dependencies remain
+optional. New workstation configuration enables these services on loopback,
+keeps simulation and physical providers disabled, and preserves automatic
+display selection. Web Admin reuses the existing `PasswordStore` bootstrap
+password (`phos`) and mandatory first-login change. Its combined REST/Web
+listener must refuse non-loopback binding while that change is pending. This
+does not change existing configurations or the Raspberry Pi installation
+defaults. See `docs/workstation-installation.md` for first-run instructions.

@@ -43,7 +43,8 @@ def test_first_run_configuration_is_safe_canonical_and_persistent(tmp_path):
     assert config.mcp_authentication_mode == "bearer"
     assert config.agent_registry.default_identity.permission_profile.value == "observer"
     assert config.agent_registry.credential_refs == {"local-observer": "mcp.local_observer.token"}
-    assert config.web_enabled is False
+    assert config.web_enabled is True
+    assert config.web_host == "127.0.0.1"
     assert config.hardware_controller_enabled is False
     assert config.mqtt_enabled is False and config.esphome_enabled is False
     assert not config.voice_enabled and not config.tts_enabled

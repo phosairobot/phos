@@ -1134,6 +1134,7 @@ def test_api_authentication_returns_json_while_browser_pages_redirect(setup):
     assert response.status_code == 403
     assert response.is_json and response.json["error"]["code"] == "forbidden"
     assert response.headers.get("Location") is None
+    assert client.get("/api/v1/config", follow_redirects=False).status_code == 403
     authenticated = authorize(app)
     response = authenticated.get("/api/v1/status")
     assert response.status_code == 200 and response.is_json
@@ -2132,11 +2133,45 @@ def test_web_settings_use_canonical_validation(key, value, tmp_path):
 
 
 def test_web_server_uses_canonical_configured_host_and_port(tmp_path):
-    from robot.web.server import bind_address
+    from robot.web.server import bind_address, require_safe_bootstrap_bind
+    from robot.web.auth import PasswordStore
     document = load_document()
     document["web"].update(enabled=True, host="0.0.0.0", port=8081)
     config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
     assert bind_address(config.to_dict()) == ("0.0.0.0", 8081)
+
+    passwords = PasswordStore(tmp_path / ".phos-admin")
+    assert passwords.must_change and passwords.verify("phos")
+    with pytest.raises(RuntimeError, match="loopback"):
+        require_safe_bootstrap_bind("0.0.0.0", passwords)
+    with pytest.raises(RuntimeError, match="loopback"):
+        require_safe_bootstrap_bind("192.0.2.10", passwords)
+    require_safe_bootstrap_bind("127.0.0.1", passwords)
+    require_safe_bootstrap_bind("::1", passwords)
+    passwords.change("phos", PASSWORD, PASSWORD)
+    assert not passwords.must_change and passwords.verify(PASSWORD)
+    require_safe_bootstrap_bind("0.0.0.0", passwords)
+    assert PasswordStore(tmp_path / ".phos-admin").verify(PASSWORD)
+
+
+def test_web_worker_refuses_network_bind_during_bootstrap(tmp_path):
+    from robot.config import ConfigRepository
+    document = load_document()
+    document["web"].update(enabled=True, host="0.0.0.0")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    document["web"]["port"] = port
+    config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
+    path = tmp_path / "phos.yaml"
+    config.save(path)
+    worker = WebServer(ConfigRepository(path), config)
+    with pytest.raises(RuntimeError, match="default administrator password"):
+        worker.__enter__()
+    assert worker.process is None
+    assert PasswordStore(tmp_path / ".phos-admin").must_change
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", port))
 
 
 def test_real_web_worker_serves_and_releases_port(setup):

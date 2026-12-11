@@ -72,12 +72,16 @@ def _configured_eye_display(backend: str, *, fullscreen: bool = True) -> EyeDisp
     if backend == "memory":
         # MemoryEyeDisplay keeps histories for tests by default. A long-running
         # headless runtime retains only current data, including admin overlays.
+        logger.info("PHOS display backend selected: memory")
         return MemoryEyeDisplay(history_limit=1)
     if backend == "auto":
         if not graphical_environment_available(fullscreen=fullscreen):
+            logger.info("PHOS display backend selected: memory (no usable graphical session)")
             return MemoryEyeDisplay(history_limit=1)
+        logger.info("PHOS display backend selected: tk")
         return TkEyeDisplay()
     if backend == "tk":
+        logger.info("PHOS display backend selected: tk (explicit configuration)")
         return TkEyeDisplay()
     raise ValueError(f"Unsupported display backend: {backend}")
 

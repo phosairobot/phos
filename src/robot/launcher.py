@@ -34,7 +34,7 @@ def default_user_config_path() -> Path:
 def _initial_config(path: Path) -> RuntimeConfig:
     """Build safe workstation defaults from the canonical configuration."""
     document = load_document(DEFAULT_CONFIG_PATH)
-    document["web"]["enabled"] = False
+    document["web"].update({"enabled": True, "host": "127.0.0.1"})
     document["mqtt"]["enabled"] = False
     document["esphome"]["enabled"] = False
     document["simulation"] = {"enabled": False, "scenario_file": None}

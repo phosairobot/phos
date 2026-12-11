@@ -76,7 +76,7 @@ jobs:
           test -n "$sdist"
           python -m venv "$RUNNER_TEMP/phos-sdist-venv"
           sdist_python="$RUNNER_TEMP/phos-sdist-venv/bin/python"
-          "$sdist_python" -m pip install "${sdist}[mcp]"
+          "$sdist_python" -m pip install "$sdist"
           "$sdist_python" -m pip check
           "$RUNNER_TEMP/phos-sdist-venv/bin/phos" start --help
           "$sdist_python" -c 'from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()'
@@ -89,7 +89,7 @@ jobs:
           python -m venv "$env:RUNNER_TEMP\phos-sdist-venv"
           $python = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\python.exe"
           $phos = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\phos.exe"
-          & $python -m pip install "$($sdist.FullName)[mcp]"
+          & $python -m pip install "$($sdist.FullName)"
           & $python -m pip check
           & $phos start --help
           & $python -c "from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()"
@@ -109,10 +109,10 @@ jobs:
           test -n "$fixture"
           wheelhouse="$RUNNER_TEMP/phos-wheelhouse"
           mkdir -p "$wheelhouse"
-          python -m pip download --only-binary=:all: --dest "$wheelhouse" "${fixture}[mcp]"
+          python -m pip download --only-binary=:all: --dest "$wheelhouse" "$fixture"
           python -m pip download --only-binary=:all: --dest "$wheelhouse" pip
           started="$(python -c 'import time; print(time.monotonic())')"
-          pipx install --skip-maintenance --backend pip --python "$pipx_python" --pip-args="--no-index --find-links=$wheelhouse" 'phos-robot[mcp]'
+          pipx install --skip-maintenance --backend pip --python "$pipx_python" --pip-args="--no-index --find-links=$wheelhouse" phos-robot
           python -c 'import sys,time; print("pipx_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
           "$PIPX_HOME/venvs/phos-robot/bin/python" -m pip check
           export PHOS_CI_EXPECTED_MACHINE='${{ matrix.machine }}'
@@ -141,10 +141,10 @@ jobs:
           if (-not $fixture) { throw 'Built pipx upgrade fixture not found' }
           $wheelhouse = "$env:RUNNER_TEMP\phos-wheelhouse"
           New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
-          python -m pip download --only-binary=:all: --dest $wheelhouse "$($fixture.FullName)[mcp]"
+          python -m pip download --only-binary=:all: --dest $wheelhouse "$($fixture.FullName)"
           python -m pip download --only-binary=:all: --dest $wheelhouse pip
           $timer = [Diagnostics.Stopwatch]::StartNew()
-          pipx install --skip-maintenance --backend pip --python $pipxPython --pip-args "--no-index --find-links=$wheelhouse" "phos-robot[mcp]"
+          pipx install --skip-maintenance --backend pip --python $pipxPython --pip-args "--no-index --find-links=$wheelhouse" phos-robot
           $timer.Stop()
           Write-Host ("pipx_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
           & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" -m pip check

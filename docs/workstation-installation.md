@@ -8,11 +8,11 @@ classes:
 # Install PHOS on a workstation
 
 PHOS uses one native Python runtime on Linux, macOS, and Windows. The
-workstation install uses pipx to isolate the application and installs only the
-runtime and MCP dependencies; it does not install Raspberry Pi drivers,
-camera/audio providers, Web Admin, Docker, or simulation. The first run creates
-a validated user configuration and an observer credential, then starts the
-existing MCP server.
+workstation install uses pipx to isolate the application and installs the
+standard PHOS runtime, MCP server, REST API, and Web Admin dependencies. It does
+not install Raspberry Pi drivers or optional camera/audio providers. The first
+run creates a validated user configuration and observer credential, then starts
+all enabled standard interfaces.
 
 Python **3.11** is the initial workstation baseline. The package is named
 `phos-robot`; `phos` is its installed startup command. The PyPI project does
@@ -30,19 +30,18 @@ No administrator privileges are required to install PHOS itself.
 After the maintainer publishes the package to PyPI, install and start PHOS:
 
 ```bash
-pipx install --python 3.11 "phos-robot[mcp]"
+pipx install --python 3.11 phos-robot
 phos start
 ```
 
-The explicit `mcp` extra is required for the agent-connected runtime. It
-remains optional for other package uses. Do not install the aggregate `all`
-extra on a workstation; hardware and integration dependencies remain
-feature-specific.
+MCP, REST API, and Web Admin are included by default. Do not install the
+aggregate `all` extra on a workstation; hardware and external integrations
+remain optional.
 
 Until PyPI publication, install a maintainer-built local wheel with:
 
 ```bash
-pipx install --python 3.11 "/path/to/phos_robot-<version>-py3-none-any.whl[mcp]"
+pipx install --python 3.11 "/path/to/phos_robot-<version>-py3-none-any.whl"
 phos start
 ```
 
@@ -61,13 +60,13 @@ From a terminal:
 git clone https://github.com/phosairobot/phos.git
 cd phos
 python3.11 -m venv .venv
-.venv/bin/python -m pip install '.[mcp]'
+.venv/bin/python -m pip install .
 .venv/bin/phos start
 ```
 
-The venv keeps PHOS and its MCP dependencies isolated. No `all` extra is
-installed. Python and dependency downloads are separate prerequisites and their
-time depends on your network and package cache. The existing Raspberry Pi
+The venv keeps PHOS and its standard service dependencies isolated. No `all`
+extra is installed. Python and dependency downloads are separate prerequisites
+and their time depends on your network and package cache. The existing Raspberry Pi
 procedure remains in [Installation & setup](installation.md).
 
 On Windows PowerShell, use the Python launcher and venv scripts directory for
@@ -77,7 +76,7 @@ the source-checkout fallback:
 git clone https://github.com/phosairobot/phos.git
 Set-Location phos
 py -3.11 -m venv .venv
-.venv\Scripts\python -m pip install ".[mcp]"
+.venv\Scripts\python -m pip install .
 .venv\Scripts\phos.exe start
 ```
 
@@ -87,7 +86,17 @@ On first startup, `phos start` creates a complete configuration through PHOS's
 canonical `RuntimeConfig` validation and persistence path. It does not replace
 an existing config. The workstation defaults use `display.backend: auto`, keep
 simulation and physical providers disabled, and enable bearer-authenticated MCP
-on `127.0.0.1:8001`.
+on `127.0.0.1:8001`, plus REST API and Web Admin on `127.0.0.1:8080`. All
+service interfaces are loopback-bound by default. Camera and microphone remain
+disabled.
+
+The initial Web Admin password is **`phos`**. On the first login PHOS requires
+an immediate password change before granting access to administrative pages or
+operations. The Web Admin and REST listener refuses non-loopback binding while
+this mandatory change is pending. After changing the password locally, a
+trusted-LAN bind can be configured explicitly using the existing Web Admin
+network settings; restart PHOS to apply it. Do not expose the interface to the
+Internet.
 
 The initial agent has the **observer** permission profile. PHOS creates its
 bearer through the existing `AgentCredentialService`, stores it in the
@@ -103,11 +112,15 @@ protect against terminal scrollback, screen capture, shell/session recording,
 or a compromised host. Use a private session and clear recorded output under
 your organization's credential-handling policy.
 
-Configure the client for Streamable HTTP at:
+PHOS logs the actual MCP, REST API, and Web Admin endpoints after startup. The
+default endpoints are:
 
 ```text
 http://127.0.0.1:8001/mcp
 ```
+
+REST API: `http://127.0.0.1:8080/api/v1`; Web Admin:
+`http://127.0.0.1:8080/`.
 
 Supply the one-time token as `Authorization: Bearer <token>`. Read
 `phos://status` or call `phos_get_status` to verify the authenticated
@@ -144,7 +157,7 @@ pipx upgrade phos-robot
 For a source-checkout venv, upgrade after updating the source:
 
 ```bash
-.venv/bin/python -m pip install --upgrade '.[mcp]'
+.venv/bin/python -m pip install --upgrade .
 ```
 
 Use the corresponding `.venv\Scripts\python` path on Windows. Uninstall the
@@ -162,13 +175,10 @@ one-time display is lost, use the existing authenticated Web Admin at
 **Settings → Agents** to rotate or revoke the local observer credential. A
 rotation invalidates the old bearer and displays its replacement once; update
 the MCP client immediately. Revocation leaves the observer identity in place
-but blocks that bearer. Web Admin is disabled in workstation defaults. To use
-it for recovery, enable it only for a trusted local administration session,
-bind it to loopback, and follow [Web Admin's first-login and password-change
-procedure](web-administration.md#first-login-and-password-changes). Do not
-expose its bootstrap password or bearer on an untrusted network. On any PHOS
-instance with Web Admin already enabled, use its existing authenticated
-Settings → Agents page; no second credential store or CLI is needed.
+but blocks that bearer. Web Admin is enabled in workstation defaults and
+remains bound to loopback until its mandatory first-login password change is
+complete. Use its existing authenticated Settings → Agents page; no second
+credential store or CLI is needed.
 
 If startup runs without a TTY and the configured local observer credential is
 missing, PHOS does not issue one and exits with these recovery directions. It

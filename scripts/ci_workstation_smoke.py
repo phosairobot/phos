@@ -24,6 +24,11 @@ import time
 from zipfile import ZipFile
 from email.parser import BytesParser
 import traceback
+from html.parser import HTMLParser
+from urllib.error import HTTPError
+from urllib.parse import urlencode
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+import http.cookiejar
 
 
 class PipxUpgradeError(RuntimeError):
@@ -63,6 +68,17 @@ class OutputDrain:
         self._thread.join(timeout=3)
 
 
+class HiddenFields(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.values = {}
+
+    def handle_starttag(self, tag, attrs):
+        values = dict(attrs)
+        if tag == "input" and values.get("type") == "hidden" and values.get("name"):
+            self.values[values["name"]] = values.get("value", "")
+
+
 def create_config(root: Path):
     from robot.config import RuntimeConfig
     from robot.launcher import initialize_user_config
@@ -78,6 +94,7 @@ def create_config(root: Path):
     assert loaded.display_backend == "auto"
     assert not loaded.simulation_enabled
     assert loaded.mcp_enabled and loaded.mcp_host in {"127.0.0.1", "localhost"}
+    assert loaded.web_enabled and loaded.web_host in {"127.0.0.1", "::1"}
     assert all(not sensor["enabled"] for sensor in loaded.to_dict()["sensors"].values())
     assert not loaded.hardware_controller_enabled
     assert not loaded.mqtt_enabled and not loaded.esphome_enabled
@@ -87,6 +104,10 @@ def create_config(root: Path):
         port = probe.getsockname()[1]
     document = loaded.to_dict()
     document["mcp"]["port"] = port
+    with socket.socket() as probe:
+        probe.bind((loaded.web_host, 0))
+        web_port = probe.getsockname()[1]
+    document["web"]["port"] = web_port
     config = RuntimeConfig.from_dict(document, base_dir=config_path.parent)
     config.save(config_path)
     original_config = config_path.read_bytes()
@@ -220,7 +241,111 @@ async def wait_ready(process: subprocess.Popen[bytes], host: str, port: int) -> 
     raise TimeoutError("PHOS MCP listener did not become ready")
 
 
-def stop_runtime(process: subprocess.Popen[bytes], output: OutputDrain, host: str, port: int) -> None:
+def _request(opener, url, *, data=None):
+    request = Request(url, data=data, headers={"Accept": "text/html,application/json"})
+    try:
+        with opener.open(request, timeout=10) as response:
+            return response.status, response.read(), response.geturl()
+    except HTTPError as error:
+        return error.code, error.read(), error.geturl()
+
+
+def _csrf(opener, url):
+    status, body, _ = _request(opener, url)
+    assert status == 200
+    parser = HiddenFields()
+    parser.feed(body.decode("utf-8"))
+    assert "csrf_token" in parser.values
+    return parser.values["csrf_token"]
+
+
+def verify_web_bootstrap_and_rest(base_url: str):
+    opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    login_url = base_url + "/login"
+    password_url = base_url + "/password"
+    assert _request(opener, base_url + "/api/v1/status")[0] == 401
+    status, _, final_url = _request(opener, base_url + "/")
+    assert status == 200 and final_url.endswith("/login")
+    status, _, final_url = _request(opener, login_url, data=urlencode({
+        "csrf_token": _csrf(opener, login_url), "password": "phos"
+    }).encode())
+    assert status == 200 and final_url.endswith("/password")
+    assert _request(opener, base_url + "/api/v1/status")[0] == 403
+    assert _request(opener, base_url + "/")[2].endswith("/password")
+
+    # This test-only value is never printed or written into PHOS configuration.
+    replacement = "ci-only secure administrator phrase 2026"
+    status, _, final_url = _request(opener, password_url, data=urlencode({
+        "csrf_token": _csrf(opener, password_url), "current": "phos",
+        "new": replacement, "confirmation": replacement,
+    }).encode())
+    assert status == 200 and final_url.endswith("/login")
+    old_status, _, _ = _request(opener, login_url, data=urlencode({
+        "csrf_token": _csrf(opener, login_url), "password": "phos"
+    }).encode())
+    assert old_status == 401
+    status, _, final_url = _request(opener, login_url, data=urlencode({
+        "csrf_token": _csrf(opener, login_url), "password": replacement
+    }).encode())
+    assert status == 200 and final_url.endswith("/")
+    status, body, _ = _request(opener, base_url + "/api/v1/status")
+    assert status == 200 and json.loads(body)
+    status, body, _ = _request(opener, base_url + "/api/v1/config")
+    assert status == 200 and json.loads(body)
+    status, body, _ = _request(opener, base_url + "/")
+    assert status == 200 and b"PHOS" in body
+    status, body, _ = _request(opener, base_url + "/static/admin.css")
+    assert status == 200 and b"" != body
+    return replacement
+
+
+def verify_web_restart_and_rest(base_url: str, replacement: str):
+    opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
+    login_url = base_url + "/login"
+    old_status, _, _ = _request(opener, login_url, data=urlencode({
+        "csrf_token": _csrf(opener, login_url), "password": "phos"
+    }).encode())
+    assert old_status == 401
+    status, _, final_url = _request(opener, login_url, data=urlencode({
+        "csrf_token": _csrf(opener, login_url), "password": replacement
+    }).encode())
+    assert status == 200 and final_url.endswith("/")
+    assert _request(opener, base_url + "/api/v1/status")[0] == 200
+    assert _request(opener, base_url + "/api/v1/config")[0] == 200
+    assert _request(opener, base_url + "/static/admin.css")[0] == 200
+
+
+def verify_bootstrap_bind_guard(root: Path):
+    from robot.config import ConfigRepository, RuntimeConfig
+    from robot.launcher import initialize_user_config
+    from robot.web.auth import PasswordStore
+    from robot.web.server import WebServer
+
+    path = root / "bootstrap bind guard" / "PHOS café" / "phos.yaml"
+    config, _ = initialize_user_config(path)
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
+    document = config.to_dict()
+    document["web"].update(enabled=True, host="0.0.0.0", port=port)
+    config = RuntimeConfig.from_dict(document, base_dir=path.parent)
+    config.save(path)
+    worker = WebServer(ConfigRepository(path), config)
+    try:
+        worker.__enter__()
+    except RuntimeError as error:
+        assert "default administrator password" in str(error)
+    else:
+        worker.__exit__(None, None, None)
+        raise AssertionError("Web Admin started on a network interface with the bootstrap password")
+    passwords = PasswordStore(path.parent / ".phos-admin")
+    assert passwords.must_change and passwords.verify("phos")
+    with socket.socket() as sock:
+        sock.bind(("0.0.0.0", port))
+
+
+def stop_runtime(process: subprocess.Popen[bytes], output: OutputDrain, host: str, port: int,
+                 web_host: str, web_port: int) -> None:
     if os.name == "nt":
         process.send_signal(signal.CTRL_BREAK_EVENT)
     else:
@@ -239,16 +364,17 @@ def stop_runtime(process: subprocess.Popen[bytes], output: OutputDrain, host: st
     output.join()
     assert code == 0, f"PHOS exited with unexpected shutdown status {code}"
     assert not output.token_seen, "PHOS wrote the bearer credential to process output"
-    deadline = time.monotonic() + 5
-    while time.monotonic() < deadline:
-        try:
-            with socket.create_connection((host, port), timeout=.1):
-                pass
-        except OSError:
-            break
-        time.sleep(.1)
-    else:
-        raise AssertionError("PHOS MCP port remained open after shutdown")
+    for service_host, service_port, name in ((host, port, "MCP"), (web_host, web_port, "Web/REST")):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            try:
+                with socket.create_connection((service_host, service_port), timeout=.1):
+                    pass
+            except OSError:
+                break
+            time.sleep(.1)
+        else:
+            raise AssertionError(f"PHOS {name} port remained open after shutdown")
 
 
 def main() -> None:
@@ -295,16 +421,20 @@ def main() -> None:
     with temporary_directory as directory:
         root = Path(directory)
         verify_redirected_first_start(executable, root)
+        verify_bootstrap_bind_guard(root)
         config_path, config, token, original_config, secret_before, key_before = create_config(root)
         host, port = config.mcp_host, config.mcp_port
+        web_host, web_port = config.web_host, config.web_port
+        web_base = f"http://{web_host}:{web_port}"
         first_start = time.monotonic()
         process, output = start_runtime(executable, config_path, token, root)
         try:
             asyncio.run(wait_ready(process, host, port))
             first_ready = time.monotonic() - first_start
             first_context = asyncio.run(interact(f"http://{host}:{port}{config.mcp_path}", token))
+            admin_password = verify_web_bootstrap_and_rest(web_base)
             first_total = time.monotonic() - first_start
-            stop_runtime(process, output, host, port)
+            stop_runtime(process, output, host, port, web_host, web_port)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -316,6 +446,8 @@ def main() -> None:
 
         assert config_path.read_bytes() == original_config
         secret_dir = config_path.parent / ".phos-secrets"
+        admin_path = config_path.parent / ".phos-admin" / "password.json"
+        admin_before = admin_path.read_bytes()
         assert (secret_dir / "secrets.enc").read_bytes() == secret_before
         assert (secret_dir / "secret.key").read_bytes() == key_before
 
@@ -364,6 +496,7 @@ def main() -> None:
             assert config_path.read_bytes() == original_config
             assert (secret_dir / "secrets.enc").read_bytes() == secret_before
             assert (secret_dir / "secret.key").read_bytes() == key_before
+            assert admin_path.read_bytes() == admin_before
 
         restart_start = time.monotonic()
         process, output = start_runtime(executable, config_path, token, root)
@@ -371,7 +504,8 @@ def main() -> None:
             asyncio.run(wait_ready(process, host, port))
             restart_ready = time.monotonic() - restart_start
             asyncio.run(interact(f"http://{host}:{port}{config.mcp_path}", token))
-            stop_runtime(process, output, host, port)
+            verify_web_restart_and_rest(web_base, admin_password)
+            stop_runtime(process, output, host, port, web_host, web_port)
         finally:
             if process.poll() is None:
                 process.terminate()
@@ -383,6 +517,7 @@ def main() -> None:
         assert config_path.read_bytes() == original_config
         assert (secret_dir / "secrets.enc").read_bytes() == secret_before
         assert (secret_dir / "secret.key").read_bytes() == key_before
+        assert admin_path.read_bytes() == admin_before
         assert not output.token_seen
 
         if persistent_root is not None:
@@ -390,6 +525,7 @@ def main() -> None:
                 "config": config_path,
                 "secrets": secret_dir / "secrets.enc",
                 "key": secret_dir / "secret.key",
+                "admin": admin_path,
             }
             (persistent_root / "ci-persistence.json").write_text(
                 json.dumps({

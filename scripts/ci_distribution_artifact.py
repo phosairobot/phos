@@ -99,15 +99,16 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             for requirement in requirements
             if requirement.marker is None or "extra" not in str(requirement.marker)
         }
-        if base != {"pyyaml", "cryptography"}:
-            fail(f"unexpected base dependencies: {sorted(base)}")
-        if not any(
-            requirement.name.lower() == "mcp"
-            and requirement.marker is not None
-            and "extra == \"mcp\"" in str(requirement.marker)
-            for requirement in requirements
-        ):
-            fail("MCP dependency is not isolated behind the mcp extra")
+        expected_base = {
+            "pyyaml", "cryptography", "mcp", "flask", "flask-wtf", "werkzeug", "waitress", "qrcode"
+        }
+        if base != expected_base:
+            fail(f"unexpected standard dependencies: {sorted(base)}")
+        if not metadata.get("Requires-Python", "").startswith(">=3.11"):
+            fail("standard interfaces require package metadata to declare Python >=3.11")
+        extras = set(metadata.get_all("Provides-Extra", []))
+        if not {"mcp", "web", "all"}.issubset(extras):
+            fail(f"legacy dependency extras are missing: {sorted(extras)}")
 
     with tarfile.open(sdists[0], "r:gz") as sdist:
         names = {member.name for member in sdist.getmembers() if member.isfile()}
@@ -128,7 +129,7 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
 
     print(
         f"distribution artifacts passed: {metadata['Name']} {metadata['Version']}; "
-        f"base dependencies={sorted(base)}; wheel_files={wheel_file_count}"
+        f"standard dependencies={sorted(base)}; wheel_files={wheel_file_count}"
     )
     if pipx_upgrade_fixture:
         build_pipx_upgrade_fixture(Path.cwd(), directory, metadata["Version"])

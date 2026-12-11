@@ -251,6 +251,13 @@ cached network information refreshes (at most every 30 seconds).
    and its confirmation. Prefer a long, unique passphrase.
 4. Log in again using the new password. Configuration is now available.
 
+New workstation configurations enable Web Admin and REST on loopback. While
+`PasswordStore` still marks the bootstrap password as requiring change, PHOS
+refuses to start their shared listener on a non-loopback address. After the
+mandatory password change, an operator may explicitly configure a trusted-LAN
+address and restart PHOS. Existing configuration and credential files are not
+rewritten by this protection.
+
 Use **Change password** later; current password and confirmation are required.
 Every successful change ends all sessions, including your own. **Log out** also
 invalidates that session on the server. Sessions expire after 30 minutes from

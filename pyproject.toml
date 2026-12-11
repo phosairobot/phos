@@ -5,8 +5,17 @@ description = "Open-source physical I/O layer for AI agents"
 readme = "README.md"
 license = "Apache-2.0"
 license-files = ["LICENSE", "NOTICE"]
-requires-python = ">=3.10"
-dependencies = ["PyYAML>=6.0,<7", "cryptography>=48,<49"]
+requires-python = ">=3.11"
+dependencies = [
+    "PyYAML>=6.0,<7",
+    "cryptography>=48,<49",
+    "mcp>=2.0,<3",
+    "Flask>=3.1,<4",
+    "Flask-WTF>=1.2,<2",
+    "Werkzeug>=3.1,<4",
+    "waitress>=3.0.2,<4",
+    "qrcode>=7.4,<9",
+]
 
 [project.urls]
 Homepage = "https://phosairobot.github.io/phos/"
@@ -24,7 +33,7 @@ esphome = ["aioesphomeapi>=46,<46.29; python_version >= '3.11'", "zeroconf>=0.13
 environmental = ["RPi.bme280>=0.2.4,<0.3", "bmp280>=1.0.0,<2", "smbus2>=0.4,<1"]
 bmp280 = ["bmp280>=1.0.0,<2", "smbus2>=0.4,<1"]
 bme280 = ["RPi.bme280>=0.2.4,<0.3", "smbus2>=0.4,<1"]
-web = ["Flask>=3.1,<4", "Flask-WTF>=1.2,<2", "Werkzeug>=3.1,<4", "waitress>=3.0.2,<4", "qrcode>=7.4,<9"]
+web = []
 aws = ["boto3>=1.34"]
 vision = [
     # Raspberry Pi OS supplies the sole cv2 provider (python3-opencv) so it
@@ -32,7 +41,7 @@ vision = [
     "picamera2>=0.3",
 ]
 voice = ["audioop-lts>=0.2.2,<0.3; python_version >= '3.13'", "cartesia>=3.5.1,<4", "elevenlabs>=2,<3", "piper-tts>=1.3,<2", "vosk>=0.3.44,<0.4"]
-mcp = ["mcp>=2.0,<3; python_version >= '3.11'"]
+mcp = []
 all = [
     "phos-robot[imu,led-ring,hardware-controller,environmental,web,aws,vision,voice,mcp,mqtt,esphome]",
 ]
