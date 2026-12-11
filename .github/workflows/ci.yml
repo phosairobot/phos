@@ -54,51 +54,102 @@ jobs:
         if: runner.os == 'Windows'
         shell: powershell
         run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
-      - name: Build workstation wheel
-        if: runner.os != 'Windows'
-        shell: bash
-        run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/phos-wheel" .
-      - name: Build workstation wheel (Windows)
-        if: runner.os == 'Windows'
-        shell: powershell
-        run: python -m pip wheel --no-deps --wheel-dir "$env:RUNNER_TEMP\phos-wheel" .
-      - name: Install wheel and verify public entry point
+      - name: Build wheel and source distribution
         if: runner.os != 'Windows'
         shell: bash
         run: |
-          wheel="$(find "$RUNNER_TEMP/phos-wheel" -maxdepth 1 -name 'phos_robot-*.whl' -print -quit)"
-          test -n "$wheel"
-          python -m venv "$RUNNER_TEMP/phos-venv"
-          started="$(python -c 'import time; print(time.monotonic())')"
-          "$RUNNER_TEMP/phos-venv/bin/python" -m pip install "${wheel}[mcp]"
-          python -c 'import sys,time; print("wheel_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
-          "$RUNNER_TEMP/phos-venv/bin/python" -m pip check
-          "$RUNNER_TEMP/phos-venv/bin/phos" start --help
-      - name: Install wheel and verify public entry point (Windows)
+          python -m pip install build pipx
+          python -m build --sdist --wheel --outdir "$RUNNER_TEMP/phos-dist" .
+          python scripts/ci_distribution_artifact.py "$RUNNER_TEMP/phos-dist" --pipx-upgrade-fixture
+      - name: Build wheel and source distribution (Windows)
         if: runner.os == 'Windows'
         shell: powershell
         run: |
-          $wheel = Get-ChildItem "$env:RUNNER_TEMP\phos-wheel\phos_robot-*.whl" | Select-Object -First 1
-          if (-not $wheel) { throw 'Built PHOS wheel not found' }
-          python -m venv "$env:RUNNER_TEMP\phos-venv"
-          $python = "$env:RUNNER_TEMP\phos-venv\Scripts\python.exe"
-          $phos = "$env:RUNNER_TEMP\phos-venv\Scripts\phos.exe"
-          $timer = [Diagnostics.Stopwatch]::StartNew()
-          & $python -m pip install "$($wheel.FullName)[mcp]"
-          $timer.Stop()
-          Write-Host ("wheel_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
+          python -m pip install build pipx
+          python -m build --sdist --wheel --outdir "$env:RUNNER_TEMP\phos-dist" .
+          python scripts/ci_distribution_artifact.py "$env:RUNNER_TEMP\phos-dist" --pipx-upgrade-fixture
+      - name: Install source distribution
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sdist="$(find "$RUNNER_TEMP/phos-dist" -maxdepth 1 -name 'phos_robot-*.tar.gz' -print -quit)"
+          test -n "$sdist"
+          python -m venv "$RUNNER_TEMP/phos-sdist-venv"
+          sdist_python="$RUNNER_TEMP/phos-sdist-venv/bin/python"
+          "$sdist_python" -m pip install "${sdist}[mcp]"
+          "$sdist_python" -m pip check
+          "$RUNNER_TEMP/phos-sdist-venv/bin/phos" start --help
+          "$sdist_python" -c 'from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()'
+      - name: Install source distribution (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $sdist = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\phos_robot-*.tar.gz" | Select-Object -First 1
+          if (-not $sdist) { throw 'Built PHOS source distribution not found' }
+          python -m venv "$env:RUNNER_TEMP\phos-sdist-venv"
+          $python = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\python.exe"
+          $phos = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\phos.exe"
+          & $python -m pip install "$($sdist.FullName)[mcp]"
           & $python -m pip check
           & $phos start --help
-      - name: Run installed-wheel runtime and MCP smoke
+          & $python -c "from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()"
+      - name: Install wheel with pipx and run installed-package smoke
         if: runner.os != 'Windows'
         shell: bash
-        working-directory: ${{ runner.temp }}
-        run: "$RUNNER_TEMP/phos-venv/bin/python \"$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py\""
-      - name: Run installed-wheel runtime and MCP smoke (Windows)
+        run: |
+          wheel="$(find "$RUNNER_TEMP/phos-dist" -maxdepth 1 -name 'phos_robot-*.whl' -print -quit)"
+          test -n "$wheel"
+          export PIPX_HOME="$RUNNER_TEMP/phos-pipx"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/phos-pipx-bin"
+          export PIPX_MAN_DIR="$RUNNER_TEMP/phos-pipx-man"
+          fixture="$(find "$RUNNER_TEMP/phos-dist/pipx-upgrade-fixture" -maxdepth 1 -name 'phos_robot-0.0.0-*.whl' -print -quit)"
+          test -n "$fixture"
+          wheelhouse="$RUNNER_TEMP/phos-wheelhouse"
+          mkdir -p "$wheelhouse"
+          python -m pip download --only-binary=:all: --dest "$wheelhouse" "${fixture}[mcp]"
+          python -m pip download --only-binary=:all: --dest "$wheelhouse" pip
+          started="$(python -c 'import time; print(time.monotonic())')"
+          pipx install --skip-maintenance --python "$RUNNER_TEMP/phos-sdist-venv/bin/python" --pip-args="--no-index --find-links=$wheelhouse" 'phos-robot[mcp]'
+          python -c 'import sys,time; print("pipx_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
+          "$PIPX_HOME/venvs/phos-robot/bin/python" -m pip check
+          export PHOS_CI_EXPECTED_MACHINE='${{ matrix.machine }}'
+          export PHOS_CI_ENTRYPOINT="$PIPX_BIN_DIR/phos"
+          export PHOS_CI_PIPX="$(command -v pipx)"
+          export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-user-data"
+          export PHOS_CI_UPGRADE_WHEEL="$wheel"
+          export PHOS_CI_PIPX_WHEELHOUSE="$wheelhouse"
+          "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          pipx uninstall phos-robot
+          python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
+      - name: Install wheel with pipx and run installed-package smoke (Windows)
         if: runner.os == 'Windows'
         shell: powershell
-        working-directory: ${{ runner.temp }}
-        run: '& "$env:RUNNER_TEMP\phos-venv\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"'
+        run: |
+          $wheel = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\phos_robot-*.whl" | Select-Object -First 1
+          if (-not $wheel) { throw 'Built PHOS wheel not found' }
+          $env:PIPX_HOME = "$env:RUNNER_TEMP\phos-pipx"
+          $env:PIPX_BIN_DIR = "$env:RUNNER_TEMP\phos-pipx-bin"
+          $env:PIPX_MAN_DIR = "$env:RUNNER_TEMP\phos-pipx-man"
+          $fixture = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\pipx-upgrade-fixture\phos_robot-0.0.0-*.whl" | Select-Object -First 1
+          if (-not $fixture) { throw 'Built pipx upgrade fixture not found' }
+          $wheelhouse = "$env:RUNNER_TEMP\phos-wheelhouse"
+          New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
+          python -m pip download --only-binary=:all: --dest $wheelhouse "$($fixture.FullName)[mcp]"
+          python -m pip download --only-binary=:all: --dest $wheelhouse pip
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          pipx install --skip-maintenance --python "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\python.exe" --pip-args "--no-index --find-links=$wheelhouse" "phos-robot[mcp]"
+          $timer.Stop()
+          Write-Host ("pipx_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" -m pip check
+          $env:PHOS_CI_EXPECTED_MACHINE = '${{ matrix.machine }}'
+          $env:PHOS_CI_ENTRYPOINT = "$env:PIPX_BIN_DIR\phos.exe"
+          $env:PHOS_CI_PIPX = (Get-Command pipx).Source
+          $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-user-data"
+          $env:PHOS_CI_UPGRADE_WHEEL = $wheel.FullName
+          $env:PHOS_CI_PIPX_WHEELHOUSE = $wheelhouse
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          pipx uninstall phos-robot
+          python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
 
   software-tests:
     if: github.event_name != 'release'

@@ -6,6 +6,8 @@ the production interactive-terminal issuance policy is not bypassed.
 from __future__ import annotations
 
 import asyncio
+from contextlib import nullcontext
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +20,8 @@ import sys
 import tempfile
 import threading
 import time
+from zipfile import ZipFile
+from email.parser import BytesParser
 import traceback
 
 
@@ -259,7 +263,8 @@ def main() -> None:
     checkout = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
     assert not package_path.is_relative_to(checkout), "runtime imported from the source checkout"
     entry_name = "phos.exe" if os.name == "nt" else "phos"
-    entry = Path(sys.executable).absolute().parent / entry_name
+    entry = Path(os.environ["PHOS_CI_ENTRYPOINT"]) if os.environ.get("PHOS_CI_ENTRYPOINT") else (
+        Path(sys.executable).absolute().parent / entry_name)
     executable = str(entry) if entry.is_file() else shutil.which("phos")
     assert executable is not None, "installed phos entry point not found"
     help_result = subprocess.run([executable, "start", "--help"], capture_output=True, text=True)
@@ -269,7 +274,14 @@ def main() -> None:
     if os.name == "nt":
         temporary_parent = Path(os.environ["APPDATA"])
         assert temporary_parent.is_dir()
-    with tempfile.TemporaryDirectory(prefix="PHOS workstation café ", dir=temporary_parent) as directory:
+    persistent_root = Path(os.environ["PHOS_CI_PERSIST_ROOT"]).resolve() if os.environ.get("PHOS_CI_PERSIST_ROOT") else None
+    if persistent_root is not None:
+        persistent_root.mkdir(parents=True, exist_ok=True)
+        temporary_directory = nullcontext(str(persistent_root))
+    else:
+        temporary_directory = tempfile.TemporaryDirectory(prefix="PHOS workstation café ", dir=temporary_parent)
+
+    with temporary_directory as directory:
         root = Path(directory)
         verify_redirected_first_start(executable, root)
         config_path, config, token, original_config, secret_before, key_before = create_config(root)
@@ -296,6 +308,34 @@ def main() -> None:
         assert (secret_dir / "secrets.enc").read_bytes() == secret_before
         assert (secret_dir / "secret.key").read_bytes() == key_before
 
+        pipx = os.environ.get("PHOS_CI_PIPX")
+        if pipx:
+            upgrade_wheel = Path(os.environ["PHOS_CI_UPGRADE_WHEEL"])
+            wheelhouse = Path(os.environ["PHOS_CI_PIPX_WHEELHOUSE"])
+            shutil.copy2(upgrade_wheel, wheelhouse / upgrade_wheel.name)
+            with ZipFile(upgrade_wheel) as archive:
+                metadata_file = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
+                expected_version = BytesParser().parsebytes(archive.read(metadata_file))["Version"]
+            upgrade = subprocess.run(
+                [pipx, "upgrade", "--skip-maintenance", "phos-robot"],
+                capture_output=True,
+                text=True,
+                timeout=120,
+            )
+            if upgrade.returncode != 0:
+                raise RuntimeError(f"pipx upgrade exited with status {upgrade.returncode}")
+            installed = subprocess.run(
+                [pipx, "runpip", "phos-robot", "show", "phos-robot"],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            if installed.returncode != 0 or f"Version: {expected_version}" not in installed.stdout:
+                raise RuntimeError("pipx did not install the expected upgraded PHOS version")
+            assert config_path.read_bytes() == original_config
+            assert (secret_dir / "secrets.enc").read_bytes() == secret_before
+            assert (secret_dir / "secret.key").read_bytes() == key_before
+
         restart_start = time.monotonic()
         process, output = start_runtime(executable, config_path, token, root)
         try:
@@ -315,6 +355,20 @@ def main() -> None:
         assert (secret_dir / "secrets.enc").read_bytes() == secret_before
         assert (secret_dir / "secret.key").read_bytes() == key_before
         assert not output.token_seen
+
+        if persistent_root is not None:
+            tracked_files = {
+                "config": config_path,
+                "secrets": secret_dir / "secrets.enc",
+                "key": secret_dir / "secret.key",
+            }
+            (persistent_root / "ci-persistence.json").write_text(
+                json.dumps({
+                    key: {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()}
+                    for key, path in tracked_files.items()
+                }),
+                encoding="utf-8",
+            )
 
     print(
         f"workstation wheel smoke passed: {expected}; "

@@ -23,10 +23,11 @@ pinned.
 </div>
 
 For native installation on an ordinary computer, see the
-[workstation installation guide](workstation-installation.md). That route uses
-an isolated Python 3.11 environment and does not install Raspberry Pi
-dependencies. The Raspberry Pi installation below remains the hardware
-reference procedure.
+[workstation installation guide](workstation-installation.md). The intended
+package route uses pipx with Python 3.11 and does not install Raspberry Pi
+dependencies. The PyPI package is not published yet, so the guide also
+documents the verified local-artifact and source-checkout paths. The Raspberry
+Pi installation below remains the hardware reference procedure.
 
 ## Recommended path
 

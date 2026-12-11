@@ -1,10 +1,18 @@
 [project]
 name = "phos-robot"
 dynamic = ["version"]
-description = "Modular personal robot for Raspberry Pi"
-license = {text = "Apache-2.0"}
+description = "Open-source physical I/O layer for AI agents"
+readme = "README.md"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 dependencies = ["PyYAML>=6.0,<7", "cryptography>=48,<49"]
+
+[project.urls]
+Homepage = "https://phosairobot.github.io/phos/"
+Documentation = "https://phosairobot.github.io/phos/"
+Source = "https://github.com/phosairobot/phos"
+Issues = "https://github.com/phosairobot/phos/issues"
 
 [project.optional-dependencies]
 imu = ["smbus2>=0.4,<1"]
@@ -33,7 +41,7 @@ all = [
 phos = "robot.launcher:main"
 
 [build-system]
-requires = ["setuptools>=61"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [tool.pytest.ini_options]
