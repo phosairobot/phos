@@ -18,6 +18,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 
 
 def canonical_machine(value: str) -> str:
@@ -330,4 +331,7 @@ if __name__ == "__main__":
     except BaseException as error:
         # Do not echo subprocess output or exception text into CI logs.
         print(f"workstation smoke failed: {type(error).__name__}", file=sys.stderr)
+        # A traceback identifies the failing assertion without serializing its
+        # value. This keeps credential-bearing assertion messages out of logs.
+        traceback.print_tb(error.__traceback__, file=sys.stderr)
         raise SystemExit(1) from None
