@@ -328,7 +328,16 @@ def main() -> None:
                 metadata_file = next(name for name in archive.namelist() if name.endswith(".dist-info/METADATA"))
                 expected_version = BytesParser().parsebytes(archive.read(metadata_file))["Version"]
             upgrade = subprocess.run(
-                [pipx, "upgrade", "--skip-maintenance", "phos-robot"],
+                [
+                    pipx,
+                    "upgrade",
+                    "--skip-maintenance",
+                    "--backend",
+                    "pip",
+                    "--python",
+                    os.environ["PHOS_CI_PYTHON"],
+                    "phos-robot",
+                ],
                 capture_output=True,
                 text=True,
                 timeout=120,

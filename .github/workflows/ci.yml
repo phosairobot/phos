@@ -102,6 +102,9 @@ jobs:
           export PIPX_HOME="$RUNNER_TEMP/phos-pipx"
           export PIPX_BIN_DIR="$RUNNER_TEMP/phos-pipx-bin"
           export PIPX_MAN_DIR="$RUNNER_TEMP/phos-pipx-man"
+          python -m pip install uv
+          uv python install 3.11
+          pipx_python="$(uv python find 3.11 --no-project --managed-python)"
           fixture="$(find "$RUNNER_TEMP/phos-dist/pipx-upgrade-fixture" -maxdepth 1 -name 'phos_robot-0.0.0-*.whl' -print -quit)"
           test -n "$fixture"
           wheelhouse="$RUNNER_TEMP/phos-wheelhouse"
@@ -109,10 +112,11 @@ jobs:
           python -m pip download --only-binary=:all: --dest "$wheelhouse" "${fixture}[mcp]"
           python -m pip download --only-binary=:all: --dest "$wheelhouse" pip
           started="$(python -c 'import time; print(time.monotonic())')"
-          pipx install --skip-maintenance --python "$RUNNER_TEMP/phos-sdist-venv/bin/python" --pip-args="--no-index --find-links=$wheelhouse" 'phos-robot[mcp]'
+          pipx install --skip-maintenance --backend pip --python "$pipx_python" --pip-args="--no-index --find-links=$wheelhouse" 'phos-robot[mcp]'
           python -c 'import sys,time; print("pipx_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
           "$PIPX_HOME/venvs/phos-robot/bin/python" -m pip check
           export PHOS_CI_EXPECTED_MACHINE='${{ matrix.machine }}'
+          export PHOS_CI_PYTHON="$pipx_python"
           export PHOS_CI_ENTRYPOINT="$PIPX_BIN_DIR/phos"
           export PHOS_CI_PIPX="$(command -v pipx)"
           export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-user-data"
@@ -130,6 +134,9 @@ jobs:
           $env:PIPX_HOME = "$env:RUNNER_TEMP\phos-pipx"
           $env:PIPX_BIN_DIR = "$env:RUNNER_TEMP\phos-pipx-bin"
           $env:PIPX_MAN_DIR = "$env:RUNNER_TEMP\phos-pipx-man"
+          python -m pip install uv
+          uv python install 3.11
+          $pipxPython = uv python find 3.11 --no-project --managed-python
           $fixture = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\pipx-upgrade-fixture\phos_robot-0.0.0-*.whl" | Select-Object -First 1
           if (-not $fixture) { throw 'Built pipx upgrade fixture not found' }
           $wheelhouse = "$env:RUNNER_TEMP\phos-wheelhouse"
@@ -137,11 +144,12 @@ jobs:
           python -m pip download --only-binary=:all: --dest $wheelhouse "$($fixture.FullName)[mcp]"
           python -m pip download --only-binary=:all: --dest $wheelhouse pip
           $timer = [Diagnostics.Stopwatch]::StartNew()
-          pipx install --skip-maintenance --python "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\python.exe" --pip-args "--no-index --find-links=$wheelhouse" "phos-robot[mcp]"
+          pipx install --skip-maintenance --backend pip --python $pipxPython --pip-args "--no-index --find-links=$wheelhouse" "phos-robot[mcp]"
           $timer.Stop()
           Write-Host ("pipx_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
           & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" -m pip check
           $env:PHOS_CI_EXPECTED_MACHINE = '${{ matrix.machine }}'
+          $env:PHOS_CI_PYTHON = $pipxPython
           $env:PHOS_CI_ENTRYPOINT = "$env:PIPX_BIN_DIR\phos.exe"
           $env:PHOS_CI_PIPX = (Get-Command pipx).Source
           $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-user-data"
