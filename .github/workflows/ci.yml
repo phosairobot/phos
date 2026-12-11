@@ -27,23 +27,18 @@ jobs:
           - runner: ubuntu-24.04
             platform: linux-x86_64
             machine: x86_64
-            shell: bash
           - runner: macos-15-intel
             platform: macos-intel
             machine: x86_64
-            shell: bash
           - runner: macos-15
             platform: macos-apple-silicon
             machine: aarch64
-            shell: bash
           - runner: windows-2025
             platform: windows-x86_64
             machine: x86_64
-            shell: powershell
           - runner: ubuntu-24.04-arm
             platform: linux-arm64
             machine: aarch64
-            shell: bash
     env:
       PHOS_CI_EXPECTED_MACHINE: ${{ matrix.machine }}
     steps:
@@ -52,7 +47,12 @@ jobs:
         with:
           python-version: '3.11'
       - name: Verify actual runner architecture
-        shell: ${{ matrix.shell }}
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
+      - name: Verify actual runner architecture (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
         run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
       - name: Build workstation wheel
         if: runner.os != 'Windows'
