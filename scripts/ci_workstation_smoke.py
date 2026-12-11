@@ -11,6 +11,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import re
 import platform
 import shutil
 import signal
@@ -23,6 +24,16 @@ import time
 from zipfile import ZipFile
 from email.parser import BytesParser
 import traceback
+
+
+class PipxUpgradeError(RuntimeError):
+    """Safe diagnostic from pipx, which does not launch PHOS or handle its token."""
+
+
+def redact_pip_diagnostics(value: str) -> str:
+    value = re.sub(r"(?i)bearer\s+\S+", "Bearer [REDACTED]", value)
+    value = re.sub(r"(https?://)[^/@\s]+:[^/@\s]+@", r"\1[REDACTED]@", value)
+    return value[-2000:]
 
 
 def canonical_machine(value: str) -> str:
@@ -329,8 +340,9 @@ def main() -> None:
             )
             if upgrade.returncode != 0:
                 output = "\n".join(part for part in (upgrade.stdout, upgrade.stderr) if part)
-                raise RuntimeError(
-                    f"pipx upgrade exited with status {upgrade.returncode}: {output[-2000:]}"
+                raise PipxUpgradeError(
+                    f"pipx upgrade exited with status {upgrade.returncode}: "
+                    f"{redact_pip_diagnostics(output)}"
                 )
             installed = subprocess.run(
                 [pipx, "runpip", "phos-robot", "show", "phos-robot"],
@@ -393,6 +405,8 @@ if __name__ == "__main__":
     except BaseException as error:
         # Do not echo subprocess output or exception text into CI logs.
         print(f"workstation smoke failed: {type(error).__name__}", file=sys.stderr)
+        if isinstance(error, PipxUpgradeError):
+            print(str(error), file=sys.stderr)
         # A traceback identifies the failing assertion without serializing its
         # value. This keeps credential-bearing assertion messages out of logs.
         traceback.print_tb(error.__traceback__, file=sys.stderr)
