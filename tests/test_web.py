@@ -2225,6 +2225,21 @@ def test_disabled_worker_does_not_spawn_or_create_credentials(tmp_path, monkeypa
     assert not (tmp_path / ".phos-admin").exists()
 
 
+def test_web_server_check_running_ignores_disabled_worker_and_detects_exit(tmp_path):
+    config = RuntimeConfig.from_file()
+    worker = WebServer(tmp_path / "phos.yaml", config)
+    worker.check_running()
+
+    class ExitedProcess:
+        @staticmethod
+        def is_alive():
+            return False
+
+    worker.process = ExitedProcess()
+    with pytest.raises(RuntimeError, match="worker stopped unexpectedly"):
+        worker.check_running()
+
+
 def test_sessions_do_not_survive_worker_restart(setup):
     app, path, _ = setup
     client = authorize(app)

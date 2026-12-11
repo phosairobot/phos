@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev]
+    branches: [dev, cross-platform]
   release:
     types: [published]
 
@@ -16,6 +16,90 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workstation-wheel-validation:
+    name: Workstation wheel (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            machine: x86_64
+            shell: bash
+          - runner: macos-15-intel
+            platform: macos-intel
+            machine: x86_64
+            shell: bash
+          - runner: macos-15
+            platform: macos-apple-silicon
+            machine: aarch64
+            shell: bash
+          - runner: windows-2025
+            platform: windows-x86_64
+            machine: x86_64
+            shell: powershell
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            machine: aarch64
+            shell: bash
+    env:
+      PHOS_CI_EXPECTED_MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify actual runner architecture
+        shell: ${{ matrix.shell }}
+        run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
+      - name: Build workstation wheel
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python -m pip wheel --no-deps --wheel-dir "$RUNNER_TEMP/phos-wheel" .
+      - name: Build workstation wheel (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: python -m pip wheel --no-deps --wheel-dir "$env:RUNNER_TEMP\phos-wheel" .
+      - name: Install wheel and verify public entry point
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          wheel="$(find "$RUNNER_TEMP/phos-wheel" -maxdepth 1 -name 'phos_robot-*.whl' -print -quit)"
+          test -n "$wheel"
+          python -m venv "$RUNNER_TEMP/phos-venv"
+          started="$(python -c 'import time; print(time.monotonic())')"
+          "$RUNNER_TEMP/phos-venv/bin/python" -m pip install "${wheel}[mcp]"
+          python -c 'import sys,time; print("wheel_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
+          "$RUNNER_TEMP/phos-venv/bin/python" -m pip check
+          "$RUNNER_TEMP/phos-venv/bin/phos" start --help
+      - name: Install wheel and verify public entry point (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $wheel = Get-ChildItem "$env:RUNNER_TEMP\phos-wheel\phos_robot-*.whl" | Select-Object -First 1
+          if (-not $wheel) { throw 'Built PHOS wheel not found' }
+          python -m venv "$env:RUNNER_TEMP\phos-venv"
+          $python = "$env:RUNNER_TEMP\phos-venv\Scripts\python.exe"
+          $phos = "$env:RUNNER_TEMP\phos-venv\Scripts\phos.exe"
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          & $python -m pip install "$($wheel.FullName)[mcp]"
+          $timer.Stop()
+          Write-Host ("wheel_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
+          & $python -m pip check
+          & $phos start --help
+      - name: Run installed-wheel runtime and MCP smoke
+        if: runner.os != 'Windows'
+        shell: bash
+        working-directory: ${{ runner.temp }}
+        run: "$RUNNER_TEMP/phos-venv/bin/python \"$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py\""
+      - name: Run installed-wheel runtime and MCP smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        working-directory: ${{ runner.temp }}
+        run: '& "$env:RUNNER_TEMP\phos-venv\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"'
+
   software-tests:
     if: github.event_name != 'release'
     runs-on: ubuntu-latest

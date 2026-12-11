@@ -567,8 +567,11 @@ Linux runtime container may be proposed later for demonstrated headless/server
 needs, but is outside this decision's P0.1 implementation. The existing
 OpenAI Cookbook/Agents SDK simulation files, scenarios, preparation and
 credential commands, examples, and documented workflows remain unchanged.
-Native OS installers, package publication, and new credential-bootstrap
-mechanisms are deferred. The cross-platform assessment is recorded in
+Native OS installers and package publication are deferred. Workstation
+`phos start` may issue the local observer credential once through an
+interactive terminal, using the existing identity and secret services; it
+does not add a credential-management system. The cross-platform assessment is recorded in
 `docs-audit/cross-platform-installation-assessment.md`; the P0.1 root-cause,
 implementation, compatibility, and verification handoff is in
-`docs-audit/p0.1-headless-runtime.md`.
+`docs-audit/p0.1-headless-runtime.md`. P0.3 installation and artifact
+verification is recorded in `docs-audit/p0.3-native-installation.md`.

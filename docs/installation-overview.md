@@ -22,6 +22,12 @@ pinned.
 
 </div>
 
+For native installation on an ordinary computer, see the
+[workstation installation guide](workstation-installation.md). That route uses
+an isolated Python 3.11 environment and does not install Raspberry Pi
+dependencies. The Raspberry Pi installation below remains the hardware
+reference procedure.
+
 ## Recommended path
 
 1. Clone PHOS and run `./scripts/install-phos.sh` as documented in the canonical [Raspberry Pi installation procedure](installation.md).

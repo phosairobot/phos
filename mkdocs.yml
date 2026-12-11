@@ -112,6 +112,7 @@ nav:
           - Hardware requirements: hardware-overview.md
           - Hardware BOM: hardware-bom.md
       - Installation & Setup:
+          - Workstation installation: workstation-installation.md
           - Installation overview: installation-overview.md
           - Installation & setup: installation.md
       - Using PHOS:

@@ -116,3 +116,8 @@ class WebServer:
             self._thread.join(timeout=2)
         if self._channel is not None and (self._thread is None or not self._thread.is_alive()):
             self._channel.close()
+
+    def check_running(self):
+        """Raise if the enabled Web Admin worker exited unexpectedly."""
+        if self.process is not None and not self.process.is_alive():
+            raise RuntimeError("Web administration worker stopped unexpectedly")

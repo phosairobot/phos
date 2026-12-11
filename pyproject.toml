@@ -29,6 +29,9 @@ all = [
     "phos-robot[imu,led-ring,hardware-controller,environmental,web,aws,vision,voice,mcp,mqtt,esphome]",
 ]
 
+[project.scripts]
+phos = "robot.launcher:main"
+
 [build-system]
 requires = ["setuptools>=61"]
 build-backend = "setuptools.build_meta"

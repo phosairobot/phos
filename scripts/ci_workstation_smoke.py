@@ -1,0 +1,333 @@
+"""Exercise the installed PHOS wheel without importing from the checkout.
+
+CI pre-provisions the observer through PHOS's existing credential services so
+the production interactive-terminal issuance policy is not bypassed.
+"""
+from __future__ import annotations
+
+import asyncio
+import json
+import os
+from pathlib import Path
+import platform
+import shutil
+import signal
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+
+
+def canonical_machine(value: str) -> str:
+    value = value.lower()
+    return {"amd64": "x86_64", "x64": "x86_64", "arm64": "aarch64"}.get(value, value)
+
+
+class OutputDrain:
+    """Consume child output continuously without writing it into CI logs."""
+
+    def __init__(self, process: subprocess.Popen[bytes], token: str):
+        self.process = process
+        self.token = token.encode("ascii")
+        self.token_seen = False
+        self._tail = b""
+        self._thread = threading.Thread(target=self._read, daemon=True)
+        self._thread.start()
+
+    def _read(self) -> None:
+        assert self.process.stdout is not None
+        while chunk := self.process.stdout.read1(4096):
+            contents = self._tail + chunk
+            self.token_seen = self.token_seen or self.token in contents
+            self._tail = contents[-max(len(self.token) - 1, 0):]
+
+    def join(self) -> None:
+        self._thread.join(timeout=3)
+
+
+def create_config(root: Path):
+    from robot.config import RuntimeConfig
+    from robot.launcher import initialize_user_config
+    from robot.secrets import SecretsService
+    from robot.services import AgentCredentialService
+
+    config_path = root / "path with spaces" / "PHOS café" / "phos.yaml"
+    config, created = initialize_user_config(config_path)
+    assert created
+    original_config = config_path.read_bytes()
+    loaded, created_again = initialize_user_config(config_path)
+    assert not created_again and config_path.read_bytes() == original_config
+    assert loaded.display_backend == "auto"
+    assert not loaded.simulation_enabled
+    assert loaded.mcp_enabled and loaded.mcp_host in {"127.0.0.1", "localhost"}
+    assert all(not sensor["enabled"] for sensor in loaded.to_dict()["sensors"].values())
+    assert not loaded.hardware_controller_enabled
+    assert not loaded.mqtt_enabled and not loaded.esphome_enabled
+
+    with socket.socket() as probe:
+        probe.bind((loaded.mcp_host, 0))
+        port = probe.getsockname()[1]
+    document = loaded.to_dict()
+    document["mcp"]["port"] = port
+    config = RuntimeConfig.from_dict(document, base_dir=config_path.parent)
+    config.save(config_path)
+    original_config = config_path.read_bytes()
+
+    secret_store = SecretsService(config_path.parent / ".phos-secrets")
+    credential_service = AgentCredentialService(config.agent_registry, secret_store)
+    issued = credential_service.create("local-observer")
+    from robot.launcher import CredentialDeliveryError, display_first_run_credential
+
+    class InterruptedTerminal:
+        @staticmethod
+        def isatty():
+            return True
+
+        @staticmethod
+        def write(_message):
+            raise OSError("simulated terminal disconnect")
+
+    try:
+        display_first_run_credential(issued, config, config_path, InterruptedTerminal())
+    except CredentialDeliveryError:
+        pass
+    else:
+        raise AssertionError("interrupted terminal delivery unexpectedly succeeded")
+    assert not credential_service.status("local-observer").active
+    issued = credential_service.create("local-observer")
+    token = issued.token
+    assert issued.status.active
+    assert token.encode("ascii") not in config_path.read_bytes()
+    assert token.encode("ascii") not in secret_store.store_path.read_bytes()
+    secret_before = secret_store.store_path.read_bytes()
+    key_before = secret_store.key_path.read_bytes()
+    if os.name == "posix":
+        assert config_path.parent.stat().st_mode & 0o777 == 0o700
+        assert secret_store.directory.stat().st_mode & 0o777 == 0o700
+        assert secret_store.key_path.stat().st_mode & 0o777 == 0o600
+        assert secret_store.store_path.stat().st_mode & 0o777 == 0o600
+    else:
+        # Windows does not honor POSIX chmod bits; inspect ACL inheritance at
+        # the actual per-user profile storage boundary without logging ACEs.
+        for path in (config_path.parent, secret_store.directory,
+                     secret_store.key_path, secret_store.store_path):
+            acl = subprocess.run(["icacls", str(path)], capture_output=True, text=True)
+            assert acl.returncode == 0
+    return config_path, config, token, original_config, secret_before, key_before
+
+
+def verify_redirected_first_start(executable: str, root: Path) -> None:
+    config_path = root / "redirected first run" / "PHOS café" / "phos.yaml"
+    environment = dict(os.environ)
+    environment.pop("PHOS_CONFIG", None)
+    environment.pop("PYTHONPATH", None)
+    result = subprocess.run(
+        [executable, "start", "--config", str(config_path)],
+        cwd=root,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        timeout=15,
+    )
+    assert result.returncode == 2
+    assert not config_path.exists()
+    assert not (config_path.parent / ".phos-secrets").exists()
+    assert b"Bearer token:" not in result.stdout
+
+
+def start_runtime(executable: str, config_path: Path, token: str, cwd: Path):
+    environment = dict(os.environ)
+    environment.pop("PHOS_CONFIG", None)
+    environment.pop("PYTHONPATH", None)
+    binary_dir = str(Path(executable).parent)
+    environment["PATH"] = binary_dir + os.pathsep + environment.get("PATH", "")
+    kwargs = {}
+    if os.name == "nt":
+        kwargs["creationflags"] = subprocess.CREATE_NEW_PROCESS_GROUP
+    process = subprocess.Popen(
+        [executable, "start", "--config", str(config_path)],
+        cwd=cwd,
+        env=environment,
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.STDOUT,
+        **kwargs,
+    )
+    output = OutputDrain(process, token)
+    return process, output
+
+
+async def interact(url: str, token: str) -> float:
+    from mcp.client import Client
+    from mcp.client.streamable_http import httpx2 as httpx, streamable_http_client
+
+    http = httpx.AsyncClient(headers={"Authorization": f"Bearer {token}"})
+    client = Client(streamable_http_client(url, http_client=http), cache=None)
+    try:
+        async with client:
+            started = time.monotonic()
+            status = await asyncio.wait_for(client.call_tool("phos_get_status", {}), 20)
+            assert not status.is_error
+            context_result = await asyncio.wait_for(
+                client.call_tool("phos_get_physical_context", {}), 20)
+            assert not context_result.is_error
+            context = json.loads(context_result.content[0].text)
+            assert context["external_observations"] == []
+            for name, measurement in (
+                ("environment", "temperature_c"),
+                ("air_quality", "eco2_ppm"),
+                ("motion", "motion_state"),
+            ):
+                assert context[name]["available"] is False
+                assert context[name][measurement] is None
+            denied = await asyncio.wait_for(
+                client.call_tool("phos_set_expression", {"expression": "curious"}), 20)
+            assert denied.is_error
+            return time.monotonic() - started
+    finally:
+        await http.aclose()
+
+
+async def wait_ready(process: subprocess.Popen[bytes], host: str, port: int) -> None:
+    deadline = time.monotonic() + 40
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("PHOS exited before MCP readiness")
+        try:
+            with socket.create_connection((host, port), timeout=.2):
+                return
+        except OSError:
+            await asyncio.sleep(.1)
+    raise TimeoutError("PHOS MCP listener did not become ready")
+
+
+def stop_runtime(process: subprocess.Popen[bytes], output: OutputDrain, host: str, port: int) -> None:
+    if os.name == "nt":
+        process.send_signal(signal.CTRL_BREAK_EVENT)
+    else:
+        process.send_signal(signal.SIGINT)
+    try:
+        code = process.wait(timeout=20)
+    except subprocess.TimeoutExpired:
+        process.terminate()
+        try:
+            process.wait(timeout=5)
+        except subprocess.TimeoutExpired:
+            process.kill()
+            process.wait(timeout=5)
+        output.join()
+        raise TimeoutError("PHOS did not stop after the platform interrupt") from None
+    output.join()
+    assert code == 0, f"PHOS exited with unexpected shutdown status {code}"
+    assert not output.token_seen, "PHOS wrote the bearer credential to process output"
+    deadline = time.monotonic() + 5
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection((host, port), timeout=.1):
+                pass
+        except OSError:
+            break
+        time.sleep(.1)
+    else:
+        raise AssertionError("PHOS MCP port remained open after shutdown")
+
+
+def main() -> None:
+    expected = os.environ["PHOS_CI_EXPECTED_MACHINE"]
+    actual = canonical_machine(platform.machine())
+    assert actual == expected, f"runner architecture mismatch: expected {expected}, got {actual}"
+    import robot
+    from robot.launcher import default_user_config_path
+
+    home = Path.home()
+    if os.name == "nt":
+        expected_config = Path(os.environ.get("APPDATA") or home / "AppData" / "Roaming") / "PHOS" / "phos.yaml"
+    elif sys.platform == "darwin":
+        expected_config = home / "Library" / "Application Support" / "PHOS" / "phos.yaml"
+    else:
+        xdg = Path(os.environ.get("XDG_CONFIG_HOME", home / ".config")).expanduser()
+        if not xdg.is_absolute():
+            xdg = home / ".config"
+        expected_config = xdg / "phos" / "phos.yaml"
+    assert default_user_config_path() == expected_config
+
+    package_path = Path(robot.__file__).resolve()
+    checkout = Path(os.environ["GITHUB_WORKSPACE"]).resolve()
+    assert not package_path.is_relative_to(checkout), "runtime imported from the source checkout"
+    entry_name = "phos.exe" if os.name == "nt" else "phos"
+    entry = Path(sys.executable).absolute().parent / entry_name
+    executable = str(entry) if entry.is_file() else shutil.which("phos")
+    assert executable is not None, "installed phos entry point not found"
+    help_result = subprocess.run([executable, "start", "--help"], capture_output=True, text=True)
+    assert help_result.returncode == 0
+
+    temporary_parent = None
+    if os.name == "nt":
+        temporary_parent = Path(os.environ["APPDATA"])
+        assert temporary_parent.is_dir()
+    with tempfile.TemporaryDirectory(prefix="PHOS workstation café ", dir=temporary_parent) as directory:
+        root = Path(directory)
+        verify_redirected_first_start(executable, root)
+        config_path, config, token, original_config, secret_before, key_before = create_config(root)
+        host, port = config.mcp_host, config.mcp_port
+        first_start = time.monotonic()
+        process, output = start_runtime(executable, config_path, token, root)
+        try:
+            asyncio.run(wait_ready(process, host, port))
+            first_ready = time.monotonic() - first_start
+            first_context = asyncio.run(interact(f"http://{host}:{port}{config.mcp_path}", token))
+            first_total = time.monotonic() - first_start
+            stop_runtime(process, output, host, port)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+
+        assert config_path.read_bytes() == original_config
+        secret_dir = config_path.parent / ".phos-secrets"
+        assert (secret_dir / "secrets.enc").read_bytes() == secret_before
+        assert (secret_dir / "secret.key").read_bytes() == key_before
+
+        restart_start = time.monotonic()
+        process, output = start_runtime(executable, config_path, token, root)
+        try:
+            asyncio.run(wait_ready(process, host, port))
+            restart_ready = time.monotonic() - restart_start
+            asyncio.run(interact(f"http://{host}:{port}{config.mcp_path}", token))
+            stop_runtime(process, output, host, port)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=5)
+        assert config_path.read_bytes() == original_config
+        assert (secret_dir / "secrets.enc").read_bytes() == secret_before
+        assert (secret_dir / "secret.key").read_bytes() == key_before
+        assert not output.token_seen
+
+    print(
+        f"workstation wheel smoke passed: {expected}; "
+        f"first_start_ready_s={first_ready:.2f}; "
+        f"start_to_authenticated_context_s={first_total:.2f}; "
+        f"status_context_authorization_s={first_context:.2f}; "
+        f"restart_ready_s={restart_ready:.2f}"
+    )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except BaseException as error:
+        # Do not echo subprocess output or exception text into CI logs.
+        print(f"workstation smoke failed: {type(error).__name__}", file=sys.stderr)
+        raise SystemExit(1) from None
