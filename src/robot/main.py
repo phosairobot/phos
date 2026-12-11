@@ -108,6 +108,14 @@ def _install_shutdown_handlers(loop: asyncio.AbstractEventLoop, stop_event: asyn
         except NotImplementedError:
             # Signal handlers are unavailable on some event-loop platforms.
             pass
+    # asyncio's Proactor event loop on Windows cannot register signal handlers.
+    # The console's Ctrl+Break event is delivered as SIGBREAK by Python; bridge
+    # it back to the event loop so normal component cleanup still runs.
+    if sys.platform == "win32" and hasattr(signal, "SIGBREAK"):
+        signal.signal(
+            signal.SIGBREAK,
+            lambda *_args: loop.call_soon_threadsafe(stop_event.set),
+        )
 
 
 async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web_server=None) -> None:

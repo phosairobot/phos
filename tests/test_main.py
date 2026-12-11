@@ -1,8 +1,27 @@
 import asyncio
+import signal
 
 from robot.config import RuntimeConfig
 from robot.runtime import build_runtime
 from robot.ui import MemoryEyeDisplay
+
+
+def test_windows_ctrl_break_requests_graceful_runtime_shutdown(monkeypatch):
+    from robot import main
+
+    registered = {}
+    loop = asyncio.new_event_loop()
+    stop_event = asyncio.Event()
+    monkeypatch.setattr(main.sys, "platform", "win32")
+    monkeypatch.setattr(loop, "add_signal_handler", lambda *_args: (_ for _ in ()).throw(NotImplementedError()))
+    monkeypatch.setattr(signal, "SIGBREAK", getattr(signal, "SIGBREAK", signal.SIGTERM), raising=False)
+    monkeypatch.setattr(signal, "signal", lambda signum, handler: registered.update({signum: handler}))
+    try:
+        main._install_shutdown_handlers(loop, stop_event)
+        registered[signal.SIGBREAK]()
+        loop.run_until_complete(asyncio.wait_for(stop_event.wait(), timeout=1))
+    finally:
+        loop.close()
 
 
 def test_runtime_starts_and_stops_registered_components():
