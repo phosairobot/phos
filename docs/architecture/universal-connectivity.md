@@ -22,10 +22,9 @@ control. Physical validation differs by device and integration path; see
 
 Status: native serial, optional MQTT, and optional ESPHome Native API observation
 providers are implemented. The broader universal-connectivity design remains
-proposed.
-See the [architecture audit](physical-intelligence-vision.md) for the source
-baseline, implementation sequence, and evidence limits. “Universal” describes
-normalization into PHOS semantics, not support for every device or protocol.
+proposed. The [physical provider interface](physical-provider-interface.md)
+documents the shared lifecycle boundary. “Universal” describes normalization
+into PHOS semantics, not support for every device or protocol.
 
 ## Current boundary and target scope
 

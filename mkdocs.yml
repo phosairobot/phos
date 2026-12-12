@@ -136,7 +136,6 @@ nav:
       - Architecture:
           - Architecture overview: architecture.md
           - Accepted decisions: decisions.md
-          - Physical intelligence vision: architecture/physical-intelligence-vision.md
           - Universal connectivity: architecture/universal-connectivity.md
           - Physical provider interface: architecture/physical-provider-interface.md
           - Physical observation model: architecture/physical-observation-model.md
@@ -183,6 +182,4 @@ nav:
           - PHOS 1.2.0: release-1.2.0.md
           - PHOS 1.1.0: release-1.1.0.md
           - PHOS 1.0.0: release-1.0.0.md
-          - Website audit: website-audit.md
-          - License audit: LICENSE_AUDIT.md
 ##

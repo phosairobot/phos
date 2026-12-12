@@ -8,8 +8,8 @@ classes:
 # Physical provider interface and lifecycle
 
 Status: native, optional MQTT, and optional ESPHome Native API providers implemented.
-This extends the [audited architecture](physical-intelligence-vision.md), rather
-than replacing existing sensor providers or runtime lifecycle ownership.
+This extends existing provider boundaries rather than replacing sensor
+providers or runtime lifecycle ownership.
 
 ## Implemented native-provider foundation
 

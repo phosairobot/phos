@@ -25,7 +25,7 @@ The illustrative reading above is not a literal MCP payload. See
 
 Status: internal ingress validation, bounded diagnostics and conservative clock
 assessment implemented. Existing public payloads remain unchanged.
-See the [audit](physical-intelligence-vision.md) and
+See the [physical provider interface](physical-provider-interface.md) and
 [world projection](physical-world-model.md) for ownership and consumption.
 
 ## Current implementation
