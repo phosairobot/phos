@@ -112,9 +112,9 @@ nav:
           - Hardware requirements: hardware-overview.md
           - Hardware BOM: hardware-bom.md
       - Installation & Setup:
+          - Installation options: installation-overview.md
           - Workstation installation: workstation-installation.md
-          - Installation overview: installation-overview.md
-          - Installation & setup: installation.md
+          - Raspberry Pi installation: installation.md
       - Using PHOS:
           - Web Admin overview: web-admin-overview.md
           - Web Admin manual: web-administration.md

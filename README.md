@@ -11,11 +11,58 @@ PHOS gives compatible external agents semantic physical context and supported ph
 [![CI](https://img.shields.io/github/actions/workflow/status/phosairobot/phos/ci.yml?branch=main&label=CI)](https://github.com/phosairobot/phos/actions/workflows/ci.yml?query=branch%3Amain)
 [![Documentation](https://img.shields.io/badge/docs-MkDocs-526CFE.svg)](https://phosairobot.github.io/phos/)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-Listed-brightgreen)](https://registry.modelcontextprotocol.io/v0.1/servers?search=io.github.phosairobot/phos)
-[![Python](https://img.shields.io/badge/python-%3E%3D3.10-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
+[![Python](https://img.shields.io/badge/python-3.11%2B-3776AB.svg?logo=python&logoColor=white)](pyproject.toml)
 
 <img src="img/neon_phos_logo.png" alt="PHOS neon logo" width="180">
 
-**Start here:** [Try headless simulation](#try-phos-without-hardware) · [Connect an MCP client](docs/developer-quickstart.md) · [AI Agent Integration](docs/ai-agent-integration.md) · [Official documentation](https://phosairobot.github.io/phos/)
+**Start here:** [Installation options](docs/installation-overview.md) · [Try headless simulation](#try-phos-without-hardware) · [Connect an MCP client](docs/developer-quickstart.md) · [AI Agent Integration](docs/ai-agent-integration.md) · [Official documentation](https://phosairobot.github.io/phos/)
+
+## Install PHOS
+
+PHOS is a cross-platform physical I/O platform for AI agents. Python 3.11 is
+the verified installation baseline. The standard package includes PHOS Core,
+MCP, REST API and Web Admin; physical hardware and simulation are optional.
+Installed-package CI has passed on Linux x86_64, Linux ARM64, macOS Intel,
+macOS Apple Silicon and native Windows x86_64. This validates headless package
+execution, not desktop rendering or physical peripherals.
+
+### Method 1 — Simplified installation (Coming Soon)
+
+**Available after the official PyPI release.** `phos-robot` is not currently
+published to PyPI; this planned command cannot yet install it from the public
+package index. After installing Python 3.11 and pipx:
+
+```bash
+pipx install --python 3.11 phos-robot
+phos start
+```
+
+### Method 2 — Installation from source (Available Now)
+
+The currently validated source installation uses the `cross-platform`
+development branch. For Linux and macOS:
+
+```bash
+git clone https://github.com/phosairobot/phos.git
+cd phos
+git checkout cross-platform
+python3.11 -m venv .venv
+.venv/bin/python -m pip install .
+.venv/bin/phos start
+```
+
+For Windows PowerShell, replace the final three commands with:
+
+```powershell
+py -3.11 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\phos.exe start
+```
+
+See the [installation guide](docs/installation-overview.md) for all platform
+commands, first-run setup, service URLs, security, upgrades and removal, or the
+[Raspberry Pi installation](docs/installation.md) for the physical reference
+build. Update the branch command when this work reaches the production branch.
 
 ## What is PHOS?
 

@@ -15,17 +15,15 @@ Use interfaces and fakes/mocks for hardware.
 
 ## Start contributing
 
-This repository does not define a single reproducible environment for every
-optional subsystem. The package metadata declares Python `>=3.10`: the base
-source uses Python 3.10 union syntax. Feature requirements are intentionally
-more specific:
+Python **3.11+** is the package metadata minimum and the verified baseline for
+the workstation installation. Optional subsystem dependencies may impose
+additional platform-specific requirements:
 
 | Scope | Minimum Python | Support status |
 | --- | --- | --- |
-| Base package and MQTT | 3.10 | Metadata-compatible; the MQTT library itself supports older Python, but PHOS does not. |
-| Vision and voice extras | 3.10 | Platform/provider dependencies still determine whether the feature can run. Python 3.13 additionally installs `audioop-lts`. |
-| MCP and ESPHome Native API extras | 3.11 | Enforced by dependency markers. |
-| Full Raspberry Pi installer, CI, and documented Pi baseline | 3.11 | The installer enforces this version; this is the tested baseline. |
+| Standard package and workstation CI | 3.11 | Package metadata requires 3.11 or newer; installed-package CI currently verifies Python 3.11. |
+| Optional hardware, vision and voice providers | 3.11+ | Platform/provider dependencies determine whether each feature can run. Python 3.13 additionally installs `audioop-lts`. |
+| Full Raspberry Pi installer and documented Pi baseline | 3.11 | The installer enforces this version; this is the documented hardware baseline. |
 
 The Raspberry Pi OS installation has platform-specific camera and hardware
 dependencies; a workstation can run hardware-independent tests and selected

@@ -21,7 +21,8 @@ classes:
 
 <div class="phos-actions" markdown>
 
-[Try without hardware](headless-simulation.md){ .md-button .md-button--primary }
+[Install PHOS](installation-overview.md){ .md-button .md-button--primary }
+[Try without hardware](headless-simulation.md){ .md-button }
 [Explore architecture](architecture.md){ .md-button }
 [View GitHub](https://github.com/phosairobot/phos){ .md-button }
 
@@ -103,5 +104,9 @@ More demonstrations: [local camera perception](https://www.youtube.com/watch?v=4
 | [Developer Quickstart](developer-quickstart.md) | [AI Agent Integration](ai-agent-integration.md) | [Hardware and Connectivity](hardware-overview.md) |
 | [Headless Simulation](headless-simulation.md) | [MCP Reference](mcp.md) | [Contributing](contributing.md) |
 | [How PHOS Works](how-phos-works.md) | [Architecture](architecture.md) | [GitHub repository](https://github.com/phosairobot/phos) |
+
+New to PHOS? Start with [installation options](installation-overview.md): the
+complete package runs across supported desktop platforms, and Raspberry Pi
+remains a physical reference implementation.
 
 PHOS is [Apache 2.0 licensed](https://github.com/phosairobot/phos/blob/main/LICENSE). See the [project repository](https://github.com/phosairobot/phos), optional [MCP bridge](https://github.com/phosairobot/phos-mcp-bridge) and [ESP32 reference firmware](https://github.com/phosairobot/phos-esp32).

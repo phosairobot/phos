@@ -7,6 +7,10 @@ classes:
 
 # Connect your first MCP client
 
+For a new installation, first follow [Installation options](installation-overview.md)
+and the [workstation first-run guide](workstation-installation.md). This page
+starts after PHOS is already running.
+
 This guide is for an already running PHOS device. It uses PHOS's Streamable
 HTTP MCP server and a read followed by a supported expression request. The
 example needs a running PHOS display, but no camera, sensor, microphone,

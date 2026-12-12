@@ -7,50 +7,46 @@ classes:
 
 # Install PHOS on a workstation
 
-PHOS uses one native Python runtime on Linux, macOS, and Windows. The
-workstation install uses pipx to isolate the application and installs the
-standard PHOS runtime, MCP server, REST API, and Web Admin dependencies. It does
-not install Raspberry Pi drivers or optional camera/audio providers. The first
-run creates a validated user configuration and observer credential, then starts
-all enabled standard interfaces.
+PHOS uses one native Python runtime on Linux, macOS, and Windows. Its complete
+standard package includes PHOS Core, MCP, REST API, Web Admin and required
+application assets, without Raspberry Pi drivers or optional camera/audio
+providers. The first run creates a validated user configuration and observer
+credential, then starts all enabled standard interfaces. For the two
+installation methods, start at [Installation options](installation-overview.md).
 
-Python **3.11** is the initial workstation baseline. The package is named
-`phos-robot`; `phos` is its installed startup command. The PyPI project does
-not exist yet, so the public-index command below is a release target and is
-not installable today. Locally built wheel and source artifacts have been
-verified with pipx and pip.
+Python **3.11** is the verified workstation baseline. The package is named
+`phos-robot`; `phos` is its installed startup command. The package has not been
+published to PyPI, so the public-index command below is a future release target
+and is not installable from PyPI today.
 
-## Recommended workstation installation after publication
+## Method 1 — Simplified installation (Coming Soon)
 
-Install Python 3.11 and pipx using the official
-[pipx installation instructions](https://pipx.pypa.io/stable/how-to/install-pipx/)
-for your operating system, then ensure the pipx app directory is on `PATH`.
+**Coming Soon — Available after the official PyPI release.** The package
+`phos-robot` has not been published to PyPI; do not treat this as an available
+public-index installation. Python 3.11 and pipx are prerequisites. Install
+pipx using its [official instructions](https://pipx.pypa.io/stable/how-to/install-pipx/)
+for your operating system and ensure its app directory is on `PATH`.
+
 No administrator privileges are required to install PHOS itself.
 
-After the maintainer publishes the package to PyPI, install and start PHOS:
+After publication, install and start PHOS:
 
 ```bash
 pipx install --python 3.11 phos-robot
 phos start
 ```
 
-MCP, REST API, and Web Admin are included by default. Do not install the
-aggregate `all` extra on a workstation; hardware and external integrations
-remain optional.
+pipx manages an isolated Python environment. PHOS is installed as a complete
+application without a repository clone, manual virtual environment, dependency
+extras or manual YAML setup for standard first startup. MCP, REST API and Web
+Admin are included. Configuration and credentials remain persistent outside
+the package environment. Hardware-specific dependencies remain optional.
 
-Until PyPI publication, install a maintainer-built local wheel with:
+## Method 2 — Installation from source (Available Now)
 
-```bash
-pipx install --python 3.11 "/path/to/phos_robot-<version>-py3-none-any.whl"
-phos start
-```
-
-Replace the placeholder with the actual wheel path. The current source version
-and existing `1.10.0` GitHub release/tag are not yet cleared for PyPI
-publication. Maintainers should select a new version and review the repository
-distribution readiness report before publishing.
-
-## Install from a checkout (maintainer and development fallback)
+The currently validated source installation is on the `cross-platform`
+development branch. Update these commands when the feature reaches the
+production branch.
 
 Install Python 3.11 and Git using your operating system's standard package or
 installer. No administrator privileges are required for the PHOS install.
@@ -59,6 +55,7 @@ From a terminal:
 ```bash
 git clone https://github.com/phosairobot/phos.git
 cd phos
+git checkout cross-platform
 python3.11 -m venv .venv
 .venv/bin/python -m pip install .
 .venv/bin/phos start
@@ -74,10 +71,11 @@ the source-checkout fallback:
 
 ```powershell
 git clone https://github.com/phosairobot/phos.git
-Set-Location phos
+cd phos
+git checkout cross-platform
 py -3.11 -m venv .venv
-.venv\Scripts\python -m pip install .
-.venv\Scripts\phos.exe start
+.\.venv\Scripts\python.exe -m pip install .
+.\.venv\Scripts\phos.exe start
 ```
 
 ## First startup and MCP connection
@@ -92,11 +90,15 @@ disabled.
 
 The initial Web Admin password is **`phos`**. On the first login PHOS requires
 an immediate password change before granting access to administrative pages or
-operations. The Web Admin and REST listener refuses non-loopback binding while
-this mandatory change is pending. After changing the password locally, a
-trusted-LAN bind can be configured explicitly using the existing Web Admin
-network settings; restart PHOS to apply it. Do not expose the interface to the
-Internet.
+privileged operations; while the change is pending, the password-change flow
+is available but normal administration is restricted.
+Because this is a shared, publicly documented bootstrap password, another
+local process or person with access to the workstation could log in before
+you change it. Complete the change immediately from a private local browser
+session. The Web Admin and REST listener also refuses non-loopback binding
+while the change is pending. Do not expose PHOS through a network interface,
+proxy or tunnel before changing the password. Afterward, any network binding
+must be an intentional, trusted-network configuration.
 
 The initial agent has the **observer** permission profile. PHOS creates its
 bearer through the existing `AgentCredentialService`, stores it in the
@@ -137,32 +139,55 @@ YAML file. An existing file is validated and preserved without modification.
 
 ## Persistent files and lifecycle
 
-| Platform | Default user configuration and encrypted credential store |
+| Platform | Default user configuration and credential data |
 |---|---|
 | Linux | `$XDG_CONFIG_HOME/phos/` or `~/.config/phos/` |
 | macOS | `~/Library/Application Support/PHOS/` |
 | Windows | `%APPDATA%\PHOS\` |
 
-The config is `phos.yaml`; `.phos-secrets` is stored beside it. Both remain
-outside the disposable virtual environment. The encrypted store and key are
-protected by the PHOS secret service; on Windows, file protection follows the
-user profile's inherited ACLs.
+The config is `phos.yaml`. The MCP observer bearer is kept in `.phos-secrets`,
+and the Web Admin password hash and first-login state are kept in
+`.phos-admin/`. Both stores sit beside the config and outside the disposable
+virtual environment. The MCP store and key are protected by the PHOS secret
+service; on Windows, file protection follows the user profile's inherited
+ACLs.
 
-Upgrade a published pipx installation with:
+After PyPI publication, upgrade a pipx installation with:
 
 ```bash
 pipx upgrade phos-robot
 ```
 
-For a source-checkout venv, upgrade after updating the source:
+For a source-checkout venv, update the checkout from `cross-platform`, then
+reinstall the updated source:
 
 ```bash
 .venv/bin/python -m pip install --upgrade .
 ```
 
-Use the corresponding `.venv\Scripts\python` path on Windows. Uninstall the
-pipx application with `pipx uninstall phos-robot`; this removes the application
-environment and `phos` entry point. Uninstalling PHOS does not remove the
+Fetch the branch updates first with `git pull origin cross-platform` from the
+repository directory.
+
+On Windows PowerShell, upgrade the source checkout with:
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install --upgrade .
+```
+
+Remove an installed package from the source venv with the platform command:
+
+```bash
+.venv/bin/python -m pip uninstall phos-robot
+```
+
+```powershell
+.\.venv\Scripts\python.exe -m pip uninstall phos-robot
+```
+
+Remove `.venv` only if you intend to erase the entire isolated environment.
+After PyPI publication, uninstall the pipx application with
+`pipx uninstall phos-robot`; this removes the application environment and
+`phos` entry point. Uninstalling PHOS does not remove the
 persistent user configuration or `.phos-secrets` directory. Keep those files
 to preserve settings and credentials; remove that data directory separately
 only when you intend to erase it. Venv-based installs may instead use
@@ -184,19 +209,21 @@ If startup runs without a TTY and the configured local observer credential is
 missing, PHOS does not issue one and exits with these recovery directions. It
 preserves an existing active credential and preserves the configuration file.
 
-## Platform status
+## Platform support and validation limits
 
-| Platform | P0.4 package/runtime status |
-|---|---|
-| Linux x86_64 | Python 3.11 headless installed-wheel runtime and authenticated MCP verified in CI. |
-| macOS Intel | Python 3.11 headless installed-wheel runtime and authenticated MCP verified locally and in CI. |
-| macOS Apple Silicon | Python 3.11 headless installed-wheel runtime and authenticated MCP verified in CI. |
-| Native Windows x86_64 | Python 3.11 headless installed-wheel runtime and authenticated MCP verified in CI. |
-| Linux ARM64 | Python 3.11 headless installed-wheel runtime and authenticated MCP verified in CI; Raspberry Pi hardware is not implied. |
-| Windows through WSL2 | Unverified; not a native Windows support claim |
-| Raspberry Pi OS | Existing documented installation remains the hardware reference; this workstation route does not replace it |
+| Platform | Installed-package CI | Headless runtime and MCP | Visible graphical rendering | Physical hardware |
+|---|---|---|---|---|
+| Linux x86_64 | Passed | Passed | Not verified across desktop environments | Not established by CI |
+| Linux ARM64 | Passed | Passed | Not verified | Not implied for Raspberry Pi hardware |
+| macOS Intel | Passed | Passed | Not verified | Not verified |
+| macOS Apple Silicon | Passed | Passed | Not verified | Not verified |
+| Native Windows x86_64 | Passed | Passed | Not verified | Not verified |
+| Windows through WSL2 | Not verified | Not verified | Not verified | Not verified |
+| Raspberry Pi OS | Existing separate procedure and claims | Existing separate evidence | See [hardware validation](hardware.md#compatibility-and-validation-status) | See [hardware validation](hardware.md#compatibility-and-validation-status) |
 
-These are headless package/runtime checks. They do not verify visible Tk
-rendering, camera/audio/USB access, physical sensors, or Raspberry Pi hardware.
-The package is not published to PyPI, so the source-checkout fallback or a
-maintainer-built local artifact is currently required.
+The five CI targets passed installed-package validation with Python 3.11,
+including headless authenticated MCP startup, shutdown/restart and persistence.
+These checks do not verify visible Tk rendering, camera/microphone/USB access,
+GPIO, physical sensors, or other physical peripherals. Provider support is
+optional and device/driver-specific. The package is not published to PyPI, so
+use the source installation on `cross-platform` today.
