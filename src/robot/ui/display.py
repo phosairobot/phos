@@ -693,17 +693,10 @@ class TkEyeDisplay(EyeDisplay):
         if key in self._background_failed:
             return None
         try:
-            import cv2
-            image = cv2.imread(str(asset.path), cv2.IMREAD_COLOR)
-            if image is None:
-                raise ValueError("invalid_image")
-            source_height, source_width = image.shape[:2]
-            scale = max(width / source_width, height / source_height)
-            resized = cv2.resize(image, (round(source_width * scale), round(source_height * scale)), interpolation=cv2.INTER_AREA)
-            left, top = (resized.shape[1] - width) // 2, (resized.shape[0] - height) // 2
-            cropped = resized[top:top + height, left:left + width]
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-            encoded = f"P6 {width} {height} 255\n".encode("ascii") + rgb.tobytes()
+            from PIL import Image, ImageOps
+            with Image.open(asset.path) as source:
+                image = ImageOps.fit(source.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS)
+                encoded = f"P6 {width} {height} 255\n".encode("ascii") + image.tobytes()
             return self._tk.PhotoImage(data=encoded, format="PPM")
         except Exception:
             self._background_failed.add(key)
