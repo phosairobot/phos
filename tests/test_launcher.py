@@ -54,6 +54,40 @@ def test_first_run_configuration_is_safe_canonical_and_persistent(tmp_path):
     assert "mcp.local_observer.token" in path.read_text()
 
 
+def test_first_run_seeds_packaged_skin_catalog_for_user_relative_path(tmp_path, monkeypatch):
+    from robot.config import DEFAULT_CONFIG_PATH
+    from robot.ui.skins import SkinRepository
+
+    unrelated_cwd = tmp_path / "unrelated working directory"
+    unrelated_cwd.mkdir()
+    monkeypatch.chdir(unrelated_cwd)
+    path = tmp_path / "persistent user data" / "PHOS café" / "phos.yaml"
+
+    config, created = initialize_user_config(path)
+
+    catalog = path.parent / "skins.yaml"
+    assert created
+    assert catalog.is_file()
+    assert catalog.read_bytes() == (DEFAULT_CONFIG_PATH.parent / "skins.yaml").read_bytes()
+    assert config.resolve_path(config.appearance_catalog_file) == catalog.resolve()
+    skin_ids = {skin.id for skin in SkinRepository(path, catalog_file=catalog).list()}
+    assert {"phos-default", "minimal", "ambient"} <= skin_ids
+
+
+def test_existing_skin_catalog_override_is_preserved_on_configuration_load(tmp_path):
+    path = tmp_path / "user data" / "phos.yaml"
+    initialize_user_config(path)
+    catalog = path.parent / "skins.yaml"
+    catalog.write_text("schema_version: 1\nskins: []\n", encoding="utf-8")
+    override = catalog.read_bytes()
+
+    config, created = initialize_user_config(path)
+
+    assert not created
+    assert config.resolve_path(config.appearance_catalog_file) == catalog.resolve()
+    assert catalog.read_bytes() == override
+
+
 def test_existing_user_configuration_is_never_replaced(tmp_path):
     path = tmp_path / "phos.yaml"
     config, created = initialize_user_config(path)

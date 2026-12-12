@@ -81,6 +81,7 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             "robot/web/templates/login.html",
             "robot/web/static/swagger-ui/swagger-ui-bundle.js",
             f"phos_robot-{metadata['Version']}.data/data/share/phos/config/phos.yaml",
+            f"phos_robot-{metadata['Version']}.data/data/share/phos/config/skins.yaml",
         }
         missing = required_wheel_files - names
         if missing:
@@ -119,9 +120,13 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             f"{root}README.md",
             f"{root}pyproject.toml",
             f"{root}config/phos.yaml",
+            f"{root}config/skins.yaml",
             f"{root}src/robot/launcher.py",
             f"{root}src/robot/assets/images/neon_phos_logo-startup-800x600.png",
             f"{root}src/robot/assets/audio/phos-startup.wav",
+            f"{root}src/robot/web/templates/login.html",
+            f"{root}src/robot/web/static/admin.css",
+            f"{root}src/robot/web/static/swagger-ui/swagger-ui-bundle.js",
         }
         missing = required_sdist_files - names
         if missing:

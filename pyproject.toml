@@ -65,4 +65,4 @@ pythonpath = ["src"]
 version = {attr = "robot.__version__"}
 
 [tool.setuptools.data-files]
-"share/phos/config" = ["config/phos.yaml"]
+"share/phos/config" = ["config/phos.yaml", "config/skins.yaml"]

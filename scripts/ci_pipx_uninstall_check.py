@@ -1,4 +1,4 @@
-"""Confirm pipx uninstalls PHOS without deleting user configuration or secrets."""
+"""Confirm tool uninstall preserves PHOS user configuration and secrets."""
 from __future__ import annotations
 
 import hashlib
@@ -17,8 +17,8 @@ def main() -> None:
         assert digest == entry["sha256"], f"persistent PHOS data changed: {path.name}"
 
     entrypoint = Path(os.environ["PHOS_CI_ENTRYPOINT"])
-    assert not entrypoint.exists(), "pipx uninstall left the PHOS entry point installed"
-    print("pipx uninstall removed the app and preserved configuration and credentials")
+    assert not entrypoint.exists(), "tool uninstall left the PHOS entry point installed"
+    print("tool uninstall removed the app and preserved configuration and credentials")
 
 
 if __name__ == "__main__":

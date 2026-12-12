@@ -95,6 +95,12 @@ def create_config(root: Path):
     assert not loaded.simulation_enabled
     assert loaded.mcp_enabled and loaded.mcp_host in {"127.0.0.1", "localhost"}
     assert loaded.web_enabled and loaded.web_host in {"127.0.0.1", "::1"}
+    catalog_path = loaded.resolve_path(loaded.appearance_catalog_file)
+    assert catalog_path == config_path.parent / "skins.yaml"
+    from robot.ui.skins import SkinRepository
+    skin_ids = {skin.id for skin in SkinRepository(
+        config_path, catalog_file=catalog_path).list()}
+    assert {"phos-default", "minimal", "ambient"} <= skin_ids
     assert all(not sensor["enabled"] for sensor in loaded.to_dict()["sensors"].values())
     assert not loaded.hardware_controller_enabled
     assert not loaded.mqtt_enabled and not loaded.esphome_enabled
@@ -428,6 +434,9 @@ def main() -> None:
         verify_redirected_first_start(executable, root)
         verify_bootstrap_bind_guard(root)
         config_path, config, token, original_config, secret_before, key_before = create_config(root)
+        catalog_path = config.resolve_path(config.appearance_catalog_file)
+        assert catalog_path is not None and catalog_path.is_file()
+        catalog_before = catalog_path.read_bytes()
         host, port = config.mcp_host, config.mcp_port
         web_host, web_port = config.web_host, config.web_port
         web_base = f"http://{web_host}:{web_port}"
@@ -450,6 +459,7 @@ def main() -> None:
                     process.wait(timeout=5)
 
         assert config_path.read_bytes() == original_config
+        assert catalog_path.read_bytes() == catalog_before
         secret_dir = config_path.parent / ".phos-secrets"
         admin_path = config_path.parent / ".phos-admin" / "password.json"
         admin_before = admin_path.read_bytes()
@@ -499,6 +509,7 @@ def main() -> None:
             if installed.returncode != 0 or f"Version: {expected_version}" not in installed.stdout:
                 raise RuntimeError("pipx did not install the expected upgraded PHOS version")
             assert config_path.read_bytes() == original_config
+            assert catalog_path.read_bytes() == catalog_before
             assert (secret_dir / "secrets.enc").read_bytes() == secret_before
             assert (secret_dir / "secret.key").read_bytes() == key_before
             assert admin_path.read_bytes() == admin_before
@@ -520,6 +531,7 @@ def main() -> None:
                     process.kill()
                     process.wait(timeout=5)
         assert config_path.read_bytes() == original_config
+        assert catalog_path.read_bytes() == catalog_before
         assert (secret_dir / "secrets.enc").read_bytes() == secret_before
         assert (secret_dir / "secret.key").read_bytes() == key_before
         assert admin_path.read_bytes() == admin_before
@@ -528,6 +540,7 @@ def main() -> None:
         if persistent_root is not None:
             tracked_files = {
                 "config": config_path,
+                "skin_catalog": catalog_path,
                 "secrets": secret_dir / "secrets.enc",
                 "key": secret_dir / "secret.key",
                 "admin": admin_path,

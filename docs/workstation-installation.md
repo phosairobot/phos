@@ -86,7 +86,9 @@ an existing config. The workstation defaults use `display.backend: auto`, keep
 simulation and physical providers disabled, and enable bearer-authenticated MCP
 on `127.0.0.1:8001`, plus REST API and Web Admin on `127.0.0.1:8080`. All
 service interfaces are loopback-bound by default. Camera and microphone remain
-disabled.
+disabled. The packaged default skin catalog is installed with PHOS and seeded
+beside a new persistent configuration so its relative path works from any
+working directory. An existing `skins.yaml` is preserved as a user override.
 
 The initial Web Admin password is **`phos`**. On the first login PHOS requires
 an immediate password change before granting access to administrative pages or

@@ -79,7 +79,7 @@ jobs:
           "$sdist_python" -m pip install "$sdist"
           "$sdist_python" -m pip check
           "$RUNNER_TEMP/phos-sdist-venv/bin/phos" start --help
-          "$sdist_python" -c 'from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()'
+          "$sdist_python" -c 'from pathlib import Path; from tempfile import mkdtemp; from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; from robot.launcher import initialize_user_config; from robot.ui.skins import SkinRepository; from importlib import resources; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert (DEFAULT_CONFIG_PATH.parent/"skins.yaml").is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file(); assert resources.files("robot.web").joinpath("templates/login.html").is_file(); assert resources.files("robot.web").joinpath("static/admin.css").is_file(); p=Path(mkdtemp())/"PHOS café"/"phos.yaml"; u,created=initialize_user_config(p); assert created; assert {s.id for s in SkinRepository(p,catalog_file=u.resolve_path(u.appearance_catalog_file)).list()} >= {"phos-default","minimal","ambient"}'
       - name: Install source distribution (Windows)
         if: runner.os == 'Windows'
         shell: powershell
@@ -92,7 +92,7 @@ jobs:
           & $python -m pip install "$($sdist.FullName)"
           & $python -m pip check
           & $phos start --help
-          & $python -c "from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file()"
+          & $python -c 'from pathlib import Path; from tempfile import mkdtemp; from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig; from robot.launcher import initialize_user_config; from robot.ui.skins import SkinRepository; from importlib import resources; c=RuntimeConfig.from_file(); assert DEFAULT_CONFIG_PATH.is_file(); assert (DEFAULT_CONFIG_PATH.parent/"skins.yaml").is_file(); assert c.resolve_startup_splash_image().is_file(); assert c.resolve_startup_ready_sound().is_file(); assert resources.files("robot.web").joinpath("templates/login.html").is_file(); assert resources.files("robot.web").joinpath("static/admin.css").is_file(); p=Path(mkdtemp())/"PHOS café"/"phos.yaml"; u,created=initialize_user_config(p); assert created; assert {s.id for s in SkinRepository(p,catalog_file=u.resolve_path(u.appearance_catalog_file)).list()} >= {"phos-default","minimal","ambient"}'
       - name: Install wheel with pipx and run installed-package smoke
         if: runner.os != 'Windows'
         shell: bash
@@ -124,6 +124,16 @@ jobs:
           export PHOS_CI_PIPX_WHEELHOUSE="$wheelhouse"
           "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
           pipx uninstall phos-robot
+          python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
+          export UV_TOOL_DIR="$RUNNER_TEMP/phos-uv-tools"
+          export UV_TOOL_BIN_DIR="$RUNNER_TEMP/phos-uv-bin"
+          uv tool install --python "$pipx_python" "$wheel"
+          export PHOS_CI_ENTRYPOINT="$UV_TOOL_BIN_DIR/phos"
+          export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-uv-user-data"
+          unset PHOS_CI_PIPX PHOS_CI_UPGRADE_WHEEL PHOS_CI_PIPX_WHEELHOUSE
+          uv pip check --python "$UV_TOOL_DIR/phos-robot/bin/python"
+          "$UV_TOOL_DIR/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          uv tool uninstall phos-robot
           python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
       - name: Install wheel with pipx and run installed-package smoke (Windows)
         if: runner.os == 'Windows'
@@ -157,6 +167,18 @@ jobs:
           $env:PHOS_CI_PIPX_WHEELHOUSE = $wheelhouse
           & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
           pipx uninstall phos-robot
+          python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
+          $env:UV_TOOL_DIR = "$env:RUNNER_TEMP\phos-uv-tools"
+          $env:UV_TOOL_BIN_DIR = "$env:RUNNER_TEMP\phos-uv-bin"
+          uv tool install --python $pipxPython $wheel.FullName
+          $env:PHOS_CI_ENTRYPOINT = "$env:UV_TOOL_BIN_DIR\phos.exe"
+          $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-uv-user-data"
+          Remove-Item Env:PHOS_CI_PIPX -ErrorAction SilentlyContinue
+          Remove-Item Env:PHOS_CI_UPGRADE_WHEEL -ErrorAction SilentlyContinue
+          Remove-Item Env:PHOS_CI_PIPX_WHEELHOUSE -ErrorAction SilentlyContinue
+          uv pip check --python "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe"
+          & "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          uv tool uninstall phos-robot
           python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
 
   software-tests:

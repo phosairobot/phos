@@ -6,6 +6,7 @@ from __future__ import annotations
 import argparse
 import os
 from pathlib import Path
+import shutil
 import sys
 import tempfile
 
@@ -69,6 +70,42 @@ def _initial_config(path: Path) -> RuntimeConfig:
     return RuntimeConfig.from_dict(document, base_dir=path.parent)
 
 
+def _install_default_skin_catalog(config: RuntimeConfig, config_path: Path) -> None:
+    """Seed the canonical catalog beside a workstation config without overwriting it.
+
+    Relative runtime paths are based on the user's persistent config directory.
+    The packaged canonical catalog therefore needs a persistent copy there; an
+    existing catalog remains an operator-owned override.
+    """
+    configured = config.appearance_catalog_file
+    if configured is None:
+        return
+    catalog_path = config.resolve_path(configured)
+    expected_path = config_path.parent / "skins.yaml"
+    if catalog_path != expected_path.resolve() or catalog_path.exists():
+        return
+
+    from robot.config import DEFAULT_CONFIG_PATH
+
+    source = DEFAULT_CONFIG_PATH.parent / "skins.yaml"
+    if not source.is_file():
+        raise ConfigurationError("The packaged PHOS skin catalog is unavailable.")
+    descriptor, candidate_name = tempfile.mkstemp(
+        prefix=".phos-skins-", suffix=".yaml", dir=config_path.parent)
+    os.close(descriptor)
+    candidate = Path(candidate_name)
+    try:
+        shutil.copyfile(source, candidate)
+        try:
+            os.link(candidate, catalog_path)
+        except FileExistsError:
+            # Another PHOS process or the user supplied the catalog concurrently.
+            if not catalog_path.is_file():
+                raise ConfigurationError("The workstation skin catalog path is not a regular file.")
+    finally:
+        candidate.unlink(missing_ok=True)
+
+
 def initialize_user_config(path: Path | None = None) -> tuple[RuntimeConfig, bool]:
     """Load an existing config or persist canonical workstation defaults once.
 
@@ -78,7 +115,9 @@ def initialize_user_config(path: Path | None = None) -> tuple[RuntimeConfig, boo
     target = Path(path or default_user_config_path()).expanduser().resolve()
     repository = ConfigRepository(target)
     if target.exists():
-        return repository.load(), False
+        config = repository.load()
+        _install_default_skin_catalog(config, target)
+        return config, False
 
     target.parent.mkdir(mode=0o700, parents=True, exist_ok=True)
     config = _initial_config(target)
@@ -94,7 +133,10 @@ def initialize_user_config(path: Path | None = None) -> tuple[RuntimeConfig, boo
         except FileExistsError:
             if not target.exists():
                 raise ConfigurationError("The user configuration path is not a regular file.")
-            return repository.load(), False
+            config = repository.load()
+            _install_default_skin_catalog(config, target)
+            return config, False
+        _install_default_skin_catalog(config, target)
         return config, True
     finally:
         candidate.unlink(missing_ok=True)
