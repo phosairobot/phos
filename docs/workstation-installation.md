@@ -158,19 +158,18 @@ After PyPI publication, upgrade a pipx installation with:
 pipx upgrade phos-robot
 ```
 
-For a source-checkout venv, update the checkout from `cross-platform`, then
-reinstall the updated source:
+For a source-checkout venv, run these commands from the repository directory
+to fetch and install the latest `cross-platform` source, in order:
 
 ```bash
+git pull --ff-only origin cross-platform
 .venv/bin/python -m pip install --upgrade .
 ```
 
-Fetch the branch updates first with `git pull origin cross-platform` from the
-repository directory.
-
-On Windows PowerShell, upgrade the source checkout with:
+In Windows PowerShell, run the corresponding commands in order:
 
 ```powershell
+git pull --ff-only origin cross-platform
 .\.venv\Scripts\python.exe -m pip install --upgrade .
 ```
 
