@@ -14,7 +14,7 @@ def test_authoritative_version_and_package_metadata():
     project = (Path(__file__).resolve().parents[1] / "pyproject.toml").read_text()
     assert 'dynamic = ["version"]' in project
     assert 'version = {attr = "robot.__version__"}' in project
-    assert '"share/phos/config" = ["config/phos.yaml"]' in project
+    assert '"share/phos/config" = ["config/phos.yaml", "config/skins.yaml"]' in project
     assert load_spec()["info"]["version"] == __version__
 
 
