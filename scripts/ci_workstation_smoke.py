@@ -365,6 +365,8 @@ def stop_runtime(process: subprocess.Popen[bytes], output: OutputDrain, host: st
         output.join()
         raise TimeoutError("PHOS did not stop after the platform interrupt") from None
     output.join()
+    if code != 0:
+        print(f"PHOS shutdown process exit code: {code}", file=sys.stderr)
     assert code == 0, f"PHOS exited with unexpected shutdown status {code}"
     assert not output.token_seen, "PHOS wrote the bearer credential to process output"
     for service_host, service_port, name in ((host, port, "MCP"), (web_host, web_port, "Web/REST")):

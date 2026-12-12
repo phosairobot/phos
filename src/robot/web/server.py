@@ -5,6 +5,7 @@ from __future__ import annotations
 import multiprocessing
 import ipaddress
 import os
+import signal
 from threading import Event, Thread
 
 from robot.config import ConfigRepository
@@ -40,6 +41,11 @@ def require_safe_bootstrap_bind(host, passwords):
 def _serve(path, active, connection, lifecycle_connection):
     server = None
     try:
+        # Windows Ctrl+Break is broadcast to a process group. Only the runtime
+        # parent owns graceful shutdown; let its Web worker remain available
+        # until WebServer.__exit__ closes it after application cleanup.
+        if os.name == "nt" and hasattr(signal, "SIGBREAK"):
+            signal.signal(signal.SIGBREAK, signal.SIG_IGN)
         from waitress import create_server
         from robot.web.app import create_app
         from robot.services import RemoteApplicationService
