@@ -334,7 +334,10 @@ def verify_bootstrap_bind_guard(root: Path):
     try:
         worker.__enter__()
     except RuntimeError as error:
-        assert "default administrator password" in str(error)
+        if "default administrator password" not in str(error):
+            raise AssertionError(
+                f"bootstrap network bind was rejected for an unexpected reason ({type(error).__name__})"
+            ) from None
     else:
         worker.__exit__(None, None, None)
         raise AssertionError("Web Admin started on a network interface with the bootstrap password")

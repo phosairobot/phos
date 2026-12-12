@@ -11,6 +11,13 @@ from threading import RLock
 from werkzeug.security import check_password_hash, generate_password_hash
 
 
+def _validate_owner_permissions(directory: Path, credential_file: Path, *, platform_name: str | None = None):
+    """Check POSIX mode bits; Windows access is governed by inherited ACLs."""
+    if (platform_name or os.name) == "posix" and (
+            directory.stat().st_mode & 0o077 or credential_file.stat().st_mode & 0o077):
+        raise ValueError("Administrator data must be accessible only to its owner")
+
+
 class PasswordStore:
     """One administrator, with an atomic, owner-only credential file.
 
@@ -30,8 +37,7 @@ class PasswordStore:
             self._write("phos", must_change=True)
         if directory.is_symlink() or not directory.is_dir():
             raise ValueError("Unsafe administrator directory")
-        if directory.stat().st_mode & 0o077 or self.path.stat().st_mode & 0o077:
-            raise ValueError("Administrator data must be accessible only to its owner")
+        _validate_owner_permissions(directory, self.path)
         if self.path.is_symlink():
             raise ValueError("Unsafe administrator file")
         data = json.loads(self.path.read_text(encoding="utf-8"))

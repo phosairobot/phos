@@ -1037,6 +1037,20 @@ def test_bootstrap_login_forces_change_and_never_exposes_config(setup):
     assert (path.parent / ".phos-admin/password.json").stat().st_mode & 0o777 == 0o600
 
 
+def test_password_store_permission_validation_uses_platform_semantics(tmp_path):
+    from robot.web.auth import _validate_owner_permissions
+    directory = tmp_path / "admin"
+    directory.mkdir()
+    credential_file = directory / "password.json"
+    credential_file.write_text("{}", encoding="utf-8")
+    credential_file.chmod(0o644)
+    with pytest.raises(ValueError, match="accessible only to its owner"):
+        _validate_owner_permissions(directory, credential_file, platform_name="posix")
+    # Windows st_mode does not describe the inherited NTFS ACL and must not be
+    # mistaken for POSIX group/other access bits.
+    _validate_owner_permissions(directory, credential_file, platform_name="nt")
+
+
 def test_credentials_are_write_only_csrf_protected_and_persist_encrypted(setup, caplog):
     app, path, _ = setup
     assert app.test_client().get("/credentials").location == "/login"
