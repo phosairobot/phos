@@ -101,7 +101,8 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             if requirement.marker is None or "extra" not in str(requirement.marker)
         }
         expected_base = {
-            "pyyaml", "cryptography", "mcp", "flask", "flask-wtf", "werkzeug", "waitress", "qrcode"
+            "pyyaml", "cryptography", "mcp", "flask", "flask-wtf", "werkzeug", "waitress", "qrcode",
+            "pillow",
         }
         if base != expected_base:
             fail(f"unexpected standard dependencies: {sorted(base)}")
