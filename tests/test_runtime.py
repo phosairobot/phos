@@ -730,3 +730,33 @@ def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp
         await runtime.stop()
 
     asyncio.run(exercise())
+
+
+def test_camera_preview_lifecycle_bridge_cancels_after_bounded_wait(monkeypatch):
+    import concurrent.futures
+    import robot.runtime as runtime_module
+
+    class TimedOutFuture:
+        cancelled = False
+
+        def result(self, *, timeout):
+            assert timeout == .01
+            raise concurrent.futures.TimeoutError
+
+        def cancel(self):
+            self.cancelled = True
+
+    future = TimedOutFuture()
+    runtime = build_runtime(config=replace(RuntimeConfig.from_file(), camera_preview_enabled=True, log_file=None),
+                            eye_display=MemoryEyeDisplay())
+    runtime._loop = object()
+    runtime._started = True
+    monkeypatch.setattr(runtime_module, "CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS", .01)
+    def submit(coroutine, _loop):
+        coroutine.close()
+        return future
+    monkeypatch.setattr(runtime_module.asyncio, "run_coroutine_threadsafe", submit)
+    monkeypatch.setattr(runtime_module, "require_camera_provider_dependencies", lambda _provider: "opencv")
+    with pytest.raises(RuntimeError, match="Camera Preview activation timed out"):
+        runtime.apply_camera_preview(runtime._config)
+    assert future.cancelled

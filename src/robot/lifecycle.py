@@ -447,12 +447,9 @@ class LifecycleService:
             except Exception:
                 # Do not leave a browser save reporting an active value that
                 # failed to persist.  Preview application already has its own
-                # runtime-side rollback; this compensates after a disk failure.
-                if preview_paths:
-                    try:
-                        self._apply_camera_preview(previous)
-                    except Exception:
-                        logger.exception("Runtime preview rollback failed")
+                # runtime-side rollback. Do not invoke the camera applier a
+                # second time after failure: re-entering native startup can
+                # exceed the Web/API request bound.
                 if level_changed:
                     self._set_log_level(previous.log_level)
                 if object_enabled_changed:

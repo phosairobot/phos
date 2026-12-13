@@ -397,8 +397,10 @@ def test_failed_runtime_preview_update_neither_persists_nor_changes_active_confi
 
 def test_failed_camera_activation_preserves_config_and_lifecycle_remains_usable(runtime):
     path, service, _, _ = runtime
+    attempts = []
 
     def apply_preview(config):
+        attempts.append(config.camera_preview_enabled)
         if config.camera_preview_enabled:
             raise RuntimeError("unsupported camera provider")
 
@@ -414,6 +416,7 @@ def test_failed_camera_activation_preserves_config_and_lifecycle_remains_usable(
     assert not persisted.camera_preview_enabled
     assert persisted.log_level == "INFO"
     assert not service.active["vision"]["camera_preview"]["enabled"]
+    assert attempts == [True]
 
     document["vision"]["camera_preview"].update(enabled=False, position="top_left")
     recovered = service.apply_runtime_settings(RuntimeConfig.from_dict(document, base_dir=path.parent))

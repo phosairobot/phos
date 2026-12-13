@@ -65,6 +65,7 @@ from robot.admin_access import AdminOverlayState, NetworkInfoService, QRMatrixCa
 from robot.services.temporal_history import TemporalHistoryService
 
 logger = logging.getLogger(__name__)
+CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS = 7.0
 
 
 def _configured_eye_display(backend: str, *, fullscreen: bool = True) -> EyeDisplay:
@@ -935,11 +936,17 @@ class PhosRuntime:
         if caller_loop is loop:
             raise RuntimeError("Preview reload must use the lifecycle thread")
         future = asyncio.run_coroutine_threadsafe(self._apply_camera_preview(config), loop)
-        # The IPC client bounds its response wait and reports an in-flight result
-        # as uncertain. Keep this acknowledgement tied to actual completion:
-        # native camera startup may outlast the HTTP request. Shutdown cancels
-        # and drains the task, so it cannot start a camera after runtime exit.
-        future.result()
+        # A camera backend can stall despite running on its own worker. Bound
+        # this synchronous lifecycle bridge below the Web/API request deadline;
+        # cancellation makes the runtime coroutine roll back and stop the
+        # provider rather than leaving the caller waiting on an in-flight task.
+        try:
+            future.result(timeout=CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS)
+        except TimeoutError as error:
+            future.cancel()
+            raise RuntimeError(
+                "Camera Preview activation timed out. PHOS remains available; check camera support and permissions."
+            ) from error
 
     async def _apply_camera_preview(self, config):
         task = asyncio.current_task()
