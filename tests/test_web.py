@@ -2430,6 +2430,68 @@ def test_expression_groups_status_and_separate_password_page(setup, monkeypatch)
     assert "secret-never-rendered" not in page + status + security + logging
 
 
+def test_managed_expression_model_download_uses_admin_csrf_and_updates_only_default_path(setup, monkeypatch):
+    app, path, _ = setup
+    client = authorize(app)
+    store = app.extensions["phos_expression_model_store"]
+    target = store.model_path
+
+    def install():
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(b"controlled verified model")
+        return target
+
+    monkeypatch.setattr(store, "install", install)
+    before = load_document(path)
+    token = csrf(client.get("/configuration/runtime/expression"))
+    response = client.post("/configuration/runtime/expression/model",
+                           data={"csrf_token": token})
+    assert response.status_code == 302
+    after = load_document(path)
+    assert after["expression"]["local"]["model_path"] == "models/expression/facial_expression_recognition_mobilefacenet_2022july.onnx"
+    assert after["expression"]["enabled"] is False
+    assert after["simulation"] == before["simulation"]
+    assert after["vision"] == before["vision"]
+    assert target.is_file()
+
+
+def test_managed_expression_model_download_preserves_custom_configuration_and_requires_csrf(setup, monkeypatch):
+    app, path, _ = setup
+    document = load_document(path)
+    document["expression"]["local"]["model_path"] = "models/custom-expression.onnx"
+    RuntimeConfig.from_dict(document, base_dir=path.parent, check_paths=False).save(path)
+    client = authorize(app)
+    store = app.extensions["phos_expression_model_store"]
+    monkeypatch.setattr(store, "install", lambda: store.model_path)
+    token = csrf(client.get("/configuration/runtime/expression"))
+    rejected = client.post("/configuration/runtime/expression/model", data={"action": "download"})
+    assert rejected.status_code == 400
+    response = client.post("/configuration/runtime/expression/model",
+                           data={"csrf_token": token})
+    assert response.status_code == 302
+    assert load_document(path)["expression"]["local"]["model_path"] == "models/custom-expression.onnx"
+
+
+def test_managed_expression_model_download_failure_preserves_configuration_and_is_actionable(setup, monkeypatch):
+    from robot.vision.model_store import ModelDownloadError
+
+    app, path, _ = setup
+    client = authorize(app)
+    before = path.read_bytes()
+    store = app.extensions["phos_expression_model_store"]
+
+    def fail():
+        raise ModelDownloadError("The trusted model source timed out; retry when online.")
+
+    monkeypatch.setattr(store, "install", fail)
+    token = csrf(client.get("/configuration/runtime/expression"))
+    response = client.post("/configuration/runtime/expression/model", data={"csrf_token": token},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    assert b"trusted model source timed out" in response.data
+    assert path.read_bytes() == before
+
+
 def test_object_recognition_controls_persist_and_mark_only_enablement_live(setup):
     app, path, _ = setup
     model = path.parent / "nanodet.onnx"

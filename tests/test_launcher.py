@@ -52,6 +52,8 @@ def test_first_run_configuration_is_safe_canonical_and_persistent(tmp_path):
     assert not config.voice_enabled and not config.tts_enabled
     assert not config.face_tracking_enabled and not config.camera_preview_enabled
     assert not config.expression_enabled and not config.object_awareness_enabled
+    assert config.resolve_path(config.expression_model_path) == (path.parent / "models/expression/facial_expression_recognition_mobilefacenet_2022july.onnx").resolve()
+    assert not config.resolve_path(config.expression_model_path).exists()
     assert all(not sensor["enabled"] for sensor in config.to_dict()["sensors"].values())
     assert "mcp.local_observer.token" in path.read_text()
 

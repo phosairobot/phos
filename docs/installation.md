@@ -251,9 +251,31 @@ for the provider-specific setup and physical-validation limits.
 
 ## Local ONNX expression model
 
-The unified installer downloads and verifies the configured MobileFaceNet model
-unless the local copy already has the expected checksum. For manual installation,
-prepare it with:
+On an installed workstation, open **Runtime → Expression** in Web Admin and
+choose **Download verified model**. PHOS downloads only the built-in OpenCV Zoo
+MobileFaceNet FP32 artifact after that explicit action, verifies its pinned
+artifact SHA-256, checks that the installed OpenCV DNN provider can load it, and
+stores it under the persistent PHOS data directory:
+`<PHOS data directory>/models/expression/`. The matching Apache-2.0 license and
+model attribution are stored beside it. This location is independent of the
+working directory and Python environment, and survives PHOS upgrades. The model
+is optional and is not included in the standard package. Downloading it does not
+enable camera capture or expression recognition.
+
+The model download requires network access. If the machine is offline, the
+download action reports that it could not reach the trusted source and can be
+retried later. A custom model path is preserved. Configure a custom local model
+through the existing `expression.local` settings and retain its matching labels
+and preprocessing; no arbitrary URL or destination is accepted by the managed
+download action. The verified model has SHA-256
+`4f61307602fc089ce20488a31d4e4614e3c9753a7d6c41578c854858b183e1a9` and is
+licensed under Apache-2.0 by OpenCV Zoo. Model accuracy limitations are recorded
+in [model evaluation](vision-model-evaluation.md).
+
+On Raspberry Pi, the existing installer continues to download and verify the
+model at the existing repository-relative location. Existing configurations and
+the manual source-install procedure remain unchanged. For a manual Pi/source
+installation, prepare it with:
 
 ```bash
 cd ~/phos

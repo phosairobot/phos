@@ -13,6 +13,7 @@ import tempfile
 from robot.config import ConfigRepository, ConfigurationError, DEFAULT_CONFIG_PATH, RuntimeConfig, load_document
 from robot.secrets import SecretsService
 from robot.services import AgentCredentialError, AgentCredentialService
+from robot.vision.model_store import MODEL_RELATIVE_PATH
 
 
 class CredentialDeliveryError(RuntimeError):
@@ -54,6 +55,10 @@ def _initial_config(path: Path) -> RuntimeConfig:
         }],
     }
     document["display"].update({"backend": "auto", "fullscreen": False})
+    # Workstation model assets live with persistent user data, not relative to
+    # the source checkout or the disposable package environment. This only
+    # affects newly generated workstation configuration.
+    document["expression"]["local"]["model_path"] = MODEL_RELATIVE_PATH.as_posix()
     # Workstation users should not need to know their camera's supported modes.
     document["vision"]["camera_resolution"] = "auto"
     document["vision"]["camera_provider"] = "auto"

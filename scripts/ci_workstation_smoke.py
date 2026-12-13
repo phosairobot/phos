@@ -93,6 +93,10 @@ def create_config(root: Path):
     assert not created_again and config_path.read_bytes() == original_config
     assert loaded.display_backend == "auto"
     assert not loaded.simulation_enabled
+    assert not loaded.expression_enabled
+    from robot.vision.model_store import MODEL_RELATIVE_PATH
+    assert loaded.resolve_path(loaded.expression_model_path) == config_path.parent / MODEL_RELATIVE_PATH
+    assert not (config_path.parent / MODEL_RELATIVE_PATH).exists()
     assert loaded.mcp_enabled and loaded.mcp_host in {"127.0.0.1", "localhost"}
     assert loaded.web_enabled and loaded.web_host in {"127.0.0.1", "::1"}
     catalog_path = loaded.resolve_path(loaded.appearance_catalog_file)
@@ -334,6 +338,11 @@ def verify_web_bootstrap_and_rest(base_url: str, config_path: Path, config, toke
     assert status == 200 and json.loads(body)
     status, body, _ = _request(opener, base_url + "/api/v1/config")
     assert status == 200 and json.loads(body)
+    status, expression_page, _ = _request(opener, base_url + "/configuration/runtime/expression")
+    assert status == 200
+    assert b"OpenCV Zoo MobileFaceNet facial expression model" in expression_page
+    assert b"Download verified model" in expression_page
+    assert b"never enables the camera or recognition" in expression_page
     status, body, _ = _request(opener, base_url + "/openapi.json")
     assert status == 200
     openapi_document = json.loads(body)

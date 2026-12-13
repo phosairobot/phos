@@ -82,6 +82,7 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             "robot/assets/audio/phos-startup.wav",
             "robot/web/templates/login.html",
             "robot/web/static/swagger-ui/swagger-ui-bundle.js",
+            "robot/vision/opencv-zoo-LICENSE",
             "robot/web/openapi.yaml",
             f"phos_robot-{metadata['Version']}.data/data/share/phos/config/phos.yaml",
             f"phos_robot-{metadata['Version']}.data/data/share/phos/config/skins.yaml",
@@ -89,6 +90,8 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
         missing = required_wheel_files - names
         if missing:
             fail(f"wheel is missing required runtime resources: {sorted(missing)}")
+        if any(name.lower().endswith(".onnx") for name in names):
+            fail("the optional facial-expression model must not be bundled in the standard wheel")
         if wheel.read("robot/web/openapi.yaml") != canonical_bytes:
             fail("wheel OpenAPI resource does not match docs/api/openapi.yaml")
         if not any(name.endswith(".dist-info/licenses/LICENSE") for name in names):
@@ -106,7 +109,7 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             if requirement.marker is None or "extra" not in str(requirement.marker)
         }
         expected_base = {
-            "pyyaml", "cryptography", "mcp", "flask", "flask-wtf", "werkzeug", "waitress", "qrcode",
+            "pyyaml", "certifi", "cryptography", "mcp", "flask", "flask-wtf", "werkzeug", "waitress", "qrcode",
             "pillow",
         }
         if base != expected_base:
@@ -133,12 +136,16 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             f"{root}src/robot/web/templates/login.html",
             f"{root}src/robot/web/static/admin.css",
             f"{root}src/robot/web/static/swagger-ui/swagger-ui-bundle.js",
+            f"{root}src/robot/vision/model_store.py",
+            f"{root}src/robot/vision/opencv-zoo-LICENSE",
             f"{root}docs/api/openapi.yaml",
             f"{root}setup.py",
         }
         missing = required_sdist_files - names
         if missing:
             fail(f"source distribution is missing files: {sorted(missing)}")
+        if any(name.lower().endswith(".onnx") for name in names):
+            fail("the optional facial-expression model must not be bundled in the standard source distribution")
         spec_member = sdist.getmember(f"{root}docs/api/openapi.yaml")
         spec_file = sdist.extractfile(spec_member)
         if spec_file is None or spec_file.read() != canonical_bytes:

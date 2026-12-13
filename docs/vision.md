@@ -524,6 +524,17 @@ preserve attention gaze and environmental overlays.
 
 ## Selectable local / AWS expressions
 
+For installed workstation users, the Runtime → Expression page can download the
+supported OpenCV Zoo MobileFaceNet FP32 model on explicit request. PHOS pins the
+upstream artifact revision and verifies its SHA-256 before installing it below
+the persistent user data directory at `models/expression/`. It also validates
+that the existing OpenCV DNN provider loads the artifact and stores the
+Apache-2.0 license and model attribution beside it. The canonical workstation
+default points to that managed location, but expression recognition and camera
+capture remain disabled until explicitly enabled. Existing custom model paths
+are preserved. This workflow needs network access; an offline user can retry
+later or continue using an existing local/AWS provider configuration.
+
 `expression.provider` in `config/phos.yaml` selects `local` (existing ONNX
 settings) or `aws` (`AWSExpressionProvider`). With `expression.enabled=true`,
 either selection enables the camera; AWS needs no ONNX file. The canonical file

@@ -154,6 +154,18 @@ Your edits on this page have not been saved.</p>
 {% if area == 'runtime_vision' %}<p class="notice">Camera, tracking, and detector settings require Restart PHOS. Object Recognition enable or disable applies immediately; its other settings apply on the next enable or restart.</p>{% endif %}
 {% if area == 'runtime_camera_preview' %}<p class="notice">Camera preview settings apply immediately when saved.</p>{% endif %}
 {% if area == 'runtime_expression' %}<p class="notice">Expression settings require Restart PHOS.</p>{% endif %}
+{% if area == 'runtime_expression' and expression_model %}
+<section class="status expression-model-card" aria-labelledby="expression-model-title">
+<h3 id="expression-model-title">Local facial expression model</h3>
+<dl><dt>Model</dt><dd>{{ expression_model.model.display_name }} ({{ expression_model.model.version }})</dd>
+<dt>Managed model</dt><dd>{{ 'Verified and installed' if expression_model.managed_available else 'Not installed' }}</dd>
+<dt>Configured model</dt><dd>{% if expression_model.configured_status == 'managed' %}Managed model{% elif expression_model.configured_status == 'custom' %}Custom model file available{% else %}Unavailable{% endif %}</dd>
+<dt>Source</dt><dd><a href="{{ expression_model.model.source_url }}" rel="noopener noreferrer">OpenCV Zoo, pinned artifact</a></dd>
+<dt>License</dt><dd><a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener noreferrer">{{ expression_model.model.license }}</a>; attribution is stored beside the model.</dd></dl>
+{% if expression_model.configured_status == 'custom' %}<p class="notice">Your configured custom model is preserved. Downloading the managed model will not change that selection.</p>{% endif %}
+{% if not expression_model.managed_available %}<form method="post" action="{{ url_for('download_expression_model') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" onclick="this.disabled=true;this.textContent='Downloading and verifying…'">Download verified model</button><small>Downloads only after this explicit action; checks SHA-256 and OpenCV DNN compatibility. The model stays local and downloading it never enables the camera or recognition.</small></form>{% else %}<p class="notice" role="status">The managed model passed artifact verification. Enable local expression recognition explicitly when ready.</p>{% endif %}
+</section>
+{% endif %}
 {% if area == 'runtime_logging' %}<p class="notice">Logging level applies immediately when saved. Log destination and expression diagnostics require Restart PHOS.</p>{% endif %}
 {% if area == 'sensors' %}
 {% set sensor = runtime_state.get('sensors', {}).get('environmental') if runtime_state and runtime_state.ok else none %}

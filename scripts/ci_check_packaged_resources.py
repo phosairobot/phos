@@ -10,6 +10,8 @@ import robot
 from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig
 from robot.launcher import initialize_user_config
 from robot.ui.skins import SkinRepository
+from robot.vision.model_store import (MODEL_RELATIVE_PATH, MODEL_SHA256,
+                                      SUPPORTED_MODEL, ExpressionModelStore)
 from robot.web.openapi import load_spec, validate
 
 
@@ -27,6 +29,9 @@ def main() -> None:
     assert resources.files("robot.web").joinpath("templates/login.html").is_file()
     assert resources.files("robot.web").joinpath("static/admin.css").is_file()
     assert resources.files("robot.web").joinpath("static/swagger-ui/swagger-ui-bundle.js").is_file()
+    assert resources.files("robot.vision").joinpath("opencv-zoo-LICENSE").is_file()
+    assert SUPPORTED_MODEL.sha256 == MODEL_SHA256
+    assert SUPPORTED_MODEL.filename == MODEL_RELATIVE_PATH.name
     openapi_resource = resources.files("robot.web").joinpath("openapi.yaml")
     assert openapi_resource.is_file()
     spec = validate()
@@ -37,6 +42,11 @@ def main() -> None:
     config_path = Path(tempfile.mkdtemp(prefix="PHOS resources café ")) / "user data" / "phos.yaml"
     user_config, created = initialize_user_config(config_path)
     assert created and not user_config.simulation_enabled
+    assert not user_config.expression_enabled
+    assert user_config.resolve_path(user_config.expression_model_path) == (config_path.parent / MODEL_RELATIVE_PATH).resolve()
+    model_state = ExpressionModelStore(config_path.parent).state(
+        user_config.expression_model_path, base_dir=config_path.parent)
+    assert not model_state["managed_available"]
     catalog_path = user_config.resolve_path(user_config.appearance_catalog_file)
     assert catalog_path == (config_path.parent / "skins.yaml").resolve()
     skin_ids = {skin.id for skin in SkinRepository(config_path, catalog_file=catalog_path).list()}

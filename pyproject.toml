@@ -8,6 +8,7 @@ license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.11"
 dependencies = [
     "PyYAML>=6.0,<7",
+    "certifi>=2024.2.2,<2027",
     "cryptography>=48,<49",
     "mcp>=2.0,<3",
     "Flask>=3.1,<4",
@@ -61,6 +62,7 @@ pythonpath = ["src"]
 
 [tool.setuptools.package-data]
 "robot.assets" = ["images/*.png", "audio/*.wav"]
+"robot.vision" = ["opencv-zoo-LICENSE"]
 "robot.web" = ["templates/*.html", "static/*.css", "static/*.js", "static/images/*.png", "static/swagger-ui/*"]
 
 [tool.setuptools.dynamic]
