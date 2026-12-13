@@ -428,6 +428,7 @@ class LifecycleService:
             if object_enabled_changed and self._apply_object_awareness is None:
                 return {"ok": False, "error": "Object Recognition runtime service is not ready. No settings were saved."}
             applied = []
+            preview_applied = False
             try:
                 if object_enabled_changed:
                     self._apply_object_awareness(candidate)
@@ -439,17 +440,21 @@ class LifecycleService:
                         applied.append("object_awareness.enabled")
                 if preview_paths:
                     self._apply_camera_preview(candidate)
+                    preview_applied = True
                     applied.extend(preview_paths)
                 if level_changed:
                     self._set_log_level(candidate.log_level)
                     applied.append("logging.level")
                 self.config_repository.save(candidate)
             except Exception:
-                # Do not leave a browser save reporting an active value that
-                # failed to persist.  Preview application already has its own
-                # runtime-side rollback. Do not invoke the camera applier a
-                # second time after failure: re-entering native startup can
-                # exceed the Web/API request bound.
+                # The runtime applier owns rollback when activation itself
+                # fails. If activation succeeded but persistence failed later,
+                # restore the previous effective settings here.
+                if preview_paths and preview_applied:
+                    try:
+                        self._apply_camera_preview(previous)
+                    except Exception:
+                        logger.exception("Runtime preview rollback failed")
                 if level_changed:
                     self._set_log_level(previous.log_level)
                 if object_enabled_changed:
