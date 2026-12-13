@@ -56,7 +56,7 @@ from robot.vision import (
     OpenCVFaceDetector,
     VisionPipeline,
 )
-from robot.vision.camera_factory import create_camera_provider, require_camera_provider_platform
+from robot.vision.camera_factory import create_camera_provider, require_camera_provider_dependencies
 from robot.vision.nanodet import NanoDetDetector
 from robot.vision.object_awareness import ObjectAwarenessCoordinator
 
@@ -921,9 +921,10 @@ class PhosRuntime:
     def apply_camera_preview(self, config: RuntimeConfig) -> None:
         """Apply from the lifecycle thread and acknowledge runtime acceptance."""
         # Reject an explicitly selected Pi-only provider before dispatching to
-        # the runtime loop. Automatic selection chooses OpenCV on workstations.
+        # the runtime loop. Also reject a missing optional workstation SDK
+        # before any camera lifecycle operation begins.
         if config.camera_preview_enabled and self._config is not None:
-            require_camera_provider_platform(self._config.camera_provider)
+            require_camera_provider_dependencies(self._config.camera_provider)
         loop = self._loop
         if loop is None or not self._started or self._stopping:
             raise RuntimeError("PHOS runtime is not ready for preview reload")

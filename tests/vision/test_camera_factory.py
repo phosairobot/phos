@@ -6,6 +6,7 @@ from robot.vision.camera import CameraProviderUnavailable, Picamera2CameraProvid
 from robot.vision.camera_factory import (
     create_camera_provider,
     is_raspberry_pi,
+    require_camera_provider_dependencies,
     require_camera_provider_platform,
     selected_camera_provider,
 )
@@ -56,6 +57,16 @@ def test_explicit_provider_overrides_automatic_selection(monkeypatch):
     assert selected_camera_provider("opencv") == "opencv"
     with pytest.raises(CameraProviderUnavailable, match="Picamera2 camera capture is available only"):
         require_camera_provider_platform("picamera2")
+
+
+def test_missing_workstation_dependency_is_rejected_without_opening_a_camera(monkeypatch):
+    import robot.vision.camera_factory as factory
+
+    monkeypatch.setattr(factory.sys, "platform", "darwin")
+    monkeypatch.setattr(factory, "_DEVICE_TREE_MODEL_PATHS", ())
+    monkeypatch.setattr(factory.importlib.util, "find_spec", lambda _name: None)
+    with pytest.raises(CameraProviderUnavailable, match=r"optional \[webcam\] extra"):
+        require_camera_provider_dependencies("auto")
 
 
 def test_non_raspberry_pi_linux_is_not_misclassified_by_architecture(monkeypatch):

@@ -677,8 +677,11 @@ def test_partial_vision_startup_releases_camera_and_core(cancel):
 
 def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monkeypatch):
     import robot.vision.camera as camera_module
+    import robot.vision.camera_factory as camera_factory
 
     monkeypatch.setattr(camera_module, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(camera_factory.sys, "platform", "darwin")
+    monkeypatch.setattr(camera_factory, "_DEVICE_TREE_MODEL_PATHS", ())
     provider = Picamera2CameraProvider()
 
     with pytest.raises(CameraProviderUnavailable, match="unavailable on this platform"):

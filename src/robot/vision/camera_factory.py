@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from pathlib import Path
 import sys
 
@@ -38,12 +39,23 @@ def selected_camera_provider(configured: str) -> str:
 
 
 def require_camera_provider_platform(configured: str) -> str:
-    """Fail fast for an explicitly selected Pi adapter on non-Linux hosts."""
+    """Fail fast when the selected provider is not supported on this host."""
     selected = selected_camera_provider(configured)
-    if selected == "picamera2" and not sys.platform.startswith("linux"):
+    if selected == "picamera2" and not is_raspberry_pi():
         raise CameraProviderUnavailable(
             "Picamera2 camera capture is available only on supported Raspberry Pi Linux systems. "
             "Select automatic or OpenCV camera capture for a workstation webcam."
+        )
+    return selected
+
+
+def require_camera_provider_dependencies(configured: str) -> str:
+    """Check optional workstation SDK availability without opening a device."""
+    selected = require_camera_provider_platform(configured)
+    if selected == "opencv" and importlib.util.find_spec("cv2") is None:
+        raise CameraProviderUnavailable(
+            "Workstation webcam support is not installed. Install PHOS with its optional [webcam] extra, "
+            "then retry Camera Preview."
         )
     return selected
 

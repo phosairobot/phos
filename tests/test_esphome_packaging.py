@@ -24,6 +24,6 @@ def test_ci_installs_and_checks_optional_mqtt_and_esphome_integration_dependenci
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
 
     assert workflow.count(".[web,mcp,aws,voice,mqtt,mqtt-test,esphome") == 2
-    assert ".[web,mcp,aws,voice,mqtt,mqtt-test,esphome,webcam]" in workflow
+    assert "pipx inject phos-robot 'opencv-python-headless>=4.10,<5'" in workflow
     assert workflow.count("from aioesphomeapi.model import SensorInfo") == 2
     assert workflow.count("import zeroconf, aiomqtt, amqtt.broker") == 2
