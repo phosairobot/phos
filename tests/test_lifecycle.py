@@ -395,6 +395,33 @@ def test_failed_runtime_preview_update_neither_persists_nor_changes_active_confi
     assert service.active["vision"]["camera_preview"]["position"] == "bottom_right"
 
 
+def test_failed_camera_activation_preserves_config_and_lifecycle_remains_usable(runtime):
+    path, service, _, _ = runtime
+
+    def apply_preview(config):
+        if config.camera_preview_enabled:
+            raise RuntimeError("unsupported camera provider")
+
+    service.register_camera_preview_applier(apply_preview)
+    document = load_document(path)
+    document["vision"]["camera_preview"]["enabled"] = True
+    document["logging"]["level"] = "DEBUG"
+    failed = service.apply_runtime_settings(RuntimeConfig.from_dict(document, base_dir=path.parent))
+
+    assert not failed["ok"]
+    assert "Camera Preview could not be activated" in failed["error"]
+    persisted = RuntimeConfig.from_file(path)
+    assert not persisted.camera_preview_enabled
+    assert persisted.log_level == "INFO"
+    assert not service.active["vision"]["camera_preview"]["enabled"]
+
+    document["vision"]["camera_preview"].update(enabled=False, position="top_left")
+    recovered = service.apply_runtime_settings(RuntimeConfig.from_dict(document, base_dir=path.parent))
+
+    assert recovered["ok"]
+    assert RuntimeConfig.from_file(path).camera_preview_position == "top_left"
+
+
 def test_runtime_settings_rollback_live_preview_when_persistence_fails(runtime, monkeypatch):
     path, service, _, _ = runtime
     applied = []

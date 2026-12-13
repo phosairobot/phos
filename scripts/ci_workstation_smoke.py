@@ -265,7 +265,43 @@ def _csrf(opener, url):
     return parser.values["csrf_token"]
 
 
-def verify_web_bootstrap_and_rest(base_url: str):
+def post_camera_preview(opener, base_url: str, config, *, enabled: bool, position: str):
+    url = base_url + "/configuration/runtime/camera-preview"
+    status, page, _ = _request(opener, url)
+    assert status == 200
+    parser = HiddenFields()
+    parser.feed(page.decode("utf-8"))
+    vision = config.to_dict()["vision"]["camera_preview"]
+    values = {
+        "area": "runtime_camera_preview",
+        "csrf_token": parser.values["csrf_token"],
+        "revision": parser.values["revision"],
+        "vision.camera_preview.enabled": "on" if enabled else "",
+        "vision.camera_preview.position": position,
+        "vision.camera_preview.scale": str(vision["scale"]),
+        "vision.camera_preview.max_fps": str(vision["max_fps"]),
+        "vision.camera_preview.show_face_box": "on" if vision["show_face_box"] else "",
+        "vision.camera_preview.show_expression": "on" if vision["show_expression"] else "",
+        "vision.camera_preview.show_confidence": "on" if vision["show_confidence"] else "",
+    }
+    return _request(opener, url, data=urlencode(values).encode())
+
+
+def verify_camera_preview_failure(opener, base_url: str, config_path: Path, config, token: str) -> None:
+    from robot.config import RuntimeConfig
+
+    vision = config.to_dict()["vision"]["camera_preview"]
+    status, body, _ = post_camera_preview(
+        opener, base_url, config, enabled=True, position=vision["position"])
+    assert status == 503
+    assert b"Camera Preview could not be activated" in body
+    assert not RuntimeConfig.from_file(config_path).camera_preview_enabled
+    assert RuntimeConfig.from_file(config_path).camera_preview_position == vision["position"]
+    assert _request(opener, base_url + "/api/v1/status")[0] == 200
+    asyncio.run(interact(f"http://{config.mcp_host}:{config.mcp_port}{config.mcp_path}", token))
+
+
+def verify_web_bootstrap_and_rest(base_url: str, config_path: Path, config, token: str):
     opener = build_opener(HTTPCookieProcessor(http.cookiejar.CookieJar()))
     login_url = base_url + "/login"
     password_url = base_url + "/password"
@@ -319,6 +355,7 @@ def verify_web_bootstrap_and_rest(base_url: str):
     assert status == 200 and b"PHOS" in body
     status, body, _ = _request(opener, base_url + "/static/admin.css")
     assert status == 200 and b"" != body
+    verify_camera_preview_failure(opener, base_url, config_path, config, token)
     return replacement
 
 
@@ -463,7 +500,7 @@ def main() -> None:
             asyncio.run(wait_ready(process, host, port))
             first_ready = time.monotonic() - first_start
             first_context = asyncio.run(interact(f"http://{host}:{port}{config.mcp_path}", token))
-            admin_password = verify_web_bootstrap_and_rest(web_base)
+            admin_password = verify_web_bootstrap_and_rest(web_base, config_path, config, token)
             first_total = time.monotonic() - first_start
             stop_runtime(process, output, host, port, web_host, web_port)
         finally:

@@ -460,6 +460,13 @@ class LifecycleService:
                         self._apply_object_awareness(previous)
                     except Exception:
                         logger.exception("Object Recognition rollback failed")
+                if preview_paths:
+                    return {"ok": False, "error": (
+                        "Camera Preview could not be activated. PHOS remains running and the requested settings "
+                        "were not saved. Check that the platform and camera are supported, Picamera2 is installed "
+                        "on a supported Raspberry Pi, and camera permissions and device availability are correct; "
+                        "otherwise disable Camera Preview."
+                    )}
                 return {"ok": False, "error": "Runtime settings could not be applied and saved. No new active configuration was recorded."}
             if object_enabled_changed:
                 if saved["object_awareness"]["enabled"]:

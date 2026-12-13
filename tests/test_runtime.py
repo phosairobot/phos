@@ -15,6 +15,7 @@ from robot.services.application import PhosApplicationService
 from robot.ui.state_effects import StateEffectResolver
 from robot.ui import FaceExpression, MemoryEyeDisplay, VisualAccent
 from robot.vision import ExpressionObservation, ExpressionSmoother, FaceRegion, VisionPipeline
+from robot.vision.camera import CameraProviderUnavailable, Picamera2CameraProvider
 
 
 class FakeFrame:
@@ -671,4 +672,51 @@ def test_partial_vision_startup_releases_camera_and_core(cancel):
             await task
         assert camera.stopped and not runtime.core.is_running
         assert not runtime._unsubscribers
+    asyncio.run(exercise())
+
+
+def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monkeypatch):
+    import robot.vision.camera as camera_module
+
+    monkeypatch.setattr(camera_module, "sys", SimpleNamespace(platform="darwin"))
+    provider = Picamera2CameraProvider()
+
+    with pytest.raises(CameraProviderUnavailable, match="unavailable on this platform"):
+        asyncio.run(provider.start())
+
+    assert provider._camera is None
+
+
+def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp_path):
+    from robot.config import load_document
+    from robot.lifecycle import LifecycleService
+
+    async def exercise():
+        document = load_document()
+        document["startup"]["ready_sound"]["enabled"] = False
+        path = tmp_path / "phos.yaml"
+        config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
+        config.save(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        await runtime.start()
+        lifecycle = LifecycleService(path, config, log_level_setter=lambda _level: None)
+        lifecycle.register_camera_preview_applier(runtime.apply_camera_preview)
+
+        failed_document = config.to_dict()
+        failed_document["vision"]["camera_preview"]["enabled"] = True
+        failed = await asyncio.wait_for(asyncio.to_thread(
+            lifecycle.apply_runtime_settings,
+            RuntimeConfig.from_dict(failed_document, base_dir=tmp_path)), timeout=2)
+        assert not failed["ok"]
+        assert "Camera Preview could not be activated" in failed["error"]
+        assert runtime.core.is_running
+
+        recovered_document = RuntimeConfig.from_file(path).to_dict()
+        recovered_document["vision"]["camera_preview"]["position"] = "top_left"
+        recovered = await asyncio.wait_for(asyncio.to_thread(
+            lifecycle.apply_runtime_settings,
+            RuntimeConfig.from_dict(recovered_document, base_dir=tmp_path)), timeout=2)
+        assert recovered["ok"]
+        await runtime.stop()
+
     asyncio.run(exercise())

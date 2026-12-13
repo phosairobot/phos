@@ -64,6 +64,14 @@ recognition are also disabled. Changing preview options while Vision is already
 running does not restart Vision or the camera. Camera/display geometry and
 other Vision settings remain restart-required.
 
+The current capture adapter is Picamera2 for supported Raspberry Pi systems;
+native macOS, Windows, and generic workstation camera adapters are not
+implemented. On unsupported platforms or when Picamera2 is absent, enabling
+preview is rejected without saving the failed setting. Camera initialization is
+bounded to 15 seconds and runs outside the PHOS event loop. Device, permission,
+or driver failures leave PHOS services running; if a native startup call remains
+stuck after timeout, PHOS prevents a duplicate start until that attempt exits.
+
 ## MCP camera snapshot Resource
 
 ## On-demand object awareness
