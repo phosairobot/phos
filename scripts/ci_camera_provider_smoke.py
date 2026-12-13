@@ -4,6 +4,7 @@ from __future__ import annotations
 import asyncio
 import os
 from pathlib import Path
+import tempfile
 import sys
 from types import SimpleNamespace
 
@@ -71,3 +72,44 @@ async def exercise():
 
 asyncio.run(exercise())
 print(f"installed workstation camera adapter passed: {installed_module}; OpenCV {cv2.__version__}; mocked frame 640x480 BGR")
+
+
+async def degraded_vision_startup():
+    from robot.config import RuntimeConfig
+    from robot.launcher import initialize_user_config
+    from robot.runtime import build_runtime
+    from robot.ui import MemoryEyeDisplay
+    from robot.vision.camera import CameraProviderUnavailable
+
+    class UnavailableVision:
+        stopped = False
+
+        async def start(self):
+            raise CameraProviderUnavailable("controlled unavailable camera")
+
+        async def stop(self):
+            self.stopped = True
+
+    with tempfile.TemporaryDirectory(prefix="PHOS degraded Vision ") as temporary:
+        root = Path(temporary)
+        config, _ = initialize_user_config(root / "phos.yaml")
+        document = config.to_dict()
+        document["vision"]["camera_preview"]["enabled"] = True
+        config = RuntimeConfig.from_dict(document, base_dir=root)
+        vision = UnavailableVision()
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay(), vision_pipeline=vision)
+        ready_callbacks = []
+        runtime.register_started_callback(lambda: ready_callbacks.append(True))
+        await runtime.start()
+        status = runtime._startup.document()
+        if not runtime.core.is_running or not ready_callbacks or not vision.stopped:
+            raise RuntimeError("An unavailable optional camera prevented runtime readiness or cleanup")
+        if (status["overall_state"] != "degraded"
+                or status["components"]["vision"]["state"] != "degraded"
+                or "controlled unavailable camera" not in status["components"]["vision"]["reason"]):
+            raise RuntimeError("Unavailable camera startup was not represented as degraded Vision")
+        await runtime.stop()
+
+
+asyncio.run(degraded_vision_startup())
+print("installed runtime optional-Vision startup isolation passed")

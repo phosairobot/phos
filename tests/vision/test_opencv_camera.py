@@ -1,6 +1,7 @@
 """OpenCV webcam lifecycle tests use fake native captures and no hardware."""
 import asyncio
 import builtins
+import gc
 import os
 from threading import Event
 from types import SimpleNamespace
@@ -178,8 +179,72 @@ def test_blocked_webcam_open_does_not_block_loop_and_late_open_is_released(monke
         assert await asyncio.to_thread(entered.wait, 1)
         await timer
         assert ticked.is_set()
+        with pytest.raises(RuntimeError, match="still stopping"):
+            await provider.start()
         finish_open.set()
         assert await asyncio.to_thread(released.wait, 1)
+
+    asyncio.run(exercise())
+
+
+def test_timed_out_webcam_start_retrieves_late_worker_exception(monkeypatch):
+    entered, finish_open, released = Event(), Event(), Event()
+    loop_errors = []
+
+    class FailedLateCapture:
+        def __init__(self):
+            entered.set()
+            finish_open.wait()
+        def isOpened(self):
+            raise RuntimeError("native open failed after timeout")
+        def release(self):
+            released.set()
+
+    fake = fake_cv2(SimpleNamespace())
+    fake.VideoCapture = lambda *_args: FailedLateCapture()
+    monkeypatch.setitem(sys.modules, "cv2", fake)
+
+    async def exercise():
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(lambda _loop, context: loop_errors.append(context))
+        provider = OpenCVCameraProvider(startup_timeout_seconds=.03, shutdown_timeout_seconds=.03)
+        with pytest.raises(RuntimeError, match="timed out during videocapture_open"):
+            await provider.start()
+        assert await asyncio.to_thread(entered.wait, 1)
+        finish_open.set()
+        await asyncio.to_thread(provider._thread.join, 1)
+        assert await asyncio.to_thread(released.wait, 1)
+        await asyncio.sleep(0)
+        gc.collect()
+        assert not any("Future exception was never retrieved" in str(item.get("message"))
+                       for item in loop_errors)
+        assert provider._startup.cancelled()
+
+    asyncio.run(exercise())
+
+
+def test_timed_out_frame_read_cannot_publish_a_late_startup_frame(monkeypatch):
+    entered, finish_read = Event(), Event()
+
+    class LateFrameCapture(FakeCapture):
+        def read(self):
+            entered.set()
+            finish_read.wait()
+            return True, self.frame
+
+    capture = LateFrameCapture()
+    monkeypatch.setitem(sys.modules, "cv2", fake_cv2(capture))
+
+    async def exercise():
+        provider = OpenCVCameraProvider(startup_timeout_seconds=.03, shutdown_timeout_seconds=.03)
+        with pytest.raises(RuntimeError, match="timed out during first_frame"):
+            await provider.start()
+        assert await asyncio.to_thread(entered.wait, 1)
+        finish_read.set()
+        await asyncio.to_thread(provider._thread.join, 1)
+        assert provider._latest_frame is None
+        assert provider.actual_resolution is None
+        assert capture.released
 
     asyncio.run(exercise())
 

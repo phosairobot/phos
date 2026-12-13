@@ -56,6 +56,7 @@ from robot.vision import (
     OpenCVFaceDetector,
     VisionPipeline,
 )
+from robot.vision.camera import CameraProviderUnavailable
 from robot.vision.camera_factory import create_camera_provider, require_camera_provider_dependencies
 from robot.vision.nanodet import NanoDetDetector
 from robot.vision.object_awareness import ObjectAwarenessCoordinator
@@ -1004,6 +1005,18 @@ class PhosRuntime:
                     wait_task.result()
                     if self._vision_started:
                         raise RuntimeError("Vision pipeline stopped unexpectedly.")
+                except CameraProviderUnavailable as error:
+                    # Camera loss is an optional-provider failure. Keep the
+                    # application services alive and expose the degraded state.
+                    self._vision_started = False
+                    self._vision_changed.set()
+                    self._startup.set("vision", StartupState.DEGRADED, str(error))
+                    try:
+                        await self._vision_pipeline.stop()
+                    except Exception:
+                        logger.exception("Vision cleanup failed after camera loss")
+                    logger.warning("PHOS Vision became unavailable: %s", error)
+                    continue
                 except asyncio.CancelledError:
                     if self._vision_started:
                         raise RuntimeError("Vision pipeline was cancelled unexpectedly.")
@@ -1019,6 +1032,7 @@ class PhosRuntime:
             self._vision_started = True
             try:
                 await self._vision_pipeline.start()
+                self._startup.set("vision", StartupState.READY)
                 logger.info("PHOS vision pipeline started for camera preview")
                 if self._config.camera_preview_enabled and isinstance(
                         getattr(self._eye_render_loop, "_display", None), MemoryEyeDisplay):
@@ -1026,10 +1040,21 @@ class PhosRuntime:
                         "Camera Preview is enabled but the selected display backend is memory; "
                         "camera capture can run, but no visible preview can be rendered."
                     )
-            except BaseException:
+            except CameraProviderUnavailable as error:
                 # Camera ownership may already have been acquired before failure.
-                await self._vision_pipeline.stop()
+                try:
+                    await self._vision_pipeline.stop()
+                except Exception:
+                    logger.exception("Vision cleanup failed after camera initialization failure")
                 self._vision_started = False
+                self._startup.set("vision", StartupState.DEGRADED, str(error))
+                raise
+            except BaseException:
+                # Preserve cancellation and programming-error behavior.
+                try:
+                    await self._vision_pipeline.stop()
+                finally:
+                    self._vision_started = False
                 raise
             finally:
                 self._vision_changed.set()
@@ -1044,6 +1069,7 @@ class PhosRuntime:
                 self._vision_started = True
                 self._vision_changed.set()
                 raise
+            self._startup.set("vision", StartupState.UNAVAILABLE, "optional vision disabled")
             logger.info("PHOS vision pipeline stopped after preview was disabled")
 
     async def start(self) -> None:
@@ -1098,9 +1124,20 @@ class PhosRuntime:
             if self._vision_pipeline is not None and self._config is not None and (self._config.vision_enabled or self._vision_forced):
                 # Stop must also release a partially started camera/pipeline.
                 self._vision_started = True
-                await self._vision_pipeline.start()
-                logger.info("PHOS vision pipeline and camera started")
-                self._startup.set("vision", StartupState.READY)
+                try:
+                    await self._vision_pipeline.start()
+                except CameraProviderUnavailable as error:
+                    try:
+                        await self._vision_pipeline.stop()
+                    except Exception:
+                        logger.exception("Vision cleanup failed after startup camera failure")
+                    self._vision_started = False
+                    self._startup.set("vision", StartupState.DEGRADED, str(error))
+                    self._vision_changed.set()
+                    logger.warning("PHOS started with Vision unavailable: %s", error)
+                else:
+                    logger.info("PHOS vision pipeline and camera started")
+                    self._startup.set("vision", StartupState.READY)
             else:
                 self._startup.set("vision", StartupState.UNAVAILABLE, "optional vision disabled")
             self._started = True

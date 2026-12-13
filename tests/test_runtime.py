@@ -675,6 +675,49 @@ def test_partial_vision_startup_releases_camera_and_core(cancel):
     asyncio.run(exercise())
 
 
+def test_unavailable_optional_vision_startup_keeps_runtime_available_and_can_retry():
+    class RecoveringCamera(FakeCamera):
+        attempts = 0
+        async def start(self):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise CameraProviderUnavailable("camera permission is unavailable")
+            self.started = True
+
+    async def exercise():
+        camera = RecoveringCamera()
+        document = RuntimeConfig.from_file().to_dict()
+        document["logging"]["file"] = None
+        document["vision"]["camera_preview"]["enabled"] = True
+        config = RuntimeConfig.from_dict(document, base_dir=Path.cwd())
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay(),
+                                vision_factory=lambda events: make_vision(events, camera))
+        callbacks = []
+        runtime.register_started_callback(lambda: callbacks.append("ready"))
+
+        await runtime.start()
+        assert runtime.core.is_running
+        assert runtime._eye_render_loop._task is not None
+        assert callbacks == ["ready"]
+        assert not runtime._vision_started
+        assert runtime._config.camera_preview_enabled
+        status = runtime._startup.document()
+        assert status["overall_state"] == "degraded"
+        assert status["components"]["vision"]["state"] == "degraded"
+        assert "camera permission" in status["components"]["vision"]["reason"]
+        assert camera.stopped
+
+        # A retry through the same runtime lifecycle succeeds once access is
+        # available. Persisted user intent was not erased by the failed start.
+        await runtime._reconcile_vision_preview()
+        assert runtime._vision_started and camera.started
+        assert runtime._startup.document()["components"]["vision"]["state"] == "ready"
+        await runtime.stop()
+
+
+    asyncio.run(exercise())
+
+
 def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monkeypatch):
     import robot.vision.camera as camera_module
     import robot.vision.camera_factory as camera_factory
@@ -697,9 +740,14 @@ def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monk
     assert runtime._loop is None
 
 
-def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp_path):
+def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp_path, monkeypatch):
     from robot.config import load_document
     from robot.lifecycle import LifecycleService
+    import robot.runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "require_camera_provider_dependencies",
+                        lambda _provider: (_ for _ in ()).throw(
+                            CameraProviderUnavailable("controlled camera unavailable")))
 
     async def exercise():
         document = load_document()

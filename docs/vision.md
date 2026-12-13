@@ -79,6 +79,15 @@ The display passes raw binary PPM data to Tk. Preview encoding or image-loading
 failures are logged separately for image encoding and Tk image creation, once per
 failure streak. A successful Tk render logs the preview dimensions and placement.
 
+Camera startup is optional to PHOS Core. If an enabled camera provider cannot
+initialize or stops returning frames, PHOS keeps its required runtime and
+interfaces available, marks Vision degraded, clears stale frames/observations,
+and records the actionable provider reason in startup status. The requested
+Vision configuration is retained so it can be retried through the existing
+lifecycle controls. OpenCV startup logs identify import, native backend open and
+first-frame acquisition stages; on macOS, operating-system camera authorization
+is mediated by TCC and PHOS cannot independently read its permission state.
+
 Manage the preview in Web Admin → Runtime → Camera Preview. Its enabled state,
 corner, scale, maximum FPS and diagnostic labels apply immediately when saved.
 If the preview is the only

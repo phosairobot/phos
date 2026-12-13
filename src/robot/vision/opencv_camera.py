@@ -4,7 +4,7 @@
 from __future__ import annotations
 
 import asyncio
-from concurrent.futures import Future
+from concurrent.futures import Future, InvalidStateError
 import logging
 import math
 import os
@@ -90,11 +90,14 @@ class OpenCVCameraProvider(CameraProvider):
         self._failure: CameraProviderUnavailable | None = None
         self.actual_resolution: Tuple[int, int] | None = None
         self._first_frame_logged = False
+        self._startup_stage = "idle"
+        self._startup_started_at = 0.0
 
     async def start(self) -> None:
         with self._condition:
             if self._thread is not None and self._thread.is_alive():
-                if self._startup is not None and self._startup.done() and self._failure is None:
+                if (self._startup is not None and self._startup.done() and not self._startup.cancelled()
+                        and self._failure is None and self._latest_frame is not None):
                     return
                 raise CameraProviderUnavailable(
                     "A previous webcam initialization is still stopping. PHOS remains available; wait before retrying."
@@ -104,21 +107,36 @@ class OpenCVCameraProvider(CameraProvider):
             self._latest_frame, self._latest_frame_at = None, 0.0
             self._failure, self.actual_resolution = None, None
             self._first_frame_logged = False
+            self._startup_stage = "worker_start"
+            self._startup_started_at = time.monotonic()
             self._thread = Thread(
                 target=self._capture_worker, args=(stop_event, startup),
                 name="phos-opencv-camera", daemon=True,
             )
             self._thread.start()
 
+        wrapped = asyncio.wrap_future(startup)
+        # A shielded wrapper can finish with an exception after this method
+        # times out or is cancelled. Observe every terminal exception while
+        # still allowing the active awaiter to receive it normally.
+        wrapped.add_done_callback(_retrieve_future_exception)
         try:
-            await asyncio.wait_for(asyncio.shield(asyncio.wrap_future(startup)), self._startup_timeout)
+            await asyncio.wait_for(asyncio.shield(wrapped), self._startup_timeout)
         except asyncio.TimeoutError as error:
             stop_event.set()
+            startup.cancel()
+            with self._condition:
+                stage = self._startup_stage
+                elapsed = time.monotonic() - self._startup_started_at
+            logger.warning("Webcam startup timed out: provider=opencv stage=%s elapsed_s=%.3f limit_s=%.3f",
+                           stage, elapsed, self._startup_timeout)
             raise CameraProviderUnavailable(
-                "Webcam initialization timed out. PHOS remains available; check camera permissions and device access."
+                f"Webcam initialization timed out during {stage}. PHOS remains available; "
+                "check camera permissions and device access."
             ) from error
         except asyncio.CancelledError:
             stop_event.set()
+            startup.cancel()
             raise
         except CameraProviderUnavailable:
             raise
@@ -130,7 +148,10 @@ class OpenCVCameraProvider(CameraProvider):
 
     def _capture_worker(self, stop_event: Event, startup: Future) -> None:
         capture = None
+        stage_started_at = time.monotonic()
         try:
+            self._set_startup_stage("opencv_import")
+            stage_started_at = time.monotonic()
             try:
                 import cv2
             except ImportError as error:
@@ -138,7 +159,11 @@ class OpenCVCameraProvider(CameraProvider):
                     "Webcam support is not installed. Install PHOS with its optional [webcam] extra "
                     "(opencv-python-headless)."
                 ) from error
+            logger.info("Webcam OpenCV import completed: elapsed_s=%.3f",
+                        time.monotonic() - stage_started_at)
 
+            self._set_startup_stage("videocapture_open")
+            stage_started_at = time.monotonic()
             if sys.platform == "darwin":
                 backend = getattr(cv2, "CAP_AVFOUNDATION", None)
                 if backend is None:
@@ -150,6 +175,8 @@ class OpenCVCameraProvider(CameraProvider):
             else:
                 logger.info("Webcam provider=opencv device_index=%s", self._device_index)
                 capture = cv2.VideoCapture(self._device_index)
+            logger.info("Webcam backend open completed: provider=opencv elapsed_s=%.3f",
+                        time.monotonic() - stage_started_at)
             if not capture.isOpened():
                 logger.warning("Webcam initialization failed: provider=opencv opened=false")
                 raise CameraProviderUnavailable(
@@ -189,6 +216,8 @@ class OpenCVCameraProvider(CameraProvider):
                     except Exception:
                         pass
 
+            self._set_startup_stage("first_frame")
+            stage_started_at = time.monotonic()
             failures = 0
             while not stop_event.is_set():
                 capture_started = time.monotonic()
@@ -200,6 +229,10 @@ class OpenCVCameraProvider(CameraProvider):
                     else:
                         failures = 0
                         with self._condition:
+                            # Do not publish a late frame after timeout or
+                            # cancellation has relinquished startup ownership.
+                            if stop_event.is_set():
+                                break
                             self._latest_frame = frame
                             self._latest_frame_at = time.monotonic()
                             if self.actual_resolution is None:
@@ -211,8 +244,10 @@ class OpenCVCameraProvider(CameraProvider):
                                     )
                                 else:
                                     logger.info("Webcam frame resolution negotiated as %sx%s.", *self.actual_resolution)
-                                if not startup.done():
-                                    startup.set_result(self.actual_resolution)
+                                _try_set_result(startup, self.actual_resolution)
+                                self._startup_stage = "ready"
+                                logger.info("Webcam first-frame acquisition completed: elapsed_s=%.3f",
+                                            time.monotonic() - stage_started_at)
                             self._condition.notify_all()
                         if failures == 0 and not getattr(self, "_first_frame_logged", False):
                             self._first_frame_logged = True
@@ -241,8 +276,7 @@ class OpenCVCameraProvider(CameraProvider):
                                type(error).__name__)
             with self._condition:
                 self._failure = failure
-                if not startup.done():
-                    startup.set_exception(failure)
+                _try_set_exception(startup, failure)
                 self._condition.notify_all()
         finally:
             if capture is not None:
@@ -251,9 +285,15 @@ class OpenCVCameraProvider(CameraProvider):
                 except Exception as error:
                     logger.warning("Webcam release failed (%s).", type(error).__name__)
             with self._condition:
-                if not startup.done():
-                    startup.set_exception(CameraProviderUnavailable("Webcam stopped before initialization completed."))
+                _try_set_exception(startup, CameraProviderUnavailable(
+                    "Webcam stopped before initialization completed."))
+                if self._startup_stage != "ready":
+                    self._startup_stage = "stopped"
                 self._condition.notify_all()
+
+    def _set_startup_stage(self, stage: str) -> None:
+        with self._condition:
+            self._startup_stage = stage
 
     async def capture_frame(self) -> Any:
         frame = await asyncio.to_thread(self._latest_frame_or_raise)
@@ -288,3 +328,24 @@ class OpenCVCameraProvider(CameraProvider):
             await asyncio.to_thread(worker.join, self._shutdown_timeout)
             if worker.is_alive():
                 logger.warning("Webcam worker did not exit within the bounded shutdown wait.")
+
+
+def _try_set_result(future: Future, result: Any) -> None:
+    try:
+        future.set_result(result)
+    except InvalidStateError:
+        # Cancellation may win the race with a late first frame.
+        pass
+
+
+def _try_set_exception(future: Future, error: BaseException) -> None:
+    try:
+        future.set_exception(error)
+    except InvalidStateError:
+        # The startup owner already cancelled or completed the future.
+        pass
+
+
+def _retrieve_future_exception(future: asyncio.Future) -> None:
+    if not future.cancelled():
+        future.exception()
