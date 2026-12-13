@@ -16,6 +16,16 @@ class CameraProviderUnavailable(RuntimeError):
     """The configured camera provider cannot run on this host or device."""
 
 
+def require_supported_camera_host() -> None:
+    """Reject the Raspberry Pi adapter before lifecycle code waits on runtime work."""
+    if not sys.platform.startswith("linux"):
+        raise CameraProviderUnavailable(
+            "Camera Preview is unavailable on this platform. PHOS currently supports camera capture "
+            "through Picamera2 on supported Raspberry Pi systems; disable Camera Preview or use PHOS "
+            "on a supported Raspberry Pi."
+        )
+
+
 class Picamera2CameraProvider(CameraProvider):
     """Capture 640x480 BGR arrays through Picamera2.
 
@@ -25,7 +35,12 @@ class Picamera2CameraProvider(CameraProvider):
 
     STARTUP_TIMEOUT_SECONDS = 15.0
 
-    def __init__(self, resolution: Tuple[int, int] = (640, 480), *, startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS) -> None:
+    def __init__(
+        self,
+        resolution: Tuple[int, int] = (640, 480),
+        *,
+        startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
+    ) -> None:
         if resolution[0] <= 0 or resolution[1] <= 0:
             raise ValueError("Camera resolution values must be positive.")
         if startup_timeout_seconds <= 0:
@@ -44,12 +59,7 @@ class Picamera2CameraProvider(CameraProvider):
         # not let its hardware SDK probe or initialize on workstation systems:
         # camera preview is optional and must fail before touching runtime
         # lifecycle state when this provider cannot be used.
-        if not sys.platform.startswith("linux"):
-            raise CameraProviderUnavailable(
-                "Camera Preview is unavailable on this platform. PHOS currently supports camera capture "
-                "through Picamera2 on supported Raspberry Pi systems; disable Camera Preview or use PHOS "
-                "on a supported Raspberry Pi."
-            )
+        require_supported_camera_host()
         try:
             from picamera2 import Picamera2
         except ImportError as error:

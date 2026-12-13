@@ -686,6 +686,12 @@ def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monk
 
     assert provider._camera is None
 
+    candidate = replace(RuntimeConfig.from_file(), camera_preview_enabled=True, log_file=None)
+    runtime = build_runtime(config=candidate, eye_display=MemoryEyeDisplay())
+    with pytest.raises(CameraProviderUnavailable, match="unavailable on this platform"):
+        runtime.apply_camera_preview(candidate)
+    assert runtime._loop is None
+
 
 def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp_path):
     from robot.config import load_document

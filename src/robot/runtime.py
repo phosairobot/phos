@@ -57,6 +57,7 @@ from robot.vision import (
     Picamera2CameraProvider,
     VisionPipeline,
 )
+from robot.vision.camera import require_supported_camera_host
 from robot.vision.nanodet import NanoDetDetector
 from robot.vision.object_awareness import ObjectAwarenessCoordinator
 
@@ -920,6 +921,11 @@ class PhosRuntime:
 
     def apply_camera_preview(self, config: RuntimeConfig) -> None:
         """Apply from the lifecycle thread and acknowledge runtime acceptance."""
+        # Reject the Raspberry Pi-only provider on workstation hosts before
+        # waiting for the runtime event loop. This keeps Web Admin responsive
+        # even if another runtime task is slow or blocked.
+        if config.camera_preview_enabled:
+            require_supported_camera_host()
         loop = self._loop
         if loop is None or not self._started or self._stopping:
             raise RuntimeError("PHOS runtime is not ready for preview reload")
