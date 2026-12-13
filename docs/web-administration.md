@@ -642,10 +642,14 @@ FPS, then select whether to show the current face box and expression diagnostics
 Save to apply these fields immediately. The preview
 uses the existing camera owner and latest in-memory frame, stays on the local
 display, and is neither recorded nor exposed over this administration interface.
-The current camera provider is Picamera2 for supported Raspberry Pi systems;
-native workstation camera providers are not included. If activation fails,
-PHOS keeps running, does not save the failed preview change, and reports the
-camera support or availability checks to review.
+Provider selection is automatic by default: PHOS uses Picamera2 on supported
+Raspberry Pi hardware and the optional OpenCV webcam adapter on workstations.
+The provider and resolution can be selected in Runtime → Vision; provider,
+resolution and tracking changes require a restart. Workstations need the
+`webcam` package extra, while Raspberry Pi installations continue using the
+OS `python3-opencv` package and Picamera2. If activation fails, PHOS keeps
+running, does not save the failed preview change, and reports the camera support
+or availability checks to review.
 
 Iris color is reloadable; camera preview settings apply directly from Runtime saves. Display geometry, cadence,
 fullscreen and behavioral timing still require restart. Other implemented settings requiring restart are

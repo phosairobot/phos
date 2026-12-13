@@ -38,6 +38,8 @@ def test_first_run_configuration_is_safe_canonical_and_persistent(tmp_path):
     assert created
     assert path.is_file()
     assert config.display_backend == "auto"
+    assert config.camera_provider == "auto"
+    assert config.camera_resolution == "auto"
     assert config.simulation_enabled is False
     assert config.mcp_enabled and config.mcp_host == "127.0.0.1"
     assert config.mcp_authentication_mode == "bearer"

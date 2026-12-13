@@ -47,7 +47,7 @@ GROUPS = {
                 ("led-ring", "WS2812B LED ring", ("led_ring.enabled", "led_ring.led_count", "led_ring.gpio_pin", "led_ring.brightness", "led_ring.base_color", "led_ring.follow_visual_state", "led_ring.update_rate_hz"), None),
                 ("imu-led-reactions", "IMU LED reactions", ("led_ring.imu_reactions_enabled", "led_ring.directional_strength", "led_ring.directional_sector_size", "led_ring.shake_strength", "led_ring.impact_strength", "led_ring.forward_led_index", "led_ring.clockwise"), None),
                 ("behavior", "Eye behavior", ("behavior.",), None)],
-    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
+    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_provider", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
                ("camera-preview", "Camera picture-in-picture preview", ("vision.camera_preview.",), None),
                ("detector", "Face detection", ("vision.detector.",), None),
                ("object-recognition", "Object Recognition", ("object_awareness.",), None)],

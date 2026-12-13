@@ -316,8 +316,8 @@ Your edits on this page have not been saved.</p>
 {% if field.name == 'hardware_controller.serial.device' %}
 <select id="{{ field.name }}" name="{{ field.name }}"><option value="{{ value }}" selected>{{ value }}{% if controller_ports and value not in controller_ports | map(attribute='device') | list %} — unavailable{% endif %}</option>{% for port in controller_ports if port.device != value %}<option value="{{ port.device }}">{{ port.device }}{% if port.description %} — {{ port.description }}{% endif %}</option>{% endfor %}</select><small>Refresh this page to discover currently attached serial ports.</small>
 {% else %}
-<input id="{{ field.name }}" name="{{ field.name }}" type="{{ 'number' if field.kind == 'number' else 'text' }}" {% if field.kind == 'number' %}step="any"{% endif %} value="{{ value if value is not none else '' }}">
-{% if field.kind == 'array' %}<small>Comma-separated values</small>{% elif field.nullable %}<small>Optional; blank means unset</small>{% endif %}
+<input id="{{ field.name }}" name="{{ field.name }}" type="{{ 'number' if field.kind == 'number' else 'text' }}" {% if field.kind == 'number' %}step="any"{% endif %} {% if field.kind == 'camera_resolution' %}placeholder="auto or [640, 480]"{% endif %} value="{{ value if value is not none else '' }}">
+{% if field.kind == 'array' %}<small>Comma-separated values</small>{% elif field.kind == 'camera_resolution' %}<small>Enter auto, or a manual JSON pair such as [640, 480].</small>{% elif field.nullable %}<small>Optional; blank means unset</small>{% endif %}
 {% endif %}
 {% endif %}</div>
 {% endfor %}</div></fieldset>

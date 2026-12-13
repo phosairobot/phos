@@ -176,6 +176,18 @@ def test_physical_context_settings_navigation_and_editor(setup):
     assert html.index('<summary><i>◫</i>Sensors</summary>') < html.index('href="/configuration/physical_context"') < html.index('<summary><i>⌁</i>Network</summary>')
 
 
+def test_vision_settings_expose_auto_and_manual_camera_resolution(setup):
+    app, _path, _now = setup
+    page = authorize(app).get("/configuration/runtime_vision")
+    assert page.status_code == 200
+    markup = page.get_data(as_text=True)
+    assert 'name="vision.camera_resolution"' in markup
+    assert 'name="vision.camera_provider"' in markup
+    assert "picamera2" in markup and "opencv" in markup
+    assert 'placeholder="auto or [640, 480]"' in markup
+    assert "manual JSON pair" in markup
+
+
 def test_physical_context_location_and_native_assignment_forms(setup):
     app, path, _now = setup
     client = authorize(app)

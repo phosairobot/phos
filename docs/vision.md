@@ -32,12 +32,36 @@ Raspberry Pi Camera
 
 ## CameraProvider
 
-Initial implementation: `Picamera2CameraProvider`.
+The provider-neutral `CameraProvider` interface has two adapters:
 
-Default target:
-- 640x480 BGR arrays, requested from Picamera2 as `RGB888` on the supported Pi build
-- Picamera2 hidden behind the provider abstraction
+- `Picamera2CameraProvider` preserves Raspberry Pi Camera capture.
+- `OpenCVCameraProvider` captures the default workstation webcam through
+  OpenCV `VideoCapture` and returns the same BGR frame contract.
+
+`vision.camera_provider: auto` selects Picamera2 when Linux device-tree data
+identifies Raspberry Pi hardware; it selects OpenCV on macOS, Windows and
+generic Linux (including ARM64). Explicit `opencv` or `picamera2` selection is
+available under Web Admin → Runtime → Vision. Provider changes require restart.
+OpenCV is an optional dependency: install the `webcam` extra on workstations.
+The Raspberry Pi installer continues using the OS `python3-opencv` package and
+Picamera2; the workstation OpenCV wheel is not included in the Pi extras.
+
+Resolution selection:
+- New workstation configurations use `vision.camera_resolution: auto`.
+- Auto requests a 640x480 real-time perception target on both providers;
+  Picamera2 requests `RGB888`, and OpenCV asks the OS webcam backend for the
+  same dimensions. Each provider reports the actual negotiated frame size in
+  the runtime log. Neither selects the camera's maximum sensor resolution.
+- Existing explicit pairs such as `[640, 480]` remain supported. If an explicit
+  output size is rejected by the camera stack, PHOS retries at the 640x480
+  real-time target and reports the actual negotiated frame size.
+- The canonical and Raspberry Pi configuration files retain their existing
+  640x480 setting; existing user configurations are not rewritten.
 - capture frequency may be higher than inference frequency
+
+Camera output size is independent of the PHOS display resolution. In Web Admin
+→ Runtime → Vision, set the camera resolution to `auto` or enter a manual JSON
+pair such as `[640, 480]`; YAML editing is not required.
 
 ## Local camera picture-in-picture preview
 
@@ -64,13 +88,12 @@ recognition are also disabled. Changing preview options while Vision is already
 running does not restart Vision or the camera. Camera/display geometry and
 other Vision settings remain restart-required.
 
-The current capture adapter is Picamera2 for supported Raspberry Pi systems;
-native macOS, Windows, and generic workstation camera adapters are not
-implemented. On unsupported platforms or when Picamera2 is absent, enabling
-preview is rejected without saving the failed setting. Camera initialization is
-bounded to 15 seconds and runs outside the PHOS event loop. Device, permission,
-or driver failures leave PHOS services running; if a native startup call remains
-stuck after timeout, PHOS prevents a duplicate start until that attempt exits.
+Camera initialization and capture run on provider-owned worker threads. Startup
+and shutdown waits are bounded, so missing hardware, camera privacy denial,
+missing OpenCV dependencies and native driver failures do not block PHOS Core,
+REST, MCP or Web Admin. Camera Preview remains off by default. Camera frames
+remain local to the existing single `VisionPipeline`; the OpenCV adapter does
+not create a second camera owner or a network frame path.
 
 ## MCP camera snapshot Resource
 

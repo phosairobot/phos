@@ -90,6 +90,38 @@ disabled. The packaged default skin catalog is installed with PHOS and seeded
 beside a new persistent configuration so its relative path works from any
 working directory. An existing `skins.yaml` is preserved as a user override.
 
+## Optional workstation webcam
+
+Camera and face tracking stay disabled until explicitly enabled. To activate a
+workstation webcam, install PHOS with its optional OpenCV headless dependency;
+this wheel is not part of the standard package and does not add GUI libraries.
+For a future PyPI install:
+
+```bash
+pipx install --python 3.11 'phos-robot[webcam]'
+```
+
+For the currently available source workflow, install the same extra in the
+project environment:
+
+```bash
+.venv/bin/python -m pip install '.[webcam]'
+```
+
+Then use Web Admin → Runtime → Vision to enable Camera Preview or face
+tracking. Automatic provider selection chooses OpenCV on workstations and
+Picamera2 on Raspberry Pi; the default webcam and automatic resolution need no
+provider, device-index or resolution edits. The OpenCV adapter reports the
+negotiated frame dimensions. Existing Raspberry Pi installs must continue to
+use their documented `python3-opencv` package and Picamera2 setup; do not
+install the workstation webcam extra into the Pi system-site venv.
+
+Operating-system privacy controls still apply. On macOS, grant camera access
+to the terminal or app hosting PHOS. On Windows, allow camera access for
+desktop apps. On Linux, ensure the PHOS user has permission to access the
+video device. These permissions and physical camera rendering require manual
+verification on the target computer.
+
 The initial Web Admin password is **`phos`**. On the first login PHOS requires
 an immediate password change before granting access to administrative pages or
 privileged operations; while the change is pending, the password-change flow

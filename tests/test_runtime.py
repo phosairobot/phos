@@ -686,9 +686,10 @@ def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monk
 
     assert provider._camera is None
 
-    candidate = replace(RuntimeConfig.from_file(), camera_preview_enabled=True, log_file=None)
+    candidate = replace(RuntimeConfig.from_file(), camera_provider="picamera2",
+                        camera_preview_enabled=True, log_file=None)
     runtime = build_runtime(config=candidate, eye_display=MemoryEyeDisplay())
-    with pytest.raises(CameraProviderUnavailable, match="unavailable on this platform"):
+    with pytest.raises(CameraProviderUnavailable, match="available only on supported Raspberry Pi"):
         runtime.apply_camera_preview(candidate)
     assert runtime._loop is None
 

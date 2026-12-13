@@ -231,6 +231,7 @@ behavior:
     recovery_seconds: 60.0
 vision:
   face_tracking_enabled: false
+  camera_provider: auto
   camera_resolution:
   - 640
   - 480

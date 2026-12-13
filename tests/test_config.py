@@ -28,6 +28,37 @@ def write_yaml_config(tmp_path, document, suffix=".yaml"):
     return path
 
 
+@pytest.mark.parametrize("resolution,expected", [
+    ("auto", "auto"),
+    ([640, 480], [640, 480]),
+])
+def test_camera_resolution_auto_and_existing_explicit_pair_are_backward_compatible(
+        document, tmp_path, resolution, expected):
+    document["vision"]["camera_resolution"] = resolution
+    config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
+    assert config.to_dict()["vision"]["camera_resolution"] == expected
+
+
+def test_legacy_camera_configuration_defaults_provider_without_rewriting_file(document, tmp_path):
+    document["vision"].pop("camera_provider")
+    document["vision"]["camera_resolution"] = [640, 480]
+    path = write_yaml_config(tmp_path, document)
+    before = path.read_bytes()
+
+    config = RuntimeConfig.from_file(path)
+
+    assert config.camera_provider == "auto"
+    assert config.camera_resolution == (640, 480)
+    assert path.read_bytes() == before
+
+
+def test_auto_camera_resolution_keeps_detector_minimum_within_realtime_target(document, tmp_path):
+    document["vision"]["camera_resolution"] = "auto"
+    document["vision"]["detector"]["min_size"] = [800, 600]
+    with pytest.raises(ConfigurationError, match="detector.min_size cannot exceed camera_resolution"):
+        RuntimeConfig.from_dict(document, base_dir=tmp_path)
+
+
 def test_canonical_config_is_complete_safe_and_round_trips(document):
     config = RuntimeConfig.from_file()
     assert config.to_dict() == document
@@ -226,6 +257,8 @@ def test_missing_required_fields_fail_with_path(document, tmp_path, route):
     ("expression.enabled", "true"), ("display.fps", True), ("display.fps", 1.5),
     ("display.width", 0), ("display.fullscreen", 1), ("behavior.blink_interval_seconds", [3, 2]),
     ("behavior.face_gaze_smoothing", 2), ("vision.camera_resolution", [640]),
+    ("vision.camera_resolution", "maximum"),
+    ("vision.camera_provider", "unsupported"),
     ("vision.detector.min_size", [900, 900]), ("vision.detector.scale_factor", 1),
     ("vision.detection_fps", float("inf")), ("expression.crop_margin", -1),
     ("expression.local.labels", ["happy", "happy"]), ("expression.local.labels", "happy"),

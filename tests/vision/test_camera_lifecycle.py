@@ -23,6 +23,7 @@ def test_camera_closes_after_driver_failure(monkeypatch, failure):
     driver = SimpleNamespace(create_preview_configuration=lambda **kw: {},
                              configure=lambda config: record("configure"),
                              start=lambda: record("start"), stop=lambda: record("stop"),
+                             camera_configuration=lambda: {"main": {"size": (640, 480)}},
                              close=lambda: record("close"))
     monkeypatch.setitem(sys.modules, "picamera2", SimpleNamespace(Picamera2=lambda: driver))
     async def exercise():
@@ -52,6 +53,7 @@ def test_camera_provider_preserves_picamera_bgr_capture_bytes(monkeypatch):
         create_preview_configuration=lambda **kwargs: configurations.append(kwargs) or kwargs,
         configure=lambda _config: None,
         start=lambda: None,
+        camera_configuration=lambda: {"main": {"size": (3, 1)}},
         stop=lambda: None,
         close=lambda: None,
         capture_array=lambda stream: captured,
@@ -110,6 +112,9 @@ def test_camera_start_timeout_does_not_block_loop_or_leave_duplicate_start(monke
         def start(self):
             pass
 
+        def camera_configuration(self):
+            return {"main": {"size": (640, 480)}}
+
         def stop(self):
             pass
 
@@ -139,3 +144,64 @@ def test_camera_start_timeout_does_not_block_loop_or_leave_duplicate_start(monke
         assert await asyncio.to_thread(closed.wait, 1)
 
     asyncio.run(exercise())
+
+
+@pytest.mark.parametrize("resolution,expected_request", [
+    ("auto", (640, 480)),
+    ((800, 600), (800, 600)),
+])
+def test_camera_resolution_auto_and_explicit_are_negotiated(
+        monkeypatch, caplog, resolution, expected_request):
+    import robot.vision.camera as camera_module
+
+    monkeypatch.setattr(camera_module, "sys", SimpleNamespace(platform="linux"))
+    requests = []
+    driver = SimpleNamespace(
+        create_preview_configuration=lambda **kwargs: requests.append(kwargs["main"]["size"]) or kwargs,
+        configure=lambda _config: None,
+        start=lambda: None,
+        camera_configuration=lambda: {"main": {"size": (640, 360)}},
+        stop=lambda: None,
+        close=lambda: None,
+    )
+    monkeypatch.setitem(sys.modules, "picamera2", SimpleNamespace(Picamera2=lambda: driver))
+
+    async def exercise():
+        provider = Picamera2CameraProvider(resolution)
+        await provider.start()
+        assert provider.actual_resolution == (640, 360)
+        await provider.stop()
+
+    asyncio.run(exercise())
+    assert requests == [expected_request]
+    assert "Camera negotiated 640x360" in caplog.text
+
+
+def test_unsupported_explicit_resolution_retries_real_time_default(monkeypatch):
+    import robot.vision.camera as camera_module
+
+    monkeypatch.setattr(camera_module, "sys", SimpleNamespace(platform="linux"))
+    requests = []
+
+    def configure(configuration):
+        if configuration["main"]["size"] == (1920, 1080):
+            raise ValueError("unsupported output size")
+
+    driver = SimpleNamespace(
+        create_preview_configuration=lambda **kwargs: requests.append(kwargs["main"]["size"]) or kwargs,
+        configure=configure,
+        start=lambda: None,
+        camera_configuration=lambda: {"main": {"size": (640, 480)}},
+        stop=lambda: None,
+        close=lambda: None,
+    )
+    monkeypatch.setitem(sys.modules, "picamera2", SimpleNamespace(Picamera2=lambda: driver))
+
+    async def exercise():
+        provider = Picamera2CameraProvider((1920, 1080))
+        await provider.start()
+        assert provider.actual_resolution == (640, 480)
+        await provider.stop()
+
+    asyncio.run(exercise())
+    assert requests == [(1920, 1080), (640, 480)]

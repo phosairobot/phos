@@ -2,6 +2,8 @@
 """Provider-neutral local vision pipeline for PHOS."""
 
 from .camera import Picamera2CameraProvider
+from .camera_factory import create_camera_provider, is_raspberry_pi, selected_camera_provider
+from .opencv_camera import OpenCVCameraProvider
 from .detector import OpenCVFaceDetector
 from .expression import OpenCVExpressionProvider
 from .pipeline import (
@@ -50,6 +52,10 @@ __all__ = [
     "OpenCVExpressionProvider",
     "OpenCVFaceDetector",
     "Picamera2CameraProvider",
+    "OpenCVCameraProvider",
+    "create_camera_provider",
+    "is_raspberry_pi",
+    "selected_camera_provider",
     "VISION_EXPRESSION_STABLE",
     "VISION_FACE_LOST",
     "VISION_FACE_POSITION",

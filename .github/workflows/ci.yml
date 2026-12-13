@@ -126,16 +126,20 @@ jobs:
           export PHOS_CI_UPGRADE_WHEEL="$wheel"
           export PHOS_CI_PIPX_WHEELHOUSE="$wheelhouse"
           "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          pipx inject phos-robot 'opencv-python-headless>=4.10,<5'
+          pipx runpip phos-robot check
+          (cd "$RUNNER_TEMP" && "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_camera_provider_smoke.py")
           pipx uninstall phos-robot
           python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
           export UV_TOOL_DIR="$RUNNER_TEMP/phos-uv-tools"
           export UV_TOOL_BIN_DIR="$RUNNER_TEMP/phos-uv-bin"
-          uv tool install --python "$pipx_python" "$wheel"
+          uv tool install --with 'opencv-python-headless>=4.10,<5' --python "$pipx_python" "$wheel"
           export PHOS_CI_ENTRYPOINT="$UV_TOOL_BIN_DIR/phos"
           export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-uv-user-data"
           unset PHOS_CI_PIPX PHOS_CI_UPGRADE_WHEEL PHOS_CI_PIPX_WHEELHOUSE
           uv pip check --python "$UV_TOOL_DIR/phos-robot/bin/python"
           "$UV_TOOL_DIR/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          (cd "$RUNNER_TEMP" && "$UV_TOOL_DIR/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_camera_provider_smoke.py")
           uv tool uninstall phos-robot
           python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
       - name: Install wheel with pipx and run installed-package smoke (Windows)
@@ -169,11 +173,16 @@ jobs:
           $env:PHOS_CI_UPGRADE_WHEEL = $wheel.FullName
           $env:PHOS_CI_PIPX_WHEELHOUSE = $wheelhouse
           & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          pipx inject phos-robot "opencv-python-headless>=4.10,<5"
+          pipx runpip phos-robot check
+          Push-Location $env:RUNNER_TEMP
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_camera_provider_smoke.py"
+          Pop-Location
           pipx uninstall phos-robot
           python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
           $env:UV_TOOL_DIR = "$env:RUNNER_TEMP\phos-uv-tools"
           $env:UV_TOOL_BIN_DIR = "$env:RUNNER_TEMP\phos-uv-bin"
-          uv tool install --python $pipxPython $wheel.FullName
+          uv tool install --with "opencv-python-headless>=4.10,<5" --python $pipxPython $wheel.FullName
           $env:PHOS_CI_ENTRYPOINT = "$env:UV_TOOL_BIN_DIR\phos.exe"
           $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-uv-user-data"
           Remove-Item Env:PHOS_CI_PIPX -ErrorAction SilentlyContinue
@@ -181,6 +190,9 @@ jobs:
           Remove-Item Env:PHOS_CI_PIPX_WHEELHOUSE -ErrorAction SilentlyContinue
           uv pip check --python "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe"
           & "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          Push-Location $env:RUNNER_TEMP
+          & "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_camera_provider_smoke.py"
+          Pop-Location
           uv tool uninstall phos-robot
           python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
 
@@ -198,7 +210,7 @@ jobs:
       - name: Install CI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
+          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome,webcam]' pytest
           python -m pip install -r requirements-docs.txt
       - name: Verify optional integration dependencies
         run: python -c "from aioesphomeapi.model import SensorInfo; import zeroconf, aiomqtt, amqtt.broker; print(SensorInfo.__name__)"

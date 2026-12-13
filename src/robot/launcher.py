@@ -54,6 +54,9 @@ def _initial_config(path: Path) -> RuntimeConfig:
         }],
     }
     document["display"].update({"backend": "auto", "fullscreen": False})
+    # Workstation users should not need to know their camera's supported modes.
+    document["vision"]["camera_resolution"] = "auto"
+    document["vision"]["camera_provider"] = "auto"
     document["hardware_controller"]["enabled"] = False
     for sensor in document["sensors"].values():
         sensor["enabled"] = False

@@ -123,13 +123,15 @@ dynamic ESPHome discovery controls in the UI. See the
 
 ### OpenCV provider invariant
 
-PHOS intentionally uses the Raspberry Pi OS `python3-opencv` package as its
-only `cv2` provider, inherited by `.venv` through `--system-site-packages`.
-`.[all]` must not install `opencv-python`, `opencv-python-headless`, or an
-OpenCV contrib wheel: those distributions overwrite the same `cv2` namespace
-and can leave Haar cascades or binary modules mismatched. PHOS uses OpenCV for
-Haar detection and DNN/ONNX processing, not HighGUI windows; the face display
-is Tk.
+On Raspberry Pi, PHOS intentionally uses the Raspberry Pi OS
+`python3-opencv` package as its only `cv2` provider, inherited by `.venv`
+through `--system-site-packages`. The Pi installation and `.[all]` must not
+install `opencv-python`, `opencv-python-headless`, or an OpenCV contrib wheel:
+those distributions overwrite the same `cv2` namespace and can leave Haar
+cascades or binary modules mismatched. Workstation webcam support is a separate
+optional `webcam` extra and must not be installed in the Pi system-site venv.
+PHOS uses OpenCV for capture, Haar detection and DNN/ONNX processing, not
+HighGUI windows; the face display is Tk.
 The accepted PHOS runtime range is OpenCV `>=4.10,<5`; it is enforced by the
 installer smoke check because the Debian package, rather than PyPI metadata,
 owns that version selection. NumPy remains system/package-manager compatible;

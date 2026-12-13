@@ -54,10 +54,9 @@ from robot.vision import (
     ExpressionSmoother,
     OpenCVExpressionProvider,
     OpenCVFaceDetector,
-    Picamera2CameraProvider,
     VisionPipeline,
 )
-from robot.vision.camera import require_supported_camera_host
+from robot.vision.camera_factory import create_camera_provider, require_camera_provider_platform
 from robot.vision.nanodet import NanoDetDetector
 from robot.vision.object_awareness import ObjectAwarenessCoordinator
 
@@ -921,11 +920,10 @@ class PhosRuntime:
 
     def apply_camera_preview(self, config: RuntimeConfig) -> None:
         """Apply from the lifecycle thread and acknowledge runtime acceptance."""
-        # Reject the Raspberry Pi-only provider on workstation hosts before
-        # waiting for the runtime event loop. This keeps Web Admin responsive
-        # even if another runtime task is slow or blocked.
-        if config.camera_preview_enabled:
-            require_supported_camera_host()
+        # Reject an explicitly selected Pi-only provider before dispatching to
+        # the runtime loop. Automatic selection chooses OpenCV on workstations.
+        if config.camera_preview_enabled and self._config is not None:
+            require_camera_provider_platform(self._config.camera_provider)
         loop = self._loop
         if loop is None or not self._started or self._stopping:
             raise RuntimeError("PHOS runtime is not ready for preview reload")
@@ -1746,8 +1744,12 @@ def _build_configured_vision(config: RuntimeConfig, events: EventBus) -> Optiona
             neutral_enabled=config.expression_neutral_enabled,
         )
     logger.info("Expression provider: %s", config.expression_provider if expression_provider else "disabled")
+    camera_provider = create_camera_provider(
+        config.camera_provider, config.camera_resolution, capture_fps=config.vision_capture_fps,
+    )
+    logger.info("Camera provider selected: %s", type(camera_provider).__name__)
     return VisionPipeline(
-        Picamera2CameraProvider(config.camera_resolution),
+        camera_provider,
         OpenCVFaceDetector(
             config.resolve_path(config.cascade_path), scale_factor=config.detector_scale_factor,
             min_neighbors=config.detector_min_neighbors, min_size=config.detector_min_size,

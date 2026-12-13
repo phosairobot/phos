@@ -23,6 +23,7 @@ def test_unified_installer_smoke_checks_esphome_extra():
 def test_ci_installs_and_checks_optional_mqtt_and_esphome_integration_dependencies():
     workflow = (ROOT / ".github/workflows/ci.yml").read_text()
 
-    assert workflow.count(".[web,mcp,aws,voice,mqtt,mqtt-test,esphome]") == 2
+    assert workflow.count(".[web,mcp,aws,voice,mqtt,mqtt-test,esphome") == 2
+    assert ".[web,mcp,aws,voice,mqtt,mqtt-test,esphome,webcam]" in workflow
     assert workflow.count("from aioesphomeapi.model import SensorInfo") == 2
     assert workflow.count("import zeroconf, aiomqtt, amqtt.broker") == 2

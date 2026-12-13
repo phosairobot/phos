@@ -4,12 +4,18 @@
 from __future__ import annotations
 
 import asyncio
+import logging
+import sys
 from concurrent.futures import Future
 from threading import Event, Lock, Thread
-import sys
 from typing import Any, Tuple
 
+from robot.config import _AUTO_CAMERA_RESOLUTION
+
 from .provider import CameraProvider
+
+logger = logging.getLogger(__name__)
+AUTO_CAMERA_RESOLUTION = _AUTO_CAMERA_RESOLUTION
 
 
 class CameraProviderUnavailable(RuntimeError):
@@ -27,7 +33,7 @@ def require_supported_camera_host() -> None:
 
 
 class Picamera2CameraProvider(CameraProvider):
-    """Capture 640x480 BGR arrays through Picamera2.
+    """Capture BGR arrays through Picamera2 at a negotiated resolution.
 
     Picamera2 is imported only when the adapter starts, allowing the rest of
     the project and its tests to run on non-Raspberry Pi machines.
@@ -37,15 +43,20 @@ class Picamera2CameraProvider(CameraProvider):
 
     def __init__(
         self,
-        resolution: Tuple[int, int] = (640, 480),
+        resolution: Tuple[int, int] | str = "auto",
         *,
         startup_timeout_seconds: float = STARTUP_TIMEOUT_SECONDS,
     ) -> None:
-        if resolution[0] <= 0 or resolution[1] <= 0:
-            raise ValueError("Camera resolution values must be positive.")
+        if resolution != "auto" and (
+            not isinstance(resolution, (tuple, list)) or len(resolution) != 2
+            or any(type(value) is not int or value <= 0 for value in resolution)
+        ):
+            raise ValueError("Camera resolution must be 'auto' or two positive integers.")
         if startup_timeout_seconds <= 0:
             raise ValueError("startup_timeout_seconds must be positive.")
-        self._resolution = resolution
+        self._resolution = AUTO_CAMERA_RESOLUTION if resolution == "auto" else tuple(resolution)
+        self._automatic_resolution = resolution == "auto"
+        self.actual_resolution: Tuple[int, int] | None = None
         self._camera: Any = None
         self._startup_timeout = startup_timeout_seconds
         self._startup_thread: Thread | None = None
@@ -82,18 +93,45 @@ class Picamera2CameraProvider(CameraProvider):
                 camera = None
                 try:
                     camera = Picamera2()
-                    configuration = camera.create_preview_configuration(
-                        # On the supported Picamera2 build RGB888 produces BGR
-                        # array bytes, preserving the OpenCV-facing contract.
-                        main={"size": self._resolution, "format": "RGB888"}
-                    )
-                    camera.configure(configuration)
+                    try:
+                        configuration = camera.create_preview_configuration(
+                            # 640x480 is a modest real-time target, not a request
+                            # for the camera's maximum sensor resolution.
+                            main={"size": self._resolution, "format": "RGB888"}
+                        )
+                        camera.configure(configuration)
+                    except Exception:
+                        # Picamera2 can reject an explicit output size on some
+                        # sensor/ISP combinations. Retry at the established
+                        # real-time target rather than losing the whole pipeline.
+                        if self._automatic_resolution or self._resolution == AUTO_CAMERA_RESOLUTION:
+                            raise
+                        logger.warning(
+                            "Requested camera resolution %sx%s is unsupported; retrying at %sx%s.",
+                            *self._resolution, *AUTO_CAMERA_RESOLUTION,
+                        )
+                        configuration = camera.create_preview_configuration(
+                            main={"size": AUTO_CAMERA_RESOLUTION, "format": "RGB888"}
+                        )
+                        camera.configure(configuration)
                     camera.start()
+                    negotiated = camera.camera_configuration()["main"]["size"]
+                    actual_resolution = tuple(int(value) for value in negotiated)
+                    if len(actual_resolution) != 2 or any(value <= 0 for value in actual_resolution):
+                        raise RuntimeError("Picamera2 returned an invalid negotiated frame resolution.")
+                    if actual_resolution != self._resolution:
+                        logger.warning(
+                            "Camera negotiated %sx%s instead of requested %sx%s.",
+                            *actual_resolution, *self._resolution,
+                        )
+                    else:
+                        logger.info("Camera frame resolution negotiated as %sx%s.", *actual_resolution)
                     with self._startup_lock:
                         if cancelled.is_set():
                             close_camera, camera = camera, None
                         else:
                             completed.set_result(camera)
+                            self.actual_resolution = actual_resolution
                             camera = None
                             close_camera = None
                     if close_camera is not None:
