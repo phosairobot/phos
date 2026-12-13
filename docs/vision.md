@@ -144,11 +144,15 @@ remain separately disabled until explicitly enabled. Custom paths and existing
 Raspberry Pi model locations are preserved.
 
 Configure it in Web Admin → Runtime → Vision → Object Recognition. Enablement
-and disablement take effect live: PHOS prepares or closes the existing
-coordinator while preserving the one VisionPipeline camera owner. Model path,
+and disablement take effect live: PHOS publishes or closes the existing
+coordinator while preserving the one VisionPipeline camera owner. NanoDet is
+initialized off the runtime event loop on the first authorized on-demand
+observation, so enabling the feature does not load the model in the lifecycle
+request. Model path,
 confidence, maximum detections, and request timeout remain restart-required
 when changed independently. When those settings are saved together with an
-enable action, that newly prepared coordinator uses them immediately.
+enable action, the new coordinator uses them for subsequent on-demand
+observations while keeping model initialization deferred.
 Live updates retain the configuration selected at PHOS startup; the documented
 user service passes `~/phos/config/phos.yaml` explicitly. They never rediscover
 or write a package-default configuration under the Python virtual environment.

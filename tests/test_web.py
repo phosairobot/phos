@@ -2522,6 +2522,24 @@ def test_object_recognition_controls_persist_and_mark_only_enablement_live(setup
     assert load_document(path)["object_awareness"]["model_path"] is None
 
 
+def test_object_recognition_activation_message_explains_deferred_model_initialization(setup):
+    _, path, now = setup
+    model = path.parent / "nanodet.onnx"
+    model.write_bytes(b"verified model fixture")
+
+    class RuntimeSettings:
+        def configure_runtime(self, _document):
+            return {"applied": ["object_awareness.enabled"], "pending": []}
+
+    client = authorize(create_app(path, clock=lambda: now[0], application_service=RuntimeSettings()))
+    values = form(client, "runtime/vision")
+    values.update({"object_awareness.enabled": "on", "object_awareness.model_path": "nanodet.onnx"})
+    response = client.post("/configuration/runtime/vision", data=values, follow_redirects=True)
+    assert response.status_code == 200
+    assert b"enabled for on-demand use" in response.data
+    assert b"initializes on the first authorized observation" in response.data
+
+
 def test_object_recognition_rejects_missing_model_without_persisting(setup):
     app, path, _ = setup
     client = authorize(app)

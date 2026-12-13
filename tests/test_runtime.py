@@ -72,11 +72,14 @@ def test_object_awareness_live_toggle_reuses_existing_vision_and_closes_previous
         await runtime._apply_object_awareness(enabled)
         coordinator = runtime._object_awareness
         assert coordinator is not None and runtime._vision_pipeline is coordinator._pipeline
+        assert runtime.object_awareness_status()["model"] == "configured"
         await runtime._apply_object_awareness(config)
         assert runtime._object_awareness is None
         return coordinator
     coordinator = asyncio.run(exercise())
-    assert Detector.created[0].loaded and Detector.created[0].closed
+    # Live enablement publishes the coordinator without loading OpenCV DNN;
+    # model initialization is deferred to the first authorized observation.
+    assert Detector.created == []
     assert coordinator.status()["closed"]
 
 

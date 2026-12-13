@@ -2,6 +2,7 @@
 """Bounded local process channel for application lifecycle operations."""
 import logging
 from threading import Lock
+import time
 
 
 logger = logging.getLogger(__name__)
@@ -37,13 +38,21 @@ class LifecycleClient:
             if not self.available:
                 return self._unavailable()
             try:
+                started = time.monotonic()
                 self.connection.send(request)
                 if not self.connection.poll(self._timeout_seconds):
                     # Retiring the channel avoids interpreting a late reply as
                     # the response to a different operation.
                     self.available = False
+                    logger.warning("Lifecycle request timed out operation=%s duration_seconds=%.3f",
+                                   request.get("operation") if isinstance(request, dict) else request,
+                                   time.monotonic() - started)
                     return self._unavailable()
-                return self.connection.recv()
+                response = self.connection.recv()
+                logger.debug("Lifecycle request returned operation=%s duration_seconds=%.3f",
+                             request.get("operation") if isinstance(request, dict) else request,
+                             time.monotonic() - started)
+                return response
             except (OSError, EOFError):
                 self.available = False
                 return self._unavailable()
@@ -64,12 +73,17 @@ def serve_lifecycle(connection, service, stop, ready=None):
                 except (EOFError, OSError):
                     return
                 try:
+                    started = time.monotonic()
+                    operation_name = (operation.get("operation") if isinstance(operation, dict) else operation)
+                    logger.debug("Lifecycle operation received operation=%s", operation_name)
                     result = service.execute(operation)
                 except Exception:
                     logger.exception("Lifecycle dispatcher failed")
                     result = {"ok": False, "error": "PHOS could not process the lifecycle request.", "status": 500}
                 try:
                     connection.send(result)
+                    logger.debug("Lifecycle operation response sent operation=%s duration_seconds=%.3f",
+                                 operation_name, time.monotonic() - started)
                 except (EOFError, OSError):
                     return
     except (EOFError, OSError):

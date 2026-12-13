@@ -727,7 +727,17 @@ class PhosRuntime:
             caller_loop = None
         if caller_loop is loop:
             raise RuntimeError("Object Recognition changes must use the lifecycle thread")
-        asyncio.run_coroutine_threadsafe(self._apply_object_awareness(config), loop).result()
+        started = time.monotonic()
+        logger.info("Object Awareness lifecycle apply entered")
+        future = asyncio.run_coroutine_threadsafe(self._apply_object_awareness(config), loop)
+        try:
+            future.result()
+        except Exception:
+            logger.warning("Object Awareness lifecycle apply failed duration_seconds=%.3f",
+                           time.monotonic() - started)
+            raise
+        logger.info("Object Awareness lifecycle apply completed duration_seconds=%.3f",
+                    time.monotonic() - started)
 
     def _new_object_awareness(self, config: RuntimeConfig) -> ObjectAwarenessCoordinator:
         if self._vision_pipeline is None:
@@ -767,16 +777,19 @@ class PhosRuntime:
                     raise RuntimeError("PHOS runtime is stopping")
                 if config.object_awareness_enabled:
                     if self._object_awareness is None:
+                        started = time.monotonic()
                         candidate = self._new_object_awareness(config)
-                        try:
-                            await candidate.prepare()
-                        except BaseException:
-                            await candidate.close()
-                            raise
+                        # The coordinator deliberately initializes NanoDet on
+                        # the first authorized on-demand observation. Keeping
+                        # model loading out of this lifecycle transaction makes
+                        # enablement bounded and matches the documented lazy
+                        # model-loading contract.
                         if self._stopping:
                             await candidate.close()
                             raise RuntimeError("PHOS runtime is stopping")
                         self._object_awareness = candidate
+                        logger.info("Object Awareness coordinator published model_initialization=deferred duration_seconds=%.3f",
+                                    time.monotonic() - started)
                     self._config = self._updated_object_awareness_config(config, enabled_only=False)
                     return
                 previous = self._object_awareness

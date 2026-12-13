@@ -413,6 +413,7 @@ class LifecycleService:
         """
         if not isinstance(candidate, RuntimeConfig):
             return {"ok": False, "error": "Runtime settings are invalid."}
+        operation_started = time.monotonic()
         with self._lock:
             saved = candidate.to_dict()
             previous = RuntimeConfig.from_dict(self.active, base_dir=self.path.parent)
@@ -431,10 +432,14 @@ class LifecycleService:
             preview_applied = False
             try:
                 if object_enabled_changed:
+                    logger.info("Object Awareness lifecycle operation started enabled=%s",
+                                saved["object_awareness"]["enabled"])
                     self._apply_object_awareness(candidate)
+                    logger.info("Object Awareness runtime apply returned duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
                     if saved["object_awareness"]["enabled"]:
-                        # Enablement constructs the coordinator from this
-                        # complete section, so those values are live together.
+                        # The coordinator captures the complete section,
+                        # including inference settings, for its on-demand use.
                         applied.extend(object_paths)
                     else:
                         applied.append("object_awareness.enabled")
@@ -446,7 +451,13 @@ class LifecycleService:
                     self._set_log_level(candidate.log_level)
                     applied.append("logging.level")
                 self.config_repository.save(candidate)
+                if object_enabled_changed:
+                    logger.info("Object Awareness configuration persisted duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
             except Exception:
+                if object_enabled_changed:
+                    logger.warning("Object Awareness lifecycle operation failed; rolling back duration_seconds=%.3f",
+                                   time.monotonic() - operation_started)
                 # The runtime applier owns rollback when activation itself
                 # fails. If activation succeeded but persistence failed later,
                 # restore the previous effective settings here.

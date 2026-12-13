@@ -1170,7 +1170,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         pending = result.get("pending", [])
                         object_applied = "object_awareness.enabled" in result.get("applied", [])
                         if object_applied:
-                            message = ("Object Recognition enabled and applied live."
+                            message = ("Object Recognition enabled for on-demand use. "
+                                       "NanoDet initializes on the first authorized observation."
                                        if prepared.document["object_awareness"]["enabled"]
                                        else "Object Recognition disabled live.")
                         else:
