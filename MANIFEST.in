@@ -1,4 +1,5 @@
 include AGENTS.md run_pi.sh requirements.txt requirements-web.txt
+include setup.py docs/api/openapi.yaml
 recursive-include docs *.md
 recursive-include src AGENTS.md
 recursive-include tests *.py

@@ -298,6 +298,23 @@ def verify_web_bootstrap_and_rest(base_url: str):
     assert status == 200 and json.loads(body)
     status, body, _ = _request(opener, base_url + "/api/v1/config")
     assert status == 200 and json.loads(body)
+    status, body, _ = _request(opener, base_url + "/openapi.json")
+    assert status == 200
+    openapi_document = json.loads(body)
+    assert openapi_document["openapi"].startswith("3.1.")
+    from robot.web.openapi import load_spec, validate
+    assert openapi_document == validate() == load_spec()
+    status, body, _ = _request(opener, base_url + "/docs")
+    assert status == 200
+    docs_html = body.decode("utf-8")
+    for asset in ("/static/swagger-ui/swagger-ui.css",
+                  "/static/swagger-ui/swagger-ui-bundle.js",
+                  "/static/swagger-ui/swagger-init.js"):
+        assert asset in docs_html
+        asset_status, asset_body, _ = _request(opener, base_url + asset)
+        assert asset_status == 200 and asset_body
+    init_status, init_body, _ = _request(opener, base_url + "/static/swagger-ui/swagger-init.js")
+    assert init_status == 200 and b'url: "/openapi.json"' in init_body
     status, body, _ = _request(opener, base_url + "/")
     assert status == 200 and b"PHOS" in body
     status, body, _ = _request(opener, base_url + "/static/admin.css")

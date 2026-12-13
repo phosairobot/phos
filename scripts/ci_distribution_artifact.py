@@ -62,6 +62,8 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
     if len(wheels) != 1 or len(sdists) != 1:
         fail("expected exactly one PHOS wheel and one source distribution")
 
+    canonical_spec = Path(__file__).resolve().parents[1] / "docs" / "api" / "openapi.yaml"
+    canonical_bytes = canonical_spec.read_bytes()
     with ZipFile(wheels[0]) as wheel:
         names = set(wheel.namelist())
         metadata_path = next((name for name in names if name.endswith(".dist-info/METADATA")), None)
@@ -80,12 +82,15 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             "robot/assets/audio/phos-startup.wav",
             "robot/web/templates/login.html",
             "robot/web/static/swagger-ui/swagger-ui-bundle.js",
+            "robot/web/openapi.yaml",
             f"phos_robot-{metadata['Version']}.data/data/share/phos/config/phos.yaml",
             f"phos_robot-{metadata['Version']}.data/data/share/phos/config/skins.yaml",
         }
         missing = required_wheel_files - names
         if missing:
             fail(f"wheel is missing required runtime resources: {sorted(missing)}")
+        if wheel.read("robot/web/openapi.yaml") != canonical_bytes:
+            fail("wheel OpenAPI resource does not match docs/api/openapi.yaml")
         if not any(name.endswith(".dist-info/licenses/LICENSE") for name in names):
             fail("wheel LICENSE is missing")
         if not any(name.endswith(".dist-info/licenses/NOTICE") for name in names):
@@ -128,10 +133,16 @@ def main(directory: Path, *, pipx_upgrade_fixture: bool = False) -> None:
             f"{root}src/robot/web/templates/login.html",
             f"{root}src/robot/web/static/admin.css",
             f"{root}src/robot/web/static/swagger-ui/swagger-ui-bundle.js",
+            f"{root}docs/api/openapi.yaml",
+            f"{root}setup.py",
         }
         missing = required_sdist_files - names
         if missing:
             fail(f"source distribution is missing files: {sorted(missing)}")
+        spec_member = sdist.getmember(f"{root}docs/api/openapi.yaml")
+        spec_file = sdist.extractfile(spec_member)
+        if spec_file is None or spec_file.read() != canonical_bytes:
+            fail("source distribution OpenAPI source does not match docs/api/openapi.yaml")
 
     print(
         f"distribution artifacts passed: {metadata['Name']} {metadata['Version']}; "

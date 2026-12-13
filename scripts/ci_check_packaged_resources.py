@@ -10,6 +10,7 @@ import robot
 from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig
 from robot.launcher import initialize_user_config
 from robot.ui.skins import SkinRepository
+from robot.web.openapi import load_spec, validate
 
 
 def main() -> None:
@@ -26,6 +27,12 @@ def main() -> None:
     assert resources.files("robot.web").joinpath("templates/login.html").is_file()
     assert resources.files("robot.web").joinpath("static/admin.css").is_file()
     assert resources.files("robot.web").joinpath("static/swagger-ui/swagger-ui-bundle.js").is_file()
+    openapi_resource = resources.files("robot.web").joinpath("openapi.yaml")
+    assert openapi_resource.is_file()
+    spec = validate()
+    assert load_spec() == spec and spec["openapi"].startswith("3.1.")
+    canonical_spec = checkout / "docs" / "api" / "openapi.yaml"
+    assert openapi_resource.read_bytes() == canonical_spec.read_bytes()
 
     config_path = Path(tempfile.mkdtemp(prefix="PHOS resources café ")) / "user data" / "phos.yaml"
     user_config, created = initialize_user_config(config_path)
