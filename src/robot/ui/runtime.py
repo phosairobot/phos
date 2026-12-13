@@ -61,6 +61,7 @@ class EyeRenderLoop(Behavior):
         self._fullscreen = fullscreen
         self._preview_supplier = preview_supplier
         self._preview_settings = preview_settings or CameraPreviewSettings()
+        self._preview_frame_state = "disabled"
         self._startup_supplier = startup_supplier
         self._touch_handler = touch_handler
         self._touch_settings = touch_settings or {}
@@ -408,6 +409,18 @@ class EyeRenderLoop(Behavior):
             face_state, visual_state = self._frame_state()
             frame = self._renderer.render(face_state, timestamp=started_at, visual_state=visual_state)
             preview = self._preview_supplier() if self._preview_supplier is not None and self._preview_settings.enabled else None
+            if self._preview_settings.enabled and preview is not None:
+                if self._preview_frame_state != "present":
+                    logger.info("Camera preview frame reached the eye renderer: shape=%s",
+                                getattr(preview.frame, "shape", None))
+                self._preview_frame_state = "present"
+            elif self._preview_settings.enabled:
+                if self._preview_frame_state != "waiting":
+                    # The loop runs continuously while capture is starting.
+                    logger.info("Camera preview is enabled; waiting for a VisionPipeline frame")
+                self._preview_frame_state = "waiting"
+            else:
+                self._preview_frame_state = "disabled"
             self._draw(frame, preview, timestamp=started_at, visual_state=visual_state, face_state=face_state)
             self._display.poll_keys()
             await asyncio.sleep(max(0.0, self._frame_interval - (time.monotonic() - started_at)))

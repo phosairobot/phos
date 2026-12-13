@@ -1,6 +1,7 @@
 """OpenCV webcam lifecycle tests use fake native captures and no hardware."""
 import asyncio
 import builtins
+import os
 from threading import Event
 from types import SimpleNamespace
 import sys
@@ -46,10 +47,11 @@ def fake_cv2(capture, *, extra=None):
             return 4
 
     return SimpleNamespace(
-        VideoCapture=lambda _index: capture,
+        VideoCapture=lambda *_args: capture,
         CAP_PROP_READ_TIMEOUT_MSEC=1,
         CAP_PROP_FRAME_WIDTH=2,
         CAP_PROP_FRAME_HEIGHT=3,
+        CAP_AVFOUNDATION=99,
         IMWRITE_JPEG_QUALITY=4,
         INTER_AREA=5,
         imencode=lambda *_args: (True, Encoded()),
@@ -76,6 +78,34 @@ def test_auto_webcam_requests_realtime_target_and_reports_actual_bgr_frame(monke
     assert (2, 640) in capture.settings and (3, 480) in capture.settings
     assert "Webcam negotiated 640x360" in caplog.text
     assert capture.released
+
+
+def test_macos_selects_avfoundation_explicitly_and_reports_backend(monkeypatch, caplog):
+    import robot.vision.opencv_camera as opencv_camera
+
+    calls = []
+    capture = FakeCapture()
+    capture.getBackendName = lambda: "AVFOUNDATION"
+    fake = fake_cv2(capture)
+    def open_capture(*args):
+        calls.append((args, os.environ.get("OPENCV_AVFOUNDATION_SKIP_AUTH")))
+        return capture
+    fake.VideoCapture = open_capture
+    monkeypatch.setitem(sys.modules, "cv2", fake)
+    monkeypatch.setattr(opencv_camera.sys, "platform", "darwin")
+    monkeypatch.delenv("OPENCV_AVFOUNDATION_SKIP_AUTH", raising=False)
+    caplog.set_level("INFO")
+
+    async def exercise():
+        provider = OpenCVCameraProvider()
+        await provider.start()
+        await provider.stop()
+
+    asyncio.run(exercise())
+    assert calls == [((0, 99), "1")]
+    assert os.environ.get("OPENCV_AVFOUNDATION_SKIP_AUTH") is None
+    assert "backend=AVFoundation" in caplog.text
+    assert "backend=AVFOUNDATION" in caplog.text
 
 
 def test_explicit_webcam_resolution_falls_back_when_backend_rejects_it(monkeypatch, caplog):
@@ -133,7 +163,7 @@ def test_blocked_webcam_open_does_not_block_loop_and_late_open_is_released(monke
             self.inner.release()
 
     monkeypatch.setitem(sys.modules, "cv2", fake_cv2(SimpleNamespace()))
-    sys.modules["cv2"].VideoCapture = lambda _index: SlowCapture()
+    sys.modules["cv2"].VideoCapture = lambda *_args: SlowCapture()
 
     async def exercise():
         provider = OpenCVCameraProvider(startup_timeout_seconds=.03, shutdown_timeout_seconds=.03)

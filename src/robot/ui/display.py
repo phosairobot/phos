@@ -301,6 +301,7 @@ class TkEyeDisplay(EyeDisplay):
         self._preview_photo = None
         self._preview_next_at = 0.0
         self._preview_failed = False
+        self._preview_rendered_logged = False
         self._preview_image_item = None
         self._preview_overlay_items = []
         self._startup_photo = None
@@ -370,6 +371,7 @@ class TkEyeDisplay(EyeDisplay):
             self._preview_photo = None
             self._preview_image_item = None
             self._preview_overlay_items = []
+            self._preview_rendered_logged = False
             if self._preview_future is not None:
                 self._preview_future.cancel()
                 self._preview_future = None
@@ -834,13 +836,21 @@ class TkEyeDisplay(EyeDisplay):
         if self._preview_future is not None and self._preview_future.done():
             try:
                 _width, _height, encoded = self._preview_future.result()
-                self._preview_photo = self._tk.PhotoImage(data=encoded, format="PPM")
-                self._preview_failed = False
             except Exception:
                 self._preview_photo = None
                 if not self._preview_failed:
-                    logger.exception("Could not render camera preview")
+                    logger.exception("Camera preview encoding failed")
                 self._preview_failed = True
+            else:
+                try:
+                    self._preview_photo = self._tk.PhotoImage(data=encoded, format="PPM")
+                except Exception:
+                    self._preview_photo = None
+                    if not self._preview_failed:
+                        logger.exception("Camera preview Tk image creation failed")
+                    self._preview_failed = True
+                else:
+                    self._preview_failed = False
             self._preview_future = None
         if self._preview_future is None and now >= self._preview_next_at:
             shape = getattr(preview.frame, "shape", ())
@@ -857,6 +867,11 @@ class TkEyeDisplay(EyeDisplay):
         self._canvas.create_rectangle(layout.x, layout.y, layout.x + layout.width, layout.y + layout.height,
                                       fill="#06111b", outline="#61d8e8", width=2)
         self._canvas.create_image(x, y, image=self._preview_photo, anchor="nw")
+        if not self._preview_rendered_logged:
+            logger.info("Camera preview rendered by Tk: image=%sx%s position=%s box=(%s,%s,%s,%s)",
+                        image_width, image_height, settings.position,
+                        layout.x, layout.y, layout.width, layout.height)
+            self._preview_rendered_logged = True
         shape = getattr(preview.frame, "shape", ())
         if settings.show_face_box and preview.face_box and len(shape) >= 2:
             sx, sy = image_width / shape[1], image_height / shape[0]

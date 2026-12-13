@@ -117,10 +117,15 @@ use their documented `python3-opencv` package and Picamera2 setup; do not
 install the workstation webcam extra into the Pi system-site venv.
 
 Operating-system privacy controls still apply. On macOS, grant camera access
-to the terminal or app hosting PHOS. On Windows, allow camera access for
-desktop apps. On Linux, ensure the PHOS user has permission to access the
-video device. These permissions and physical camera rendering require manual
-verification on the target computer.
+to the terminal or IDE hosting PHOS in System Settings → Privacy & Security →
+Camera, then restart that terminal or IDE. PHOS sets
+`OPENCV_AVFOUNDATION_SKIP_AUTH=1` internally only for the AVFoundation camera
+open call, so users do not need to set it. macOS TCC still enforces the grant;
+OpenCV does not expose the TCC authorization status, and PHOS reports actual
+frame acquisition separately. On Windows, allow camera access for desktop
+apps. On Linux, ensure the PHOS user has permission to access the video device.
+Permission handling and visible camera rendering require manual verification
+on the target computer.
 
 The initial Web Admin password is **`phos`**. On the first login PHOS requires
 an immediate password change before granting access to administrative pages or

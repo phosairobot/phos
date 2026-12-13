@@ -145,6 +145,7 @@ class VisionPipeline(Behavior):
         self._preview_enabled = preview_enabled
         self._publish_face_position = publish_face_position
         self._preview_snapshot: Optional[VisionPreviewSnapshot] = None
+        self._first_frame_published_logged = False
         # Independent of display preview: this remains one latest in-memory
         # reference owned by the one capture pipeline, never a frame queue.
         self._latest_frame: CapturedFrame | None = None
@@ -194,6 +195,8 @@ class VisionPipeline(Behavior):
         self._face_present = False
         with self._frame_lock:
             self._latest_frame = None
+        self._first_frame_published_logged = False
+        self._preview_snapshot = None
         if self._smoother is not None:
             self._smoother.reset()
         await self._camera.start()
@@ -250,6 +253,11 @@ class VisionPipeline(Behavior):
         with self._frame_lock:
             self._latest_frame = CapturedFrame(frame, captured_at_monotonic,
                                                captured_at_utc.astimezone(timezone.utc))
+        if not self._first_frame_published_logged:
+            self._first_frame_published_logged = True
+            shape = getattr(frame, "shape", ())
+            logger.info("VisionPipeline published first camera frame: shape=%s preview_enabled=%s",
+                        tuple(shape), self._preview_enabled)
         async with self._frame_condition:
             self._frame_sequence += 1
             self._frame_condition.notify_all()
@@ -472,6 +480,9 @@ class VisionPipeline(Behavior):
         await self._set_observed_expression(None, now, "expired")
 
     def configure_preview(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if self._preview_enabled != enabled:
+            logger.info("VisionPipeline camera preview state changed: enabled=%s", enabled)
         self._preview_enabled = enabled
         if not enabled:
             self._preview_snapshot = None

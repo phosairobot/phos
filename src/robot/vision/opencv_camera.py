@@ -7,6 +7,8 @@ import asyncio
 from concurrent.futures import Future
 import logging
 import math
+import os
+import sys
 from threading import Condition, Event, Lock, Thread
 import time
 from typing import Any, Tuple
@@ -17,6 +19,25 @@ from .camera import CameraProviderUnavailable
 from .provider import CameraProvider
 
 logger = logging.getLogger(__name__)
+_AVFOUNDATION_OPEN_LOCK = Lock()
+
+
+def _open_avfoundation_capture(cv2, device_index: int):
+    """Avoid OpenCV's worker-thread prompt path; macOS TCC still gates capture."""
+    with _AVFOUNDATION_OPEN_LOCK:
+        previous = os.environ.get("OPENCV_AVFOUNDATION_SKIP_AUTH")
+        logger.info(
+            "macOS camera authorization=delegated_to_tcc (status_unavailable); OpenCV's worker-thread "
+            "authorization prompt is skipped for this open only"
+        )
+        os.environ["OPENCV_AVFOUNDATION_SKIP_AUTH"] = "1"
+        try:
+            return cv2.VideoCapture(device_index, cv2.CAP_AVFOUNDATION)
+        finally:
+            if previous is None:
+                os.environ.pop("OPENCV_AVFOUNDATION_SKIP_AUTH", None)
+            else:
+                os.environ["OPENCV_AVFOUNDATION_SKIP_AUTH"] = previous
 
 
 class OpenCVCameraProvider(CameraProvider):
@@ -68,6 +89,7 @@ class OpenCVCameraProvider(CameraProvider):
         self._latest_frame_at = 0.0
         self._failure: CameraProviderUnavailable | None = None
         self.actual_resolution: Tuple[int, int] | None = None
+        self._first_frame_logged = False
 
     async def start(self) -> None:
         with self._condition:
@@ -81,6 +103,7 @@ class OpenCVCameraProvider(CameraProvider):
             self._stop_event, self._startup = stop_event, startup
             self._latest_frame, self._latest_frame_at = None, 0.0
             self._failure, self.actual_resolution = None, None
+            self._first_frame_logged = False
             self._thread = Thread(
                 target=self._capture_worker, args=(stop_event, startup),
                 name="phos-opencv-camera", daemon=True,
@@ -116,12 +139,28 @@ class OpenCVCameraProvider(CameraProvider):
                     "(opencv-python-headless)."
                 ) from error
 
-            capture = cv2.VideoCapture(self._device_index)
+            if sys.platform == "darwin":
+                backend = getattr(cv2, "CAP_AVFOUNDATION", None)
+                if backend is None:
+                    raise CameraProviderUnavailable(
+                        "This OpenCV build does not provide the macOS AVFoundation camera backend."
+                    )
+                logger.info("Webcam provider=opencv backend=AVFoundation device_index=%s", self._device_index)
+                capture = _open_avfoundation_capture(cv2, self._device_index)
+            else:
+                logger.info("Webcam provider=opencv device_index=%s", self._device_index)
+                capture = cv2.VideoCapture(self._device_index)
             if not capture.isOpened():
+                logger.warning("Webcam initialization failed: provider=opencv opened=false")
                 raise CameraProviderUnavailable(
                     "The default webcam is unavailable. Check that it is connected, not in use by another "
                     "application, and permitted in the operating system camera privacy settings."
                 )
+            try:
+                backend_name = capture.getBackendName()
+            except Exception:
+                backend_name = "unknown"
+            logger.info("Webcam initialization succeeded: provider=opencv backend=%s", backend_name)
             if stop_event.is_set():
                 return
             # Not all native backends implement these controls. The captured
@@ -175,12 +214,18 @@ class OpenCVCameraProvider(CameraProvider):
                                 if not startup.done():
                                     startup.set_result(self.actual_resolution)
                             self._condition.notify_all()
+                        if failures == 0 and not getattr(self, "_first_frame_logged", False):
+                            self._first_frame_logged = True
+                            logger.info("Webcam first valid BGR frame acquired and published: %sx%s channels=%s",
+                                        width, height, frame.shape[2] if len(frame.shape) > 2 else 1)
                         stop_event.wait(max(0.0, self._capture_interval -
                                             (time.monotonic() - capture_started)))
                         continue
                 else:
                     failures += 1
                 if failures >= self.MAX_CONSECUTIVE_READ_FAILURES:
+                    logger.warning("Webcam capture failed: stage=frame_acquisition consecutive_failures=%s",
+                                   failures)
                     raise CameraProviderUnavailable(
                         "Webcam capture stopped returning frames. Check device availability and operating system permissions."
                     )
@@ -192,7 +237,8 @@ class OpenCVCameraProvider(CameraProvider):
                 failure = CameraProviderUnavailable(
                     "Webcam initialization or capture failed. Check device access and camera permissions."
                 )
-                logger.warning("OpenCV webcam worker failed (%s).", type(error).__name__)
+                logger.warning("OpenCV webcam worker failed: stage=initialization_or_capture exception_type=%s",
+                               type(error).__name__)
             with self._condition:
                 self._failure = failure
                 if not startup.done():

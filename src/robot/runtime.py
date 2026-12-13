@@ -1020,6 +1020,12 @@ class PhosRuntime:
             try:
                 await self._vision_pipeline.start()
                 logger.info("PHOS vision pipeline started for camera preview")
+                if self._config.camera_preview_enabled and isinstance(
+                        getattr(self._eye_render_loop, "_display", None), MemoryEyeDisplay):
+                    logger.warning(
+                        "Camera Preview is enabled but the selected display backend is memory; "
+                        "camera capture can run, but no visible preview can be rendered."
+                    )
             except BaseException:
                 # Camera ownership may already have been acquired before failure.
                 await self._vision_pipeline.stop()

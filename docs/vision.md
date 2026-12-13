@@ -76,8 +76,8 @@ prevent backlog; preview refresh is capped at 5 FPS by default. The resize runs
 off the Tk eye-render thread.
 
 The display passes raw binary PPM data to Tk. Preview encoding or image-loading
-failures are logged as `Could not render camera preview` once per failure streak,
-so a missing overlay can be diagnosed without flooding the log or stopping eyes.
+failures are logged separately for image encoding and Tk image creation, once per
+failure streak. A successful Tk render logs the preview dimensions and placement.
 
 Manage the preview in Web Admin → Runtime → Camera Preview. Its enabled state,
 corner, scale, maximum FPS and diagnostic labels apply immediately when saved.
@@ -94,6 +94,26 @@ missing OpenCV dependencies and native driver failures do not block PHOS Core,
 REST, MCP or Web Admin. Camera Preview remains off by default. Camera frames
 remain local to the existing single `VisionPipeline`; the OpenCV adapter does
 not create a second camera owner or a network frame path.
+
+On macOS, OpenCV's AVFoundation backend cannot reliably run its authorization
+prompt path from PHOS's camera worker. When the webcam is activated, PHOS
+temporarily sets `OPENCV_AVFOUNDATION_SKIP_AUTH=1` only around the AVFoundation
+open call, then restores the prior process environment. This skips OpenCV's
+prompt path; macOS TCC still enforces access. Users do not set the variable
+themselves. Grant camera access to the terminal or IDE hosting PHOS in System
+Settings → Privacy & Security → Camera, then restart that terminal or IDE.
+OpenCV does not expose the TCC authorization status, so PHOS logs that
+authorization is delegated to macOS and that the exact TCC state is unavailable
+through OpenCV. PHOS confirms actual frame acquisition separately. Camera
+access is not attempted until Camera Preview or another Vision feature is
+enabled.
+
+Sparse runtime logs distinguish the selected provider/backend, authorization,
+camera open, first negotiated BGR frame, first VisionPipeline publication,
+delivery to the eye renderer, preview encoding, Tk image creation and successful
+preview placement. These logs do not establish that visible rendering occurred;
+the final Tk render message does. A memory display backend cannot show a visible
+preview even though camera capture and MCP snapshots may work.
 
 ## MCP camera snapshot Resource
 

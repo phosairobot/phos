@@ -22,7 +22,6 @@ if cv2.__version__ == "":
 if selected_camera_provider("auto") != "opencv":
     raise RuntimeError("A hosted workstation runner selected the Raspberry Pi camera provider.")
 
-
 frame = np.zeros((480, 640, 3), dtype=np.uint8)
 frame[0, 0] = [7, 33, 241]
 
@@ -39,16 +38,20 @@ class Capture:
     def read(self):
         return True, frame.copy()
 
+    def getBackendName(self):
+        return "MOCK"
+
     def release(self):
         self.released = True
 
 
 capture = Capture()
 sys.modules["cv2"] = SimpleNamespace(
-    VideoCapture=lambda _device: capture,
+    VideoCapture=lambda *_args: capture,
     CAP_PROP_READ_TIMEOUT_MSEC=1,
     CAP_PROP_FRAME_WIDTH=2,
     CAP_PROP_FRAME_HEIGHT=3,
+    CAP_AVFOUNDATION=99,
 )
 
 
