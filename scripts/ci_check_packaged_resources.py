@@ -11,7 +11,10 @@ from robot.config import DEFAULT_CONFIG_PATH, RuntimeConfig
 from robot.launcher import initialize_user_config
 from robot.ui.skins import SkinRepository
 from robot.vision.model_store import (MODEL_RELATIVE_PATH, MODEL_SHA256,
-                                      SUPPORTED_MODEL, ExpressionModelStore)
+                                      OBJECT_MODEL_RELATIVE_PATH, OBJECT_MODEL_SHA256,
+                                      OBJECT_MODEL_REVISION,
+                                      SUPPORTED_MODEL, SUPPORTED_OBJECT_MODEL,
+                                      ExpressionModelStore, ObjectAwarenessModelStore)
 from robot.web.openapi import load_spec, validate
 
 
@@ -30,6 +33,9 @@ def main() -> None:
     assert resources.files("robot.web").joinpath("static/admin.css").is_file()
     assert resources.files("robot.web").joinpath("static/swagger-ui/swagger-ui-bundle.js").is_file()
     assert resources.files("robot.vision").joinpath("opencv-zoo-LICENSE").is_file()
+    assert SUPPORTED_OBJECT_MODEL.sha256 == OBJECT_MODEL_SHA256
+    assert SUPPORTED_OBJECT_MODEL.filename == OBJECT_MODEL_RELATIVE_PATH.name
+    assert OBJECT_MODEL_REVISION in SUPPORTED_OBJECT_MODEL.source_url
     assert SUPPORTED_MODEL.sha256 == MODEL_SHA256
     assert SUPPORTED_MODEL.filename == MODEL_RELATIVE_PATH.name
     openapi_resource = resources.files("robot.web").joinpath("openapi.yaml")
@@ -47,6 +53,10 @@ def main() -> None:
     model_state = ExpressionModelStore(config_path.parent).state(
         user_config.expression_model_path, base_dir=config_path.parent)
     assert not model_state["managed_available"]
+    object_state = ObjectAwarenessModelStore(config_path.parent).state(
+        user_config.object_awareness_model_path, base_dir=config_path.parent)
+    assert not object_state["managed_available"]
+    assert not (config_path.parent / OBJECT_MODEL_RELATIVE_PATH).exists()
     catalog_path = user_config.resolve_path(user_config.appearance_catalog_file)
     assert catalog_path == (config_path.parent / "skins.yaml").resolve()
     skin_ids = {skin.id for skin in SkinRepository(config_path, catalog_file=catalog_path).list()}

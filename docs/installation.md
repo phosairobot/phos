@@ -296,13 +296,25 @@ configuration source.
 
 ## Optional NanoDet object-awareness model
 
-Object awareness is disabled by default and does not download a model. To enable
-it, install the OpenCV Zoo NanoDet-m-plus-1.5x_416 FP32 ONNX asset locally,
-verify SHA-256 `4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`,
-and set `object_awareness.model_path` to that readable file. Set
-`object_awareness.enabled: true` only when VisionPipeline is otherwise active;
-requests require `read_perception`. See [MCP](mcp.md#object-awareness) for the
-model license, on-demand behavior, and error contract.
+Object awareness is disabled by default and never downloads a model during
+installation or startup. On workstation installs with the `webcam` extra,
+open **Runtime → Vision → Object Recognition** in Web Admin and choose
+**Download verified model**. PHOS accepts only the pinned OpenCV Zoo NanoDet
+`NanoDet-m-plus-1.5x_416` FP32 ONNX artifact, verifies SHA-256
+`4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`, checks
+that OpenCV DNN can load it, and stores the model and Apache-2.0 attribution in
+`<PHOS data directory>/models/object_awareness/`. The download is explicit,
+persists across package upgrades, and does not enable Object Awareness or the
+camera. Enable Object Awareness separately in the same section. Its authorized
+MCP operation remains on-demand and requires `read_perception`; it reuses the
+existing VisionPipeline camera frame and does not record or upload images.
+
+Existing custom model paths are preserved. Raspberry Pi and source deployments
+can continue using their existing configured model locations; no model is
+moved or replaced. The managed model is optional and is not included in the
+Python distribution. A network connection is required to download it. See
+[MCP](mcp.md#object-awareness) for the model license, on-demand behavior, and
+error contract.
 
 ## Start PHOS
 

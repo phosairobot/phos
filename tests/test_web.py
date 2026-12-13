@@ -2557,6 +2557,55 @@ def test_object_recognition_page_omits_redundant_runtime_status(setup):
     assert str(path.parent) not in page
 
 
+def test_object_awareness_model_download_is_csrf_protected_and_updates_only_model_path(setup, monkeypatch):
+    from robot.vision.model_store import OBJECT_MODEL_RELATIVE_PATH
+    app, path, _ = setup
+    client = authorize(app)
+    page = client.get("/configuration/runtime/vision").get_data(as_text=True)
+    assert "OpenCV Zoo NanoDet-m-plus-1.5x_416 object detection model" in page
+    assert "Download verified model" in page
+    store = app.extensions["phos_object_awareness_model_store"]
+    installed = store.model_path
+
+    def install():
+        installed.parent.mkdir(parents=True, exist_ok=True)
+        installed.write_bytes(b"verified test artifact")
+        return installed
+
+    monkeypatch.setattr(store, "install", install)
+    assert client.post("/configuration/runtime/vision/object-model", data={}).status_code == 400
+    token = csrf(client.get("/configuration/runtime/vision"))
+    response = client.post("/configuration/runtime/vision/object-model", data={"csrf_token": token},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    config = load_document(path)
+    assert config["object_awareness"]["model_path"] == OBJECT_MODEL_RELATIVE_PATH.as_posix()
+    assert config["object_awareness"]["enabled"] is False
+    assert config["vision"]["face_tracking_enabled"] is False
+
+
+def test_object_awareness_download_failure_preserves_custom_path_and_configuration(setup, monkeypatch):
+    from robot.vision.model_store import ModelDownloadError
+    app, path, _ = setup
+    document = load_document(path)
+    document["object_awareness"]["model_path"] = "custom/nanodet.onnx"
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    before = path.read_bytes()
+    client = authorize(app)
+    store = app.extensions["phos_object_awareness_model_store"]
+
+    def fail():
+        raise ModelDownloadError("The trusted model source failed; retry later.")
+
+    monkeypatch.setattr(store, "install", fail)
+    token = csrf(client.get("/configuration/runtime/vision"))
+    response = client.post("/configuration/runtime/vision/object-model", data={"csrf_token": token},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    assert b"trusted model source failed" in response.data
+    assert path.read_bytes() == before
+
+
 def test_domain_error_hints_match_fields_without_matching_unrelated_words():
     from robot.web.domains import error_domain
     document = load_document()

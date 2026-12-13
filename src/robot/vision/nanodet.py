@@ -53,15 +53,27 @@ def output_diagnostics(names, outputs, np):
 def decode_outputs(outputs, *, names=(), confidence=0.35, nms=0.6, limit=5, np):
     report=output_diagnostics(names or tuple(f"output_{i}" for i in range(len(outputs))),outputs,np); info=report["tensors"]
     if len(info)%2: raise NanoDetInferenceError("NanoDet outputs require classification/regression pairs")
-    levels=[]
-    for i in range(0,len(info),2):
-        a,b=info[i:i+2]
-        if a["role"]!="classification" or b["role"]!="regression" or not a["valid_geometry"] or not b["valid_geometry"] or a["matching_strides"]!=b["matching_strides"]: raise NanoDetInferenceError("unsupported NanoDet output pair")
-        levels.append(a["matching_strides"][0])
-    if tuple(levels) not in SUPPORTED_LAYOUTS: raise NanoDetInferenceError(f"unsupported NanoDet stride layout {tuple(levels)}")
+    # OpenCV's importer may return all class tensors followed by all box
+    # tensors (as it does for the supported Zoo artifact), while exports can
+    # also interleave them. Pair by semantic role and spatial stride, never
+    # by incidental output-layer order.
+    by_stride={}
+    for index, entry in enumerate(info):
+        if not entry["valid_geometry"] or entry["role"] not in ("classification", "regression"):
+            raise NanoDetInferenceError("unsupported NanoDet output tensor")
+        stride=entry["matching_strides"][0]
+        role_outputs=by_stride.setdefault(stride,{})
+        if entry["role"] in role_outputs:
+            raise NanoDetInferenceError("duplicate NanoDet output role for stride")
+        role_outputs[entry["role"]]=(index,entry)
+    levels=tuple(sorted(by_stride))
+    if levels not in SUPPORTED_LAYOUTS or any(set(pair)!={"classification","regression"} for pair in by_stride.values()):
+        raise NanoDetInferenceError(f"unsupported NanoDet stride layout {levels}")
     found=[]
-    for i,stride in enumerate(levels):
-        scores=np.asarray(outputs[2*i]); boxes=np.asarray(outputs[2*i+1]); scores=scores[0] if scores.ndim==3 else scores; boxes=boxes[0] if boxes.ndim==3 else boxes
+    for stride in levels:
+        class_index=by_stride[stride]["classification"][0]
+        box_index=by_stride[stride]["regression"][0]
+        scores=np.asarray(outputs[class_index]); boxes=np.asarray(outputs[box_index]); scores=scores[0] if scores.ndim==3 else scores; boxes=boxes[0] if boxes.ndim==3 else boxes
         values=boxes.reshape(-1,4,8).astype(np.float32); values-=values.max(axis=2,keepdims=True); values=np.exp(values); distances=(values/values.sum(axis=2,keepdims=True))@np.arange(8,dtype=np.float32); distances*=stride
         anchors=_anchors(stride,np); ids=scores.argmax(axis=1); conf=scores.max(axis=1)
         for row in np.flatnonzero(conf>=confidence):

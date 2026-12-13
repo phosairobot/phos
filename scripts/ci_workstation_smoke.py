@@ -343,6 +343,15 @@ def verify_web_bootstrap_and_rest(base_url: str, config_path: Path, config, toke
     assert b"OpenCV Zoo MobileFaceNet facial expression model" in expression_page
     assert b"Download verified model" in expression_page
     assert b"never enables the camera or recognition" in expression_page
+    status, vision_page, _ = _request(opener, base_url + "/configuration/runtime/vision")
+    assert status == 200
+    assert b"OpenCV Zoo NanoDet-m-plus-1.5x_416 object detection model" in vision_page
+    assert b"Download verified model" in vision_page
+    assert b"does not enable Object Awareness or camera capture" in vision_page
+    # The new managed action is an authenticated, CSRF-protected POST.
+    rejected_status, _, _ = _request(opener, base_url + "/configuration/runtime/vision/object-model",
+                                     data=b"")
+    assert rejected_status == 400
     status, body, _ = _request(opener, base_url + "/openapi.json")
     assert status == 200
     openapi_document = json.loads(body)

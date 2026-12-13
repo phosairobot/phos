@@ -134,6 +134,15 @@ lazily only after an authorized on-demand request. Results are semantic labels
 and confidences only: PHOS retains no object history, image, bounding box,
 identity, or tracking data.
 
+On workstation installs, use Web Admin → Runtime → Vision → Object Recognition
+→ **Download verified model** to fetch the pinned OpenCV Zoo
+NanoDet-m-plus-1.5x_416 FP32 artifact. PHOS verifies the SHA-256 and confirms
+OpenCV DNN can load it before installing the model and Apache-2.0 attribution
+under the persistent PHOS data directory at `models/object_awareness/`. The
+download only configures the model path; camera capture and Object Awareness
+remain separately disabled until explicitly enabled. Custom paths and existing
+Raspberry Pi model locations are preserved.
+
 Configure it in Web Admin → Runtime → Vision → Object Recognition. Enablement
 and disablement take effect live: PHOS prepares or closes the existing
 coordinator while preserving the one VisionPipeline camera owner. Model path,

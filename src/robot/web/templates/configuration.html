@@ -166,6 +166,18 @@ Your edits on this page have not been saved.</p>
 {% if not expression_model.managed_available %}<form method="post" action="{{ url_for('download_expression_model') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" onclick="this.disabled=true;this.textContent='Downloading and verifying…'">Download verified model</button><small>Downloads only after this explicit action; checks SHA-256 and OpenCV DNN compatibility. The model stays local and downloading it never enables the camera or recognition.</small></form>{% else %}<p class="notice" role="status">The managed model passed artifact verification. Enable local expression recognition explicitly when ready.</p>{% endif %}
 </section>
 {% endif %}
+{% if area == 'runtime_vision' and object_awareness_model %}
+<section class="status object-awareness-model-card" aria-labelledby="object-awareness-model-title">
+<h3 id="object-awareness-model-title">Object Awareness model</h3>
+<dl><dt>Model</dt><dd>{{ object_awareness_model.model.display_name }} ({{ object_awareness_model.model.version }})</dd>
+<dt>Managed model</dt><dd>{{ 'Verified and installed' if object_awareness_model.managed_available else 'Not installed' }}</dd>
+<dt>Configured model</dt><dd>{% if object_awareness_model.configured_status == 'managed' %}Managed model{% elif object_awareness_model.configured_status == 'custom' %}Custom model file available{% else %}Unavailable{% endif %}</dd>
+<dt>Source</dt><dd><a href="{{ object_awareness_model.model.source_url }}" rel="noopener noreferrer">OpenCV Zoo, pinned artifact</a></dd>
+<dt>License</dt><dd><a href="https://www.apache.org/licenses/LICENSE-2.0" rel="noopener noreferrer">{{ object_awareness_model.model.license }}</a>; attribution is stored beside the model.</dd></dl>
+{% if object_awareness_model.configured_status == 'custom' %}<p class="notice">Your configured custom model is preserved. Downloading the managed model will not change that selection.</p>{% endif %}
+{% if not object_awareness_model.managed_available %}<form method="post" action="{{ url_for('download_object_awareness_model') }}"><input type="hidden" name="csrf_token" value="{{ csrf_token() }}"><button type="submit" onclick="this.disabled=true;this.textContent='Downloading and verifying…'">Download verified model</button><small>Downloads only after this explicit action; verifies SHA-256 and OpenCV DNN compatibility. The model stays local and downloading it does not enable Object Awareness or camera capture.</small></form>{% else %}<p class="notice" role="status">The managed model passed artifact verification. Enable Object Awareness explicitly when ready. Recognition remains on-demand and uses the existing camera pipeline.</p>{% endif %}
+</section>
+{% endif %}
 {% if area == 'runtime_logging' %}<p class="notice">Logging level applies immediately when saved. Log destination and expression diagnostics require Restart PHOS.</p>{% endif %}
 {% if area == 'sensors' %}
 {% set sensor = runtime_state.get('sensors', {}).get('environmental') if runtime_state and runtime_state.ok else none %}

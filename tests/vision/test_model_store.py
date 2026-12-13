@@ -1,5 +1,6 @@
 import hashlib
 import os
+from dataclasses import replace
 from io import BytesIO
 from threading import Event, Thread
 from types import SimpleNamespace
@@ -59,6 +60,7 @@ def test_install_downloads_and_atomically_installs_verified_model_and_attributio
 def test_checksum_mismatch_preserves_existing_file_and_cleans_temporary_files(monkeypatch, tmp_path):
     store, _, _ = prepare_store(monkeypatch, tmp_path, b"expected")
     monkeypatch.setattr(model_store, "MODEL_SHA256", "0" * 64)
+    store.model = replace(store.model, sha256=model_store.MODEL_SHA256)
     with pytest.raises(ModelDownloadError, match="SHA-256"):
         store.install()
     assert not store.model_path.exists()
