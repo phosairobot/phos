@@ -1,8 +1,10 @@
 import asyncio
+from dataclasses import replace
 from pathlib import Path
 
 from robot.config import RuntimeConfig
 from robot.runtime import build_runtime
+import robot.runtime as runtime_module
 from robot.simulation import SimulationPhysicalProvider, bootstrap_observer, load_scenario, prepare_config
 from robot.ui import MemoryEyeDisplay
 
@@ -17,7 +19,8 @@ def test_scenario_catalogue_is_loadable():
 
 def test_simulation_uses_headless_display_and_canonical_external_context():
     config = RuntimeConfig(simulation_enabled=True, simulation_scenario_file=SCENARIOS / "normal.json",
-                           mcp_enabled=False, startup_ready_sound_enabled=False)
+                           display_backend="memory", mcp_enabled=False,
+                           startup_ready_sound_enabled=False)
     runtime = build_runtime(config=config)
 
     async def exercise():
@@ -171,3 +174,34 @@ def test_prepare_config_and_bootstrap_use_an_observer_and_secret_store(tmp_path)
     token = bootstrap_observer(output)
     assert token and token not in output.read_text()
     assert bootstrap_observer(output, revoke=True) is None
+
+
+def test_prepared_simulation_config_explicitly_selects_headless_display(tmp_path, monkeypatch):
+    output = tmp_path / "headless-simulation.yaml"
+    prepare_config(Path("config/phos.yaml"), output, SCENARIOS / "normal.json")
+    config = RuntimeConfig.from_file(output)
+    assert config.simulation_enabled
+    assert config.display_backend == "memory"
+
+    # This workflow must never consult GUI availability, regardless of whether
+    # a GUI exists on the host. Exercise startup and normal simulation ingress.
+    config = replace(config, mcp_enabled=False)
+
+    def fail_probe(**kwargs):
+        raise AssertionError("explicit memory backend must not probe GUI")
+
+    monkeypatch.setattr(runtime_module, "graphical_environment_available", fail_probe)
+    runtime = build_runtime(config=config)
+
+    async def exercise():
+        await runtime.start()
+        context = runtime._application_service.get_physical_context()
+        await runtime.stop()
+        return context
+
+    context = asyncio.run(exercise())
+    assert isinstance(runtime._eye_render_loop._display, MemoryEyeDisplay)
+    observations = context["external_observations"]
+    assert observations
+    assert all(row["provider"]["type"] == "simulation"
+               and row["provenance"] == ["simulation"] for row in observations)

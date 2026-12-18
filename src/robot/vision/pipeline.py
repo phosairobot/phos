@@ -145,6 +145,7 @@ class VisionPipeline(Behavior):
         self._preview_enabled = preview_enabled
         self._publish_face_position = publish_face_position
         self._preview_snapshot: Optional[VisionPreviewSnapshot] = None
+        self._first_frame_published_logged = False
         # Independent of display preview: this remains one latest in-memory
         # reference owned by the one capture pipeline, never a frame queue.
         self._latest_frame: CapturedFrame | None = None
@@ -189,11 +190,14 @@ class VisionPipeline(Behavior):
     async def start(self) -> None:
         if self._task is not None:
             raise RuntimeError("Vision pipeline is already running.")
+        await self._invalidate_observations("camera_unavailable")
         self._face_selector.reset()
         self._next_detection_at = self._next_expression_at = 0.0
         self._face_present = False
         with self._frame_lock:
             self._latest_frame = None
+        self._first_frame_published_logged = False
+        self._preview_snapshot = None
         if self._smoother is not None:
             self._smoother.reset()
         await self._camera.start()
@@ -204,9 +208,9 @@ class VisionPipeline(Behavior):
         self._task = asyncio.create_task(self._run(), name="vision-pipeline")
 
     async def stop(self) -> None:
-        # A stopped/restarted camera must never serve the prior run's frame.
-        with self._frame_lock:
-            self._latest_frame = None
+        # A stopped/restarted camera must never serve prior frames or
+        # observations to preview, MCP or semantic consumers.
+        await self._invalidate_observations("provider_stopped")
         async with self._frame_condition:
             self._capture_running = False
             self._frame_generation += 1
@@ -230,6 +234,21 @@ class VisionPipeline(Behavior):
         finally:
             await self._camera.stop()
 
+    async def _invalidate_observations(self, reason: str) -> None:
+        with self._frame_lock:
+            self._latest_frame = None
+        self._preview_snapshot = None
+        now = self._clock()
+        if self._face_present and self._publish_face_position and self._events is not None:
+            await self._events.publish(Event(VISION_FACE_LOST))
+        if self._events is not None:
+            await self._events.publish(Event(VISION_FACE_OBSERVATION, {"observation": None, "timestamp": now}))
+        self._face_present = False
+        self._face_selector.reset()
+        if self._smoother is not None:
+            self._smoother.reset()
+        await self._set_observed_expression(None, now, reason)
+
     async def wait(self) -> None:
         """Wait for the background pipeline task; used by the runtime supervisor."""
         if self._task is None:
@@ -250,6 +269,11 @@ class VisionPipeline(Behavior):
         with self._frame_lock:
             self._latest_frame = CapturedFrame(frame, captured_at_monotonic,
                                                captured_at_utc.astimezone(timezone.utc))
+        if not self._first_frame_published_logged:
+            self._first_frame_published_logged = True
+            shape = getattr(frame, "shape", ())
+            logger.info("VisionPipeline published first camera frame: shape=%s preview_enabled=%s",
+                        tuple(shape), self._preview_enabled)
         async with self._frame_condition:
             self._frame_sequence += 1
             self._frame_condition.notify_all()
@@ -472,6 +496,9 @@ class VisionPipeline(Behavior):
         await self._set_observed_expression(None, now, "expired")
 
     def configure_preview(self, enabled: bool) -> None:
+        enabled = bool(enabled)
+        if self._preview_enabled != enabled:
+            logger.info("VisionPipeline camera preview state changed: enabled=%s", enabled)
         self._preview_enabled = enabled
         if not enabled:
             self._preview_snapshot = None

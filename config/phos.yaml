@@ -39,6 +39,7 @@ display:
   width: 800
   height: 600
   fps: 30
+  backend: auto
   fullscreen: true
   transition_seconds: 0.18
   iris_color: "#28CEEB"
@@ -230,6 +231,7 @@ behavior:
     recovery_seconds: 60.0
 vision:
   face_tracking_enabled: false
+  camera_provider: auto
   camera_resolution:
   - 640
   - 480

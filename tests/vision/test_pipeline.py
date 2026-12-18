@@ -133,6 +133,34 @@ def test_latest_frame_returns_independent_bgr_copy_with_snapshot_freshness():
     assert stale.frame[0, 2].tolist() == [0, 255, 0]
 
 
+def test_stopping_vision_invalidates_frames_and_observations():
+    async def exercise():
+        bus = EventBus()
+        received = []
+        bus.subscribe(VISION_FACE_LOST, lambda _event: received.append("face_lost"))
+        pipeline = VisionPipeline(
+            FakeCamera(), FakeFaceDetector([FaceRegion(10, 10, 100, 100)]),
+            FakeExpressionProvider([ExpressionObservation("happy", .9)]),
+            ExpressionSmoother(minimum_observations=1), events=bus, preview_enabled=True,
+        )
+        await pipeline.process_once(timestamp=1.0)
+        assert pipeline._latest_frame is not None
+        pipeline._face_present = True
+        await pipeline._set_observed_expression(RawObservation("happy", .9), 1.0, None)
+        assert pipeline.observed_expression.available
+        assert pipeline.preview_snapshot is not None
+
+        await pipeline.stop()
+        with pytest.raises(RuntimeError, match="no_frame"):
+            pipeline.latest_frame()
+        assert pipeline.preview_snapshot is None
+        assert not pipeline.observed_expression.available
+        assert pipeline.observed_expression.unavailable_reason == "provider_stopped"
+        assert received == ["face_lost"]
+
+    asyncio.run(exercise())
+
+
 def test_camera_snapshot_encodes_cached_bgr_pixels_without_channel_swap(monkeypatch):
     encoded_images = []
 

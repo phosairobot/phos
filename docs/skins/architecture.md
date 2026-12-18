@@ -86,9 +86,11 @@ The Tk adapter composes the existing layers in this order:
 7. Transient semantic notice.
 8. Protected local Admin/recovery overlay.
 
-Backgrounds are prepared and cached for a path/display-size combination. The
-image is proportionally scaled to fill the display and centre-cropped; it is not
-stretched. Decode failure falls back to the renderer's background and is logged.
+Backgrounds are decoded with Pillow, prepared, and cached for a path/display-size
+combination. The image is proportionally scaled to fill the display and
+centre-cropped; it is not stretched. Decode failure falls back to the renderer's
+background and is logged. OpenCV remains optional for vision and is not required
+to render skin backgrounds.
 Skin packages cannot replace the protected overlays or assign arbitrary drawing
 code to these layers.
 

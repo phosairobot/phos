@@ -251,6 +251,13 @@ cached network information refreshes (at most every 30 seconds).
    and its confirmation. Prefer a long, unique passphrase.
 4. Log in again using the new password. Configuration is now available.
 
+New workstation configurations enable Web Admin and REST on loopback. While
+`PasswordStore` still marks the bootstrap password as requiring change, PHOS
+refuses to start their shared listener on a non-loopback address. After the
+mandatory password change, an operator may explicitly configure a trusted-LAN
+address and restart PHOS. Existing configuration and credential files are not
+rewritten by this protection.
+
 Use **Change password** later; current password and confirmation are required.
 Every successful change ends all sessions, including your own. **Log out** also
 invalidates that session on the server. Sessions expire after 30 minutes from
@@ -635,6 +642,14 @@ FPS, then select whether to show the current face box and expression diagnostics
 Save to apply these fields immediately. The preview
 uses the existing camera owner and latest in-memory frame, stays on the local
 display, and is neither recorded nor exposed over this administration interface.
+Provider selection is automatic by default: PHOS uses Picamera2 on supported
+Raspberry Pi hardware and the optional OpenCV webcam adapter on workstations.
+The provider and resolution can be selected in Runtime → Vision; provider,
+resolution and tracking changes require a restart. Workstations need the
+`webcam` package extra, while Raspberry Pi installations continue using the
+OS `python3-opencv` package and Picamera2. If activation fails, PHOS keeps
+running, does not save the failed preview change, and reports the camera support
+or availability checks to review.
 
 Iris color is reloadable; camera preview settings apply directly from Runtime saves. Display geometry, cadence,
 fullscreen and behavioral timing still require restart. Other implemented settings requiring restart are

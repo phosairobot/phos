@@ -15,6 +15,7 @@ from robot.services.application import PhosApplicationService
 from robot.ui.state_effects import StateEffectResolver
 from robot.ui import FaceExpression, MemoryEyeDisplay, VisualAccent
 from robot.vision import ExpressionObservation, ExpressionSmoother, FaceRegion, VisionPipeline
+from robot.vision.camera import CameraProviderUnavailable, Picamera2CameraProvider
 
 
 class FakeFrame:
@@ -71,11 +72,14 @@ def test_object_awareness_live_toggle_reuses_existing_vision_and_closes_previous
         await runtime._apply_object_awareness(enabled)
         coordinator = runtime._object_awareness
         assert coordinator is not None and runtime._vision_pipeline is coordinator._pipeline
+        assert runtime.object_awareness_status()["model"] == "configured"
         await runtime._apply_object_awareness(config)
         assert runtime._object_awareness is None
         return coordinator
     coordinator = asyncio.run(exercise())
-    assert Detector.created[0].loaded and Detector.created[0].closed
+    # Live enablement publishes the coordinator without loading OpenCV DNN;
+    # model initialization is deferred to the first authorized observation.
+    assert Detector.created == []
     assert coordinator.status()["closed"]
 
 
@@ -672,3 +676,138 @@ def test_partial_vision_startup_releases_camera_and_core(cancel):
         assert camera.stopped and not runtime.core.is_running
         assert not runtime._unsubscribers
     asyncio.run(exercise())
+
+
+def test_unavailable_optional_vision_startup_keeps_runtime_available_and_can_retry():
+    class RecoveringCamera(FakeCamera):
+        attempts = 0
+        async def start(self):
+            self.attempts += 1
+            if self.attempts == 1:
+                raise CameraProviderUnavailable("camera permission is unavailable")
+            self.started = True
+
+    async def exercise():
+        camera = RecoveringCamera()
+        document = RuntimeConfig.from_file().to_dict()
+        document["logging"]["file"] = None
+        document["vision"]["camera_preview"]["enabled"] = True
+        config = RuntimeConfig.from_dict(document, base_dir=Path.cwd())
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay(),
+                                vision_factory=lambda events: make_vision(events, camera))
+        callbacks = []
+        runtime.register_started_callback(lambda: callbacks.append("ready"))
+
+        await runtime.start()
+        assert runtime.core.is_running
+        assert runtime._eye_render_loop._task is not None
+        assert callbacks == ["ready"]
+        assert not runtime._vision_started
+        assert runtime._config.camera_preview_enabled
+        status = runtime._startup.document()
+        assert status["overall_state"] == "degraded"
+        assert status["components"]["vision"]["state"] == "degraded"
+        assert "camera permission" in status["components"]["vision"]["reason"]
+        assert camera.stopped
+
+        # A retry through the same runtime lifecycle succeeds once access is
+        # available. Persisted user intent was not erased by the failed start.
+        await runtime._reconcile_vision_preview()
+        assert runtime._vision_started and camera.started
+        assert runtime._startup.document()["components"]["vision"]["state"] == "ready"
+        await runtime.stop()
+
+
+    asyncio.run(exercise())
+
+
+def test_picamera_provider_rejects_non_linux_before_import_or_device_access(monkeypatch):
+    import robot.vision.camera as camera_module
+    import robot.vision.camera_factory as camera_factory
+
+    monkeypatch.setattr(camera_module, "sys", SimpleNamespace(platform="darwin"))
+    monkeypatch.setattr(camera_factory.sys, "platform", "darwin")
+    monkeypatch.setattr(camera_factory, "_DEVICE_TREE_MODEL_PATHS", ())
+    provider = Picamera2CameraProvider()
+
+    with pytest.raises(CameraProviderUnavailable, match="unavailable on this platform"):
+        asyncio.run(provider.start())
+
+    assert provider._camera is None
+
+    candidate = replace(RuntimeConfig.from_file(), camera_provider="picamera2",
+                        camera_preview_enabled=True, log_file=None)
+    runtime = build_runtime(config=candidate, eye_display=MemoryEyeDisplay())
+    with pytest.raises(CameraProviderUnavailable, match="available only on supported Raspberry Pi"):
+        runtime.apply_camera_preview(candidate)
+    assert runtime._loop is None
+
+
+def test_runtime_camera_activation_failure_leaves_next_preview_update_usable(tmp_path, monkeypatch):
+    from robot.config import load_document
+    from robot.lifecycle import LifecycleService
+    import robot.runtime as runtime_module
+
+    monkeypatch.setattr(runtime_module, "require_camera_provider_dependencies",
+                        lambda _provider: (_ for _ in ()).throw(
+                            CameraProviderUnavailable("controlled camera unavailable")))
+
+    async def exercise():
+        document = load_document()
+        document["startup"]["ready_sound"]["enabled"] = False
+        path = tmp_path / "phos.yaml"
+        config = RuntimeConfig.from_dict(document, base_dir=tmp_path)
+        config.save(path)
+        runtime = build_runtime(config=config, eye_display=MemoryEyeDisplay())
+        await runtime.start()
+        lifecycle = LifecycleService(path, config, log_level_setter=lambda _level: None)
+        lifecycle.register_camera_preview_applier(runtime.apply_camera_preview)
+
+        failed_document = config.to_dict()
+        failed_document["vision"]["camera_preview"]["enabled"] = True
+        failed = await asyncio.wait_for(asyncio.to_thread(
+            lifecycle.apply_runtime_settings,
+            RuntimeConfig.from_dict(failed_document, base_dir=tmp_path)), timeout=2)
+        assert not failed["ok"]
+        assert "Camera Preview could not be activated" in failed["error"]
+        assert runtime.core.is_running
+
+        recovered_document = RuntimeConfig.from_file(path).to_dict()
+        recovered_document["vision"]["camera_preview"]["position"] = "top_left"
+        recovered = await asyncio.wait_for(asyncio.to_thread(
+            lifecycle.apply_runtime_settings,
+            RuntimeConfig.from_dict(recovered_document, base_dir=tmp_path)), timeout=2)
+        assert recovered["ok"]
+        await runtime.stop()
+
+    asyncio.run(exercise())
+
+
+def test_camera_preview_lifecycle_bridge_cancels_after_bounded_wait(monkeypatch):
+    import concurrent.futures
+    import robot.runtime as runtime_module
+
+    class TimedOutFuture:
+        cancelled = False
+
+        def result(self, *, timeout):
+            assert timeout == .01
+            raise concurrent.futures.TimeoutError
+
+        def cancel(self):
+            self.cancelled = True
+
+    future = TimedOutFuture()
+    runtime = build_runtime(config=replace(RuntimeConfig.from_file(), camera_preview_enabled=True, log_file=None),
+                            eye_display=MemoryEyeDisplay())
+    runtime._loop = object()
+    runtime._started = True
+    monkeypatch.setattr(runtime_module, "CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS", .01)
+    def submit(coroutine, _loop):
+        coroutine.close()
+        return future
+    monkeypatch.setattr(runtime_module.asyncio, "run_coroutine_threadsafe", submit)
+    monkeypatch.setattr(runtime_module, "require_camera_provider_dependencies", lambda _provider: "opencv")
+    with pytest.raises(RuntimeError, match="Camera Preview activation timed out"):
+        runtime.apply_camera_preview(runtime._config)
+    assert future.cancelled

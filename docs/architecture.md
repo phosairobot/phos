@@ -7,12 +7,9 @@ classes:
 
 # PHOS Architecture
 
-For the documentation-only audit and proposed source-aware evolution, see
-[Physical intelligence vision and architecture audit](architecture/physical-intelligence-vision.md).
-Its spatial and fusion designs remain proposals. The optional
-[MQTT observation provider](mqtt.md) and explicitly configured,
+The optional [MQTT observation provider](mqtt.md) and explicitly configured,
 [ESPHome Native API integration](esphome-native-api.md) are implemented with
-source isolation.
+source isolation. Spatial and source-fusion capabilities remain future work.
 
 The [physical provider interface](architecture/physical-provider-interface.md)
 records the implemented native-provider foundation: provider lifecycle uses the
@@ -849,10 +846,14 @@ and the display/render loop. It constructs but does not start those runtime comp
 `PhosRuntime.start()` starts Core (which starts registered behaviors, including the
 render loop and runtime-owned behaviors), then sensor services and optional controller
 outputs, followed by Vision when configured and available. It records optional component
-readiness as ready or unavailable. Some provider factories (for example STT/TTS) catch
-initialization failures and expose an unavailable status; failures escaping required
-runtime startup are recorded as failure, move Core to `ERROR` where possible, trigger
-cleanup and propagate.
+readiness as ready or unavailable. Camera initialization errors are isolated as an
+optional Vision degradation: Core, display, Web, REST and MCP continue running, the
+requested camera configuration remains intact, and readiness exposes the provider
+failure reason for Web Admin and authorized status readers. Vision can be retried
+through the existing lifecycle operation after the underlying condition is fixed.
+Other provider factories (for example STT/TTS) catch initialization failures and
+expose an unavailable status; failures escaping required runtime startup are recorded
+as failure, move Core to `ERROR` where possible, trigger cleanup and propagate.
 
 ```mermaid
 sequenceDiagram

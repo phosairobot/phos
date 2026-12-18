@@ -413,6 +413,7 @@ class LifecycleService:
         """
         if not isinstance(candidate, RuntimeConfig):
             return {"ok": False, "error": "Runtime settings are invalid."}
+        operation_started = time.monotonic()
         with self._lock:
             saved = candidate.to_dict()
             previous = RuntimeConfig.from_dict(self.active, base_dir=self.path.parent)
@@ -428,27 +429,39 @@ class LifecycleService:
             if object_enabled_changed and self._apply_object_awareness is None:
                 return {"ok": False, "error": "Object Recognition runtime service is not ready. No settings were saved."}
             applied = []
+            preview_applied = False
             try:
                 if object_enabled_changed:
+                    logger.info("Object Awareness lifecycle operation started enabled=%s",
+                                saved["object_awareness"]["enabled"])
                     self._apply_object_awareness(candidate)
+                    logger.info("Object Awareness runtime apply returned duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
                     if saved["object_awareness"]["enabled"]:
-                        # Enablement constructs the coordinator from this
-                        # complete section, so those values are live together.
+                        # The coordinator captures the complete section,
+                        # including inference settings, for its on-demand use.
                         applied.extend(object_paths)
                     else:
                         applied.append("object_awareness.enabled")
                 if preview_paths:
                     self._apply_camera_preview(candidate)
+                    preview_applied = True
                     applied.extend(preview_paths)
                 if level_changed:
                     self._set_log_level(candidate.log_level)
                     applied.append("logging.level")
                 self.config_repository.save(candidate)
+                if object_enabled_changed:
+                    logger.info("Object Awareness configuration persisted duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
             except Exception:
-                # Do not leave a browser save reporting an active value that
-                # failed to persist.  Preview application already has its own
-                # runtime-side rollback; this compensates after a disk failure.
-                if preview_paths:
+                if object_enabled_changed:
+                    logger.warning("Object Awareness lifecycle operation failed; rolling back duration_seconds=%.3f",
+                                   time.monotonic() - operation_started)
+                # The runtime applier owns rollback when activation itself
+                # fails. If activation succeeded but persistence failed later,
+                # restore the previous effective settings here.
+                if preview_paths and preview_applied:
                     try:
                         self._apply_camera_preview(previous)
                     except Exception:
@@ -460,6 +473,13 @@ class LifecycleService:
                         self._apply_object_awareness(previous)
                     except Exception:
                         logger.exception("Object Recognition rollback failed")
+                if preview_paths:
+                    return {"ok": False, "error": (
+                        "Camera Preview could not be activated. PHOS remains running and the requested settings "
+                        "were not saved. Check that the platform and camera are supported, Picamera2 is installed "
+                        "on a supported Raspberry Pi, and camera permissions and device availability are correct; "
+                        "otherwise disable Camera Preview."
+                    )}
                 return {"ok": False, "error": "Runtime settings could not be applied and saved. No new active configuration was recorded."}
             if object_enabled_changed:
                 if saved["object_awareness"]["enabled"]:

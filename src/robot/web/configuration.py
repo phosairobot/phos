@@ -59,13 +59,20 @@ class ConfigurationService:
                             value = json.loads(value)
                         elif item["kind"] == "structured":
                             value = json.loads(value)
+                        elif item["kind"] == "camera_resolution":
+                            value = "auto" if value.strip().lower() == "auto" else json.loads(value)
                         elif item["kind"] == "array":
                             value = ([part.strip() for part in value.split(",") if part.strip()]
                                      if route == "expression.local.labels" else json.loads("[" + value + "]"))
                         elif item["nullable"] and not value.strip():
                             value = None
                     except (ValueError, TypeError):
-                        message = "enter a structured JSON collection." if item["kind"] == "structured" else "enter a valid number or comma-separated list."
+                        if item["kind"] == "structured":
+                            message = "enter a structured JSON collection."
+                        elif item["kind"] == "camera_resolution":
+                            message = "enter auto or a JSON resolution pair such as [640, 480]."
+                        else:
+                            message = "enter a valid number or comma-separated list."
                         raise ConfigurationError(f"{route}: {message}") from None
                     keys, target = route.split("."), edited
                     for key in keys[:-1]:
@@ -135,6 +142,7 @@ CHOICES = {"sensors.imu.motion.lateral_axis": ("x", "-x", "y", "-y", "z", "-z"),
            "led_ring.base_color": LED_RING_COLOR_CHOICES,
            "led_ring.imu_animation_color": LED_RING_COLOR_CHOICES,
            "vision.camera_preview.position": ("bottom_right", "bottom_left", "top_right", "top_left"),
+           "vision.camera_provider": ("auto", "opencv", "picamera2"),
            "mcp.authentication.mode": ("bearer", "none", "mixed"),
            "mcp.authentication.anonymous_permission_profile": ("standard", "observer")}
 HELP = {
@@ -146,7 +154,7 @@ HELP = {
     "web": "Disabled by default. Use the Pi's LAN IP or 0.0.0.0 for trusted LAN access. Restart after changing these settings.",
     "led_ring": "WS2812B semantic feedback. Left/right begin at their physical quarter-ring positions and fill in mirrored directions; back grows in two fronts from bottom_led_index, while forward grows in two fronts from forward_led_index (the physical top). Clockwise means increasing indices rotate clockwise. Fill speed, strengths and mapping apply after Save → Reload configuration. Pin and LED count require Restart PHOS. The ring remains optional and cannot affect PHOS eyes.",
     "behavior": "Timing pairs are minimum, maximum in seconds. IMU reaction strength controls persistent moving/tilt emphasis; tilt gaze uses normalized safe pupil range. Tilt eye asymmetry splits horizontal tilt eye openness equally and mirrors left/right. Shake and impact have separate strengths (impact must be stronger), each with hold then smooth decay. These IMU behavior settings apply after Save → Reload configuration; they do not reopen I2C.",
-    "vision": "Tracking uses the local camera. Resolution is width, height in pixels. Preview is local to the PHOS display and disabled by default. Preview controls apply when Runtime settings are saved; camera and tracking changes require Restart PHOS.",
+    "vision": "Tracking uses the local camera. Camera provider defaults to automatic (Picamera2 on Raspberry Pi, OpenCV on workstations); OpenCV webcam capture needs the optional webcam package extra. Camera resolution is independent of display resolution: use auto (recommended) or a manual JSON pair such as [640, 480]. Preview is local to the PHOS display and disabled by default. Camera and tracking changes require Restart PHOS.",
     "object_awareness": "NanoDet object recognition runs locally and only when an authorized observation is requested; it does not create another camera pipeline. The model path is relative to the configuration file unless absolute. All Object Recognition changes require Restart PHOS.",
     "vision.camera_preview": "Preview frames stay in memory and appear only on the PHOS display. Scale is a fraction of display width; maximum FPS is capped at 10. All preview controls apply immediately when Runtime settings are saved and do not recreate PHOS or the Vision pipeline.",
     "vision.detector": "Leave cascade path blank for platform discovery. Minimum size is width, height in pixels.",
@@ -168,6 +176,7 @@ FIELD_LABELS = {
 FIELD_HELP = {
     "hardware_controller.serial.dtr": "Controls the serial DTR signal. On some ESP32 boards, this signal affects reset or boot behavior.",
     "hardware_controller.serial.rts": "Controls the serial RTS signal. On some ESP32 boards, this signal affects reset or boot behavior.",
+    "vision.camera_resolution": "Auto is recommended and requests a real-time-friendly camera size. Or enter a manual JSON pair such as [640, 480]. This is independent of display resolution.",
 }
 
 
@@ -181,10 +190,10 @@ def editor_sections(document, prefix=""):
                 nested[key] = value
                 continue
             field_name = f"{route}.{key}"
-            kind = ("structured" if field_name in {"mqtt.brokers", "physical_context.locations", "physical_context.source_locations"} else "checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
+            kind = ("camera_resolution" if field_name == "vision.camera_resolution" else "structured" if field_name in {"mqtt.brokers", "physical_context.locations", "physical_context.source_locations"} else "checkbox" if isinstance(value, bool) else "number" if isinstance(value, (float, int))
                     else "array" if isinstance(value, list) else "text")
             direct.append({"name": field_name, "label": FIELD_LABELS.get(field_name, key.replace("_", " ").capitalize()),
-                           "kind": kind, "value": (json.dumps(value, ensure_ascii=False) if kind == "structured" else (", ".join(map(str, value)) if field_name == "expression.local.labels" else json.dumps(value, ensure_ascii=False)[1:-1]) if isinstance(value, list) else value),
+                           "kind": kind, "value": (json.dumps(value, ensure_ascii=False) if kind in {"structured", "camera_resolution"} and isinstance(value, (list, dict)) else (", ".join(map(str, value)) if field_name == "expression.local.labels" else json.dumps(value, ensure_ascii=False)[1:-1]) if isinstance(value, list) else value),
                            "nullable": value is None or field_name in {"expression.local.model_path", "object_awareness.model_path", "vision.detector.cascade_path", "logging.file", "expression.aws.region", "tts.local.model_path", "tts.elevenlabs.voice_id", "tts.cartesia.voice_id"},
                            "choices": CHOICES.get(field_name), "help": FIELD_HELP.get(field_name)})
         sections.append({"name": route, "title": route.replace(".", " / ").replace("_", " ").title(),

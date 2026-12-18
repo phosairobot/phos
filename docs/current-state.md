@@ -631,7 +631,7 @@ At this historical 1.0.0 source snapshot, release status was **not ready to tag*
 until the remaining [release record verification](release-1.0.0.md#verification-and-limits)
 gates were verified. A 1.0.0 tag now exists; this note and its checklist record
 the then-open gates, not current release status. Earlier test counts are
-superseded by this audit; git history retains those historical records.
+superseded by later verification; git history retains those historical records.
 
 Implemented fixes: preview defaults off; reload waits for camera lifecycle
 acceptance and preserves configuration-relative paths; failed/cancelled startup

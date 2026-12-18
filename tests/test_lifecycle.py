@@ -1,6 +1,7 @@
 """Lifecycle policy and process channel tests without hardware or OS commands."""
 import asyncio
 from copy import deepcopy
+from datetime import datetime, timezone
 import json
 import logging
 import multiprocessing
@@ -9,6 +10,8 @@ from pathlib import Path
 import subprocess
 import sys
 from threading import Event, Thread
+import time
+from types import SimpleNamespace
 
 import pytest
 import yaml
@@ -85,6 +88,100 @@ def test_object_recognition_activation_failure_preserves_saved_and_active_config
     assert result["ok"] is False and calls == [True, False]
     assert path.read_bytes() == before
     assert service.active["object_awareness"]["enabled"] is False
+
+
+def test_object_awareness_lifecycle_ipc_defers_model_initialization_until_observation(runtime, monkeypatch):
+    """Exercise the Web-facing lifecycle IPC and runtime loop bridge end to end."""
+    from robot.runtime import PhosRuntime
+    import robot.runtime as runtime_module
+
+    path, lifecycle, _, _ = runtime
+    model = path.parent / "nanodet.onnx"
+    model.write_bytes(b"controlled model fixture")
+    pipeline = SimpleNamespace(latest_frame=lambda: SimpleNamespace(
+        frame=object(), captured_at_utc=datetime.now(timezone.utc), age_ms=5, freshness="fresh"))
+    detector_state = {"loaded": False, "closed": False}
+
+    class Detector:
+        def __init__(self, *_args, **_kwargs): pass
+        def load(self):
+            time.sleep(.15)
+            detector_state["loaded"] = True
+            return self
+        def detect(self, _frame): return []
+        def close(self): detector_state["closed"] = True
+
+    monkeypatch.setattr(runtime_module, "NanoDetDetector", Detector)
+    config = lifecycle.config_repository.load()
+    runtime_service = object.__new__(PhosRuntime)
+    runtime_service._config = config
+    runtime_service._vision_pipeline = pipeline
+    runtime_service._object_awareness = None
+    runtime_service._object_awareness_lock = asyncio.Lock()
+    runtime_service._object_awareness_tasks = set()
+    runtime_service._stopping = False
+    runtime_service._started = True
+
+    loop = asyncio.new_event_loop()
+    loop_ready = Event()
+    def run_loop():
+        asyncio.set_event_loop(loop)
+        loop_ready.set()
+        loop.run_forever()
+    loop_thread = Thread(target=run_loop)
+    loop_thread.start()
+    assert loop_ready.wait(1)
+    runtime_service._loop = loop
+
+    class Application:
+        def configure_runtime(self, payload):
+            candidate = RuntimeConfig.from_dict(payload, base_dir=path.parent)
+            result = lifecycle.apply_runtime_settings(candidate)
+            if not result["ok"]:
+                raise RuntimeError(result["error"])
+            return result
+
+    lifecycle.register_object_awareness_applier(runtime_service.apply_object_awareness)
+    lifecycle.register_application_service(Application())
+    lifecycle.mark_application_ready()
+    parent, child = multiprocessing.Pipe()
+    stop = Event()
+    lifecycle_thread = Thread(target=serve_lifecycle, args=(parent, lifecycle, stop))
+    lifecycle_thread.start()
+    client = LifecycleClient(child, timeout_seconds=2)
+    try:
+        document = config.to_dict()
+        document["object_awareness"].update(enabled=True, model_path="nanodet.onnx")
+        started = time.monotonic()
+        response = client.execute("application.configure_runtime", document)
+        activation_duration = time.monotonic() - started
+        assert response["ok"] and response["result"]["ok"]
+        assert activation_duration < .5
+        assert not detector_state["loaded"]
+        assert lifecycle.active["object_awareness"]["enabled"] is True
+        assert RuntimeConfig.from_file(path).object_awareness_enabled is True
+
+        coordinator = runtime_service._object_awareness
+        assert coordinator is not None
+        observation = asyncio.run_coroutine_threadsafe(coordinator.observe(), loop).result(timeout=2)
+        assert observation.objects == ()
+        assert detector_state["loaded"]
+        assert runtime_service.object_awareness_status()["model"] == "initialized"
+
+        document["object_awareness"]["enabled"] = False
+        disabled = client.execute("application.configure_runtime", document)
+        assert disabled["ok"] and disabled["result"]["ok"]
+        assert detector_state["closed"]
+    finally:
+        stop.set()
+        child.close()
+        lifecycle_thread.join(timeout=2)
+        asyncio.run_coroutine_threadsafe(asyncio.sleep(0), loop).result(timeout=1)
+        loop.call_soon_threadsafe(loop.stop)
+        loop_thread.join(timeout=2)
+        loop.close()
+        assert not lifecycle_thread.is_alive()
+        assert not loop_thread.is_alive()
 
 
 def test_presentation_owner_operations_use_the_lifecycle_agent_service(runtime):
@@ -393,6 +490,36 @@ def test_failed_runtime_preview_update_neither_persists_nor_changes_active_confi
     assert not result["ok"]
     assert RuntimeConfig.from_file(path).camera_preview_position == "bottom_right"
     assert service.active["vision"]["camera_preview"]["position"] == "bottom_right"
+
+
+def test_failed_camera_activation_preserves_config_and_lifecycle_remains_usable(runtime):
+    path, service, _, _ = runtime
+    attempts = []
+
+    def apply_preview(config):
+        attempts.append(config.camera_preview_enabled)
+        if config.camera_preview_enabled:
+            raise RuntimeError("unsupported camera provider")
+
+    service.register_camera_preview_applier(apply_preview)
+    document = load_document(path)
+    document["vision"]["camera_preview"]["enabled"] = True
+    document["logging"]["level"] = "DEBUG"
+    failed = service.apply_runtime_settings(RuntimeConfig.from_dict(document, base_dir=path.parent))
+
+    assert not failed["ok"]
+    assert "Camera Preview could not be activated" in failed["error"]
+    persisted = RuntimeConfig.from_file(path)
+    assert not persisted.camera_preview_enabled
+    assert persisted.log_level == "INFO"
+    assert not service.active["vision"]["camera_preview"]["enabled"]
+    assert attempts == [True]
+
+    document["vision"]["camera_preview"].update(enabled=False, position="top_left")
+    recovered = service.apply_runtime_settings(RuntimeConfig.from_dict(document, base_dir=path.parent))
+
+    assert recovered["ok"]
+    assert RuntimeConfig.from_file(path).camera_preview_position == "top_left"
 
 
 def test_runtime_settings_rollback_live_preview_when_persistence_fails(runtime, monkeypatch):

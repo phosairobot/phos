@@ -1,5 +1,6 @@
 import asyncio
 from datetime import datetime, timezone
+import logging
 from types import SimpleNamespace
 import pytest
 from robot.vision.object_awareness import (ObjectAwarenessCoordinator, ObjectAwarenessBusy,
@@ -38,6 +39,52 @@ def test_timeout_keeps_slot_until_native_finishes():
         await asyncio.sleep(.01); assert (await c.observe()).objects
         await c.close()
     asyncio.run(run())
+
+
+def test_close_does_not_block_event_loop_on_timed_out_native_operation():
+    async def run():
+        import threading
+        gate = threading.Event()
+        detector = Detector(gate)
+        c = ObjectAwarenessCoordinator(Pipe(), lambda: detector, timeout_seconds=.01)
+        with pytest.raises(ObjectAwarenessTimeout):
+            await c.observe()
+        started = asyncio.get_running_loop().time()
+        await c.close()
+        assert asyncio.get_running_loop().time() - started < .1
+        assert c.status()["closed"]
+        gate.set()
+        for _ in range(100):
+            if detector.closed:
+                break
+            await asyncio.sleep(.01)
+        assert detector.closed
+    asyncio.run(run())
+
+
+def test_late_native_failure_after_timeout_is_retrieved_and_cleaned(caplog):
+    async def run():
+        import threading
+        gate = threading.Event()
+        detector = Detector(gate)
+        def fail_after_gate(_frame):
+            gate.wait()
+            raise RuntimeError("native inference failed")
+        detector.detect = fail_after_gate
+        c = ObjectAwarenessCoordinator(Pipe(), lambda: detector, timeout_seconds=.01)
+        with pytest.raises(ObjectAwarenessTimeout):
+            await c.observe()
+        await c.close()
+        gate.set()
+        for _ in range(100):
+            if detector.closed:
+                break
+            await asyncio.sleep(.01)
+        assert detector.closed
+    with caplog.at_level(logging.WARNING, logger="robot.vision.object_awareness"):
+        asyncio.run(run())
+    assert "native inference failed after request completion" in caplog.text
+    assert "Future exception was never retrieved" not in caplog.text
 
 def test_status_is_non_invasive_and_sanitizes_failure_details():
     async def run():

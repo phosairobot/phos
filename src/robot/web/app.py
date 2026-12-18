@@ -25,6 +25,9 @@ from robot.web.auth import PasswordStore
 from robot.web.configuration import ConfigurationService
 from robot.web.domains import DOMAINS, GROUPS, domain_sections, error_domain
 from robot.web.secrets import WebSecretsService
+from robot.vision.model_store import (LEGACY_DEFAULT_PATH, MODEL_RELATIVE_PATH,
+                                      OBJECT_MODEL_RELATIVE_PATH, ExpressionModelStore,
+                                      ObjectAwarenessModelStore, ModelDownloadError)
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                lifecycle=None, application_service=None, secrets_service=None):
     app = Flask(__name__)
     config = ConfigurationService(config_path)
+    expression_model_store = ExpressionModelStore(config.path.parent)
+    object_awareness_model_store = ObjectAwarenessModelStore(config.path.parent)
     max_upload_bytes = config.read()["display"]["backgrounds"]["max_upload_bytes"]
     # Multipart framing is bounded separately while the canonical image limit
     # remains the service's source of truth.
@@ -107,7 +112,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
     web_secrets = WebSecretsService(secret_store)
     auth = AuthenticationState(clock)
     app.extensions.update(phos_auth=auth, phos_passwords=passwords, phos_config=config, phos_secrets=web_secrets,
-                          )
+                          phos_expression_model_store=expression_model_store,
+                          phos_object_awareness_model_store=object_awareness_model_store)
     if lifecycle is None:
         initial_registry = RuntimeConfig.from_dict(config.read(), base_dir=config.path.parent,
                                                    check_paths=False).agent_registry
@@ -202,6 +208,65 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     return jsonify({"error": {"code": "forbidden", "message": "Complete the required password change first.",
                                                "details": {}}}), 403
                 return redirect(url_for("password"))
+
+    @app.post("/configuration/runtime/expression/model")
+    def download_expression_model():
+        """Download the one trusted model on a Web worker, outside PHOS's runtime loop."""
+        if set(request.form) - {"csrf_token"}:
+            abort(400)
+        if passwords.must_change:
+            abort(403)
+        try:
+            expression_model_store.install()
+            # Preserve custom paths. Only an unset path or the former
+            # repository-relative workstation default is migrated.
+            with config.lock:
+                document = config.repository.document()
+                configured_path = document["expression"]["local"].get("model_path")
+                if configured_path in (None, LEGACY_DEFAULT_PATH,
+                                       MODEL_RELATIVE_PATH.as_posix()):
+                    document["expression"]["local"]["model_path"] = MODEL_RELATIVE_PATH.as_posix()
+                    candidate = RuntimeConfig.from_dict(document, base_dir=config.path.parent)
+                    config.repository.save(candidate)
+                    flash("Verified MobileFaceNet model downloaded and configured. Camera and expression recognition remain unchanged until explicitly enabled and PHOS is restarted.")
+                else:
+                    flash("Verified MobileFaceNet model downloaded. Your existing custom model path was preserved; select the managed model explicitly if desired.")
+            return redirect(url_for("runtime_configuration", section="expression"))
+        except ModelDownloadError as error:
+            flash(str(error), "error")
+            return redirect(url_for("runtime_configuration", section="expression"))
+        except (ConfigurationError, OSError):
+            logger.exception("PHOS WEB: verified expression model could not be configured")
+            flash("The model is verified and stored, but PHOS could not update the configuration. Check local file permissions and retry.", "error")
+            return redirect(url_for("runtime_configuration", section="expression"))
+
+    @app.post("/configuration/runtime/vision/object-model")
+    def download_object_awareness_model():
+        """Install the one trusted NanoDet model outside PHOS's runtime loop."""
+        if set(request.form) - {"csrf_token"}:
+            abort(400)
+        if passwords.must_change:
+            abort(403)
+        try:
+            object_awareness_model_store.install()
+            with config.lock:
+                document = config.repository.document()
+                configured_path = document["object_awareness"].get("model_path")
+                if configured_path in (None, OBJECT_MODEL_RELATIVE_PATH.as_posix()):
+                    document["object_awareness"]["model_path"] = OBJECT_MODEL_RELATIVE_PATH.as_posix()
+                    candidate = RuntimeConfig.from_dict(document, base_dir=config.path.parent)
+                    config.repository.save(candidate)
+                    flash("Verified NanoDet model downloaded and configured. Object Awareness and camera capture remain unchanged until explicitly enabled.")
+                else:
+                    flash("Verified NanoDet model downloaded. Your existing custom model path was preserved; select the managed model explicitly if desired.")
+            return redirect(url_for("runtime_configuration", section="vision"))
+        except ModelDownloadError as error:
+            flash(str(error), "error")
+            return redirect(url_for("runtime_configuration", section="vision"))
+        except (ConfigurationError, OSError):
+            logger.exception("PHOS WEB: verified NanoDet model could not be configured")
+            flash("The model is verified and stored, but PHOS could not update the configuration. Check local file permissions and retry.", "error")
+            return redirect(url_for("runtime_configuration", section="vision"))
 
     @app.after_request
     def security_headers(response):
@@ -1105,7 +1170,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         pending = result.get("pending", [])
                         object_applied = "object_awareness.enabled" in result.get("applied", [])
                         if object_applied:
-                            message = ("Object Recognition enabled and applied live."
+                            message = ("Object Recognition enabled for on-demand use. "
+                                       "NanoDet initializes on the first authorized observation."
                                        if prepared.document["object_awareness"]["enabled"]
                                        else "Object Recognition disabled live.")
                         else:
@@ -1250,6 +1316,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
                                mqtt_candidates=mqtt_candidates,
+                               expression_model=(expression_model_store.state(
+                                   document["expression"]["local"]["model_path"], base_dir=config.path.parent)
+                                   if area == "runtime_expression" else None),
+                               object_awareness_model=(object_awareness_model_store.state(
+                                   document["object_awareness"]["model_path"], base_dir=config.path.parent)
+                                   if area == "runtime_vision" else None),
                                discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,

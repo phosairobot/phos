@@ -2,9 +2,27 @@
 """Validate the checked-in OpenAPI contract without a runtime dependency."""
 from __future__ import annotations
 import json
+from importlib import resources
 from pathlib import Path
 
-SPEC_PATH = Path(__file__).resolve().parents[3] / "docs" / "api" / "openapi.yaml"
+
+def _specification_resource():
+    """Use the packaged resource; fall back only for a repository checkout."""
+    resource = resources.files("robot.web").joinpath("openapi.yaml")
+    if resource.is_file():
+        return resource
+
+    # docs/api/openapi.yaml is the canonical source and remains directly
+    # loadable when running from a source checkout. Builds copy it into the
+    # package; installed wheels and sdists never rely on this repository path.
+    repository = Path(__file__).resolve().parents[3]
+    source = repository / "docs" / "api" / "openapi.yaml"
+    if (repository / "pyproject.toml").is_file() and source.is_file():
+        return source
+    raise FileNotFoundError("PHOS OpenAPI resource robot.web/openapi.yaml is missing")
+
+
+SPEC_PATH = _specification_resource()
 
 def load_spec():
     # JSON is valid YAML 1.2, keeping validation available on the Pi without

@@ -73,8 +73,8 @@ The repository does not assign a “Milestone 06” number to work following
 ESPHome. A later feature-status note below names Semantic PHOS Capabilities as a
 next milestone in its own eye-expression context; this page does not infer that
 it is Milestone 06 or expand its scope. The separate
-[physical-intelligence vision](architecture/physical-intelligence-vision.md)
-remains a proposal and does not change milestone authorization.
+physical-intelligence proposal remains subject to separate approval and does
+not change milestone authorization.
 
 ## Current feature status — Expanded Eye Expressions
 

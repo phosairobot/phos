@@ -57,6 +57,23 @@ def test_preview_converts_bgr_to_rgb_before_passing_binary_ppm_to_tk(monkeypatch
     display._canvas.create_image.assert_called_once_with(778, 580, image=photo, anchor="nw")
 
 
+def test_tk_image_creation_failure_is_distinguished_from_encoding(caplog):
+    display = TkEyeDisplay()
+    display._preview_next_at = float("inf")
+    display._tk = SimpleNamespace(PhotoImage=Mock(side_effect=RuntimeError("invalid PPM")))
+    display._canvas = Mock()
+    display._preview_future = Future()
+    display._preview_future.set_result((2, 1, b"P6 2 1 255\n" + b"\x00" * 6))
+
+    display._draw_preview(
+        CameraPreviewView(SimpleNamespace(shape=(1, 2, 3))),
+        CameraPreviewSettings(enabled=True), 800, 600,
+    )
+
+    assert "Camera preview Tk image creation failed" in caplog.text
+    display._canvas.create_image.assert_not_called()
+
+
 def test_preview_failure_is_logged_once_until_recovery(caplog):
     display = TkEyeDisplay()
     display._preview_next_at = float("inf")
@@ -66,7 +83,7 @@ def test_preview_failure_is_logged_once_until_recovery(caplog):
         display._preview_future = Future()
         display._preview_future.set_exception(ValueError("invalid preview data"))
         display._draw_preview(preview, settings, 800, 600)
-    assert caplog.text.count("Could not render camera preview") == 1
+    assert caplog.text.count("Camera preview encoding failed") == 1
     assert "invalid preview data" in caplog.text
     assert display._preview_photo is None
     assert display._preview_future is None

@@ -83,7 +83,7 @@ The checked-in images are static 800×600 SVG illustrations of neutral/idle
 appearances. They are not screenshots of a running robot, recordings of
 animation, or physical validation evidence. PHOS has a static `render_preview`
 path, but these files were not regenerated or compared with live hardware for
-this documentation review. The static preview also has documented shape and
+this update. The static preview also has documented shape and
 catalog limitations; use the running display to assess transitions and idle
 behavior.
 

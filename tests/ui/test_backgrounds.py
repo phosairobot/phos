@@ -174,3 +174,29 @@ def test_prepared_background_is_cached_and_composed_below_eyes_and_overlays(tmp_
     assert calls.count("background") == 2
     first_background = calls.index("background")
     assert first_background < calls.index("eye-or-overlay") < calls.index("transient")
+
+
+def test_tk_renders_managed_skin_background_without_optional_opencv(tmp_path):
+    from PIL import Image
+
+    source = tmp_path / "skin.png"
+    Image.new("RGB", (4, 2), (25, 80, 120)).save(source)
+    display, calls = _tk_display()
+    photos = []
+
+    def photo_image(*, data, format):
+        photos.append((data, format))
+        return object()
+
+    display._tk.PhotoImage = photo_image
+    display._prepare_background = TkEyeDisplay._prepare_background.__get__(display, TkEyeDisplay)
+    frame = EyeRenderer().render(FaceState(background="#10243A"), timestamp=0)
+    asset = BackgroundAsset("idle", source, True)
+
+    display.draw(frame, background=asset)
+
+    assert calls[:3] == ["clear", "color", "background"]
+    assert photos[0][1] == "PPM"
+    header, pixels = photos[0][0].split(b"\n", 1)
+    assert header == b"P6 800 600 255"
+    assert pixels[:3] == bytes((25, 80, 120))

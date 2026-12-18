@@ -8,8 +8,8 @@ classes:
 # MCP differentiation: physical evidence and expressive interaction
 
 Status: product and architecture strategy; proposed capabilities are not release
-claims. The [architecture audit](../architecture/physical-intelligence-vision.md)
-owns implementation evidence and milestone gates.
+claims. Implementation evidence and milestone gates remain in the accepted
+decisions and roadmap.
 
 > Give your agent physical context and a way to communicate beyond chat. PHOS connects supported sensors to AI agents and turns authorized requests into expressive eyes, speech, and visual signals.
 
@@ -85,7 +85,7 @@ control and other protocol implementations are outside this initiative.
 
 ## Sequence, acceptance and product risks
 
-Follow PI-1 through PI-7 in the audit: native provenance, source-aware history,
+The proposed sequence is PI-1 through PI-7: native provenance, source-aware history,
 one bounded MQTT slice, one ESPHome slice, explicit spatial/fusion projection,
 only then any necessary opt-in MCP extension and measured Pi 3 verification.
 No roadmap row authorizes the next implementation automatically.
@@ -100,7 +100,8 @@ The main risks are unsupported semantic claims, source aliasing, misplaced room
 bindings, privacy expansion through occupancy data, dependency cost on Pi 3,
 and drift between proposal and release messaging. Mitigate them through explicit
 provenance, configuration revisions, rule-specific tests, separately approved
-visibility policy, measured limits and the audit's current/proposed distinction.
+visibility policy, measured limits and a clear separation between current and
+proposed capabilities.
 
 The next implementation should be PI-1: internal provenance for one existing
 native temperature path, with current outputs preserved. It provides a reviewable

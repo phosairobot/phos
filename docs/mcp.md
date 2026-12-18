@@ -459,9 +459,13 @@ box, identity, or tracking data:
 ```
 
 Object awareness is disabled by default. Enabling it requires a locally installed
-NanoDet-m-plus-1.5x_416 FP32 ONNX model path; verify SHA-256
-`4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`.
-The OpenCV Zoo asset is Apache-2.0. Requests may report unavailable for no/stale
+NanoDet-m-plus-1.5x_416 FP32 ONNX model. Workstation users can download and
+configure the pinned model through Web Admin → Runtime → Vision → Object
+Recognition. PHOS verifies SHA-256
+`4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186` and the
+OpenCV DNN loader before storing it in persistent PHOS data; the model and its
+Apache-2.0 attribution are not included in the Python package. Existing custom
+and Raspberry Pi model paths remain supported. Requests may report unavailable for no/stale
 frame or disabled Vision, busy for an active inference, and timeout when the
 bounded on-demand request expires. No frames or detections are persisted.
 

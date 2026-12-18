@@ -47,7 +47,7 @@ GROUPS = {
                 ("led-ring", "WS2812B LED ring", ("led_ring.enabled", "led_ring.led_count", "led_ring.gpio_pin", "led_ring.brightness", "led_ring.base_color", "led_ring.follow_visual_state", "led_ring.update_rate_hz"), None),
                 ("imu-led-reactions", "IMU LED reactions", ("led_ring.imu_reactions_enabled", "led_ring.directional_strength", "led_ring.directional_sector_size", "led_ring.shake_strength", "led_ring.impact_strength", "led_ring.forward_led_index", "led_ring.clockwise"), None),
                 ("behavior", "Eye behavior", ("behavior.",), None)],
-    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
+    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_provider", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
                ("camera-preview", "Camera picture-in-picture preview", ("vision.camera_preview.",), None),
                ("detector", "Face detection", ("vision.detector.",), None),
                ("object-recognition", "Object Recognition", ("object_awareness.",), None)],
@@ -64,7 +64,7 @@ GROUPS = {
 
 # The unified Settings editor keeps the existing canonical groups and schema;
 # it changes navigation only, not configuration meaning or validation.
-GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.fullscreen"), None), *GROUPS["display"][1:3]]
+GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.backend", "display.fullscreen"), None), *GROUPS["display"][1:3]]
 GROUPS["eyes"] = [("eyes", "Eye appearance", ("display.iris_color", "display.base_visual_source", "display.environment_overlays_enabled"), None)]
 GROUPS["runtime_vision"] = [GROUPS["vision"][0], GROUPS["vision"][2], GROUPS["vision"][3]]
 GROUPS["runtime_camera_preview"] = [GROUPS["vision"][1]]

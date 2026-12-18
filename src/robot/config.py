@@ -27,6 +27,9 @@ DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "phos.yam
 if not DEFAULT_CONFIG_PATH.is_file():
     DEFAULT_CONFIG_PATH = Path(sys.prefix) / "share" / "phos" / "config" / "phos.yaml"
 
+# Real-time-friendly target used when vision.camera_resolution is "auto".
+_AUTO_CAMERA_RESOLUTION = (640, 480)
+
 
 # Logical RGB values sent by PHOS.  The WS2812B adapter owns conversion to its
 # GRB wire format, so these values must never be rearranged for a particular
@@ -244,6 +247,11 @@ def load_document(path: Path = DEFAULT_CONFIG_PATH) -> dict:
                                          or not isinstance(voice_document.get("stt"), dict)
                                          or "provider" not in voice_document.get("stt", {})
                                          or not isinstance(voice_document.get("stt", {}).get("cartesia"), dict)))
+            vision_document = document.get("vision")
+            if isinstance(vision_document, dict):
+                # Existing workstation and Raspberry Pi configurations select
+                # their provider automatically without rewriting their files.
+                vision_document.setdefault("camera_provider", "auto")
             tts_document = document.get("tts")
             needs_tts_audio_defaults = (isinstance(tts_document, dict)
                                         and (not isinstance(tts_document.get("audio_output"), dict)
@@ -389,7 +397,7 @@ _SCHEMA = {
                    "anonymous_mcp_use_default_agent_skin": "anonymous_mcp_use_default_agent_skin",
                    "presentation_owner": {"agent_id": "presentation_owner_agent_id"}},
     "display": {"width": "display_width", "height": "display_height", "fps": "display_fps",
-                "fullscreen": "fullscreen", "transition_seconds": "display_transition_seconds",
+                "backend": "display_backend", "fullscreen": "fullscreen", "transition_seconds": "display_transition_seconds",
                 "iris_color": "iris_color", "eye_shape": "eye_shape", "base_visual_source": "base_visual_source",
                 "environment_overlays_enabled": "environment_overlays_enabled",
                 "backgrounds": {"enabled": "backgrounds_enabled", "idle": "background_idle",
@@ -437,7 +445,8 @@ _SCHEMA = {
                     "air_quality_warning_eco2": "air_quality_warning_eco2", "air_quality_warning_tvoc": "air_quality_warning_tvoc",
                     "air_quality_bad_eco2": "air_quality_bad_eco2", "air_quality_bad_tvoc": "air_quality_bad_tvoc",
                     "confirmation_seconds": "environmental_confirmation_seconds", "recovery_seconds": "environmental_recovery_seconds"}},
-    "vision": {"face_tracking_enabled": "face_tracking_enabled", "camera_resolution": "camera_resolution",
+    "vision": {"face_tracking_enabled": "face_tracking_enabled", "camera_provider": "camera_provider",
+               "camera_resolution": "camera_resolution",
                "capture_fps": "vision_capture_fps", "detection_fps": "face_detection_fps",
                "camera_preview": {"enabled": "camera_preview_enabled", "position": "camera_preview_position",
                                   "scale": "camera_preview_scale", "max_fps": "camera_preview_max_fps",
@@ -484,7 +493,7 @@ _SCHEMA = {
                 "mcp_timing_diagnostics": "mcp_timing_diagnostics"},
 }
 _PATH_FIELDS = {"appearance_catalog_file", "expression_model_path", "object_awareness_model_path", "cascade_path", "log_file", "startup_ready_sound_file", "startup_splash_image", "voice_stt_model_path", "voice_debug_utterance_wav_path", "tts_local_model_path", "background_idle", "background_listening", "background_thinking", "background_speaking", "background_sleeping", "background_error", "simulation_scenario_file"}
-_TUPLE_FIELDS = {"camera_resolution", "expression_labels", "expression_input_size", "expression_mean",
+_TUPLE_FIELDS = {"expression_labels", "expression_input_size", "expression_mean",
                  "blink_interval_seconds", "gaze_interval_seconds", "detector_min_size",
                  "interaction_supported_languages", "mqtt_brokers", "esphome_devices",
                  "physical_context_locations", "physical_context_source_locations"}
@@ -528,7 +537,13 @@ def _decode(document, schema=_SCHEMA, location="config"):
             except (KeyError, TypeError, ValueError) as error:
                 raise ConfigurationError(f"{name}: invalid configured agents ({error})") from error
         else:
-            if target in _TUPLE_FIELDS:
+            if target == "camera_resolution" and value == "auto":
+                pass
+            elif target == "camera_resolution":
+                if not isinstance(value, (list, tuple)):
+                    raise ConfigurationError(f"{name} must be 'auto' or an array")
+                value = tuple(value)
+            elif target in _TUPLE_FIELDS:
                 if not isinstance(value, (list, tuple)):
                     raise ConfigurationError(f"{name} must be an array")
                 value = tuple(value)
@@ -683,6 +698,7 @@ class RuntimeConfig:
     display_width: int
     display_height: int
     display_fps: int
+    display_backend: str
     fullscreen: bool
     display_transition_seconds: float
     iris_color: str
@@ -744,6 +760,7 @@ class RuntimeConfig:
     environmental_confirmation_seconds: float
     environmental_recovery_seconds: float
     face_tracking_enabled: bool
+    camera_provider: str
     camera_preview_enabled: bool
     camera_preview_position: str
     camera_preview_scale: float
@@ -751,7 +768,7 @@ class RuntimeConfig:
     camera_preview_show_face_box: bool
     camera_preview_show_expression: bool
     camera_preview_show_confidence: bool
-    camera_resolution: Tuple[int, int]
+    camera_resolution: Tuple[int, int] | str
     vision_capture_fps: float
     face_detection_fps: float
     cascade_path: Optional[Path]
@@ -857,6 +874,7 @@ class RuntimeConfig:
             interaction.setdefault("response_tts_enabled", False)
         display = document.get("display") if isinstance(document, dict) else None
         if isinstance(display, dict):
+            display.setdefault("backend", "auto")
             display.setdefault("backgrounds", {"enabled": False, "idle": None, "listening": None,
                                                 "thinking": None, "speaking": None, "sleeping": None,
                                                 "error": None, "max_upload_bytes": 4 * 1024 * 1024})
@@ -1233,11 +1251,17 @@ class RuntimeConfig:
                      "interaction_enabled", "interaction_execution_enabled", "interaction_response_tts_enabled"):
             if type(getattr(self, name)) is not bool:
                 raise ConfigurationError(f"{name} must be a boolean")
-        for name in ("camera_resolution", "expression_input_size", "detector_min_size"):
+        for name in ("expression_input_size", "detector_min_size"):
             value = getattr(self, name)
             if not isinstance(value, tuple) or len(value) != 2 or any(type(v) is not int or v <= 0 for v in value):
                 raise ConfigurationError(f"{name} must contain two positive integers")
-        if any(size > dimension for size, dimension in zip(self.detector_min_size, self.camera_resolution)):
+        if (self.camera_resolution != "auto"
+                and (not isinstance(self.camera_resolution, tuple) or len(self.camera_resolution) != 2
+                     or any(type(v) is not int or v <= 0 for v in self.camera_resolution))):
+            raise ConfigurationError("camera_resolution must be 'auto' or contain two positive integers")
+        effective_camera_target = (_AUTO_CAMERA_RESOLUTION if self.camera_resolution == "auto"
+                                   else self.camera_resolution)
+        if any(size > dimension for size, dimension in zip(self.detector_min_size, effective_camera_target)):
             raise ConfigurationError("vision.detector.min_size cannot exceed camera_resolution")
         for name in ("blink_interval_seconds", "gaze_interval_seconds"):
             value = getattr(self, name)
@@ -1253,6 +1277,10 @@ class RuntimeConfig:
             raise ConfigurationError("display.iris_color must be a supported preset name or #RRGGBB") from error
         if self.eye_shape not in {"classic_oval", "round", "expressive", "angular", "compact"}:
             raise ConfigurationError("display.eye_shape must be a supported eye shape")
+        if not isinstance(self.display_backend, str) or self.display_backend not in {"auto", "tk", "memory"}:
+            raise ConfigurationError("display.backend must be auto, tk, or memory")
+        if self.camera_provider not in {"auto", "picamera2", "opencv"}:
+            raise ConfigurationError("vision.camera_provider must be auto, picamera2, or opencv")
         if self.base_visual_source not in {item.value for item in VisualSource}:
             raise ConfigurationError("display.base_visual_source must be manual, environment or state")
         if type(self.environment_overlays_enabled) is not bool:
