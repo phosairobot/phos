@@ -1,0 +1,9 @@
+# Reproducible MCP protocol and transport stack for CI. The published package
+# keeps its supported MCP range in pyproject.toml; these pins only govern CI.
+mcp==2.4.0
+mcp-types==2.4.0
+httpx2==2.18.1
+httpx==0.29.0
+starlette==1.11.2
+sse-starlette==4.0.1
+uvicorn==0.58.0

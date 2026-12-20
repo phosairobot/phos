@@ -12,6 +12,7 @@ import pytest
 import yaml
 
 pytest.importorskip("mcp")
+from mcp.shared.exceptions import MCPError
 
 from robot.mcp.server import (
     MCP_RESOURCE_URIS,
@@ -505,13 +506,24 @@ def test_bearer_middleware_isolates_profiles_and_sanitizes_failed_authentication
         allowed = await middleware(context("Bearer super-secret-a"), lambda _: server.call_tool("phos_sleep", {}))
         with pytest.raises(Exception, match="permission_denied"):
             await middleware(context("Bearer super-secret-b"), lambda _: server.call_tool("phos_sleep", {}))
-        with pytest.raises(PermissionError, match="^authentication_failed$") as error:
+
+        async def observer_call():
+            with pytest.raises(Exception, match="permission_denied") as denied:
+                await middleware(context("Bearer super-secret-b"), lambda _: server.call_tool("phos_sleep", {}))
+            return str(denied.value)
+
+        concurrent = await asyncio.gather(
+            middleware(context("Bearer super-secret-a"), lambda _: server.call_tool("phos_sleep", {})),
+            observer_call(),
+        )
+        with pytest.raises(MCPError, match="^authentication_failed$") as error:
             await middleware(context("Bearer invalid"), lambda _: server.call_tool("phos_sleep", {}))
-        return allowed, str(error.value)
-    allowed, error = asyncio.run(exercise())
+        return allowed, concurrent, str(error.value)
+    allowed, concurrent, error = asyncio.run(exercise())
     assert allowed.is_error is False
+    assert concurrent[0].is_error is False and "permission_denied" in concurrent[1]
     assert error == "authentication_failed" and "super-secret" not in error
-    assert application.calls == [("set_state", "sleeping")]
+    assert application.calls == [("set_state", "sleeping"), ("set_state", "sleeping")]
 
 
 def test_mcp_activity_is_recorded_after_authorization_not_authentication_or_keepalive():
@@ -547,7 +559,7 @@ def test_mcp_activity_is_recorded_after_authorization_not_authentication_or_keep
             "phos_set_state", {"state": "thinking", "duration_ms": 1000}))
         with pytest.raises(Exception, match="permission_denied"):
             await middleware(context("Bearer observer"), lambda _: server.call_tool("phos_sleep", {}))
-        with pytest.raises(PermissionError, match="authentication_failed"):
+        with pytest.raises(MCPError, match="authentication_failed"):
             await middleware(context("Bearer invalid"), lambda _: server.call_tool("phos_get_status", {}))
 
     asyncio.run(exercise())
@@ -605,7 +617,7 @@ def test_revoked_bearer_cannot_renew_mcp_activity(tmp_path):
     async def exercise():
         await middleware(context(), lambda _: server.call_tool("phos_get_status", {}))
         AgentCredentialService(registry, secrets).revoke("standard")
-        with pytest.raises(PermissionError, match="authentication_failed"):
+        with pytest.raises(MCPError, match="authentication_failed"):
             await middleware(context(), lambda _: server.call_tool("phos_get_status", {}))
 
     asyncio.run(exercise())
@@ -615,8 +627,6 @@ def test_revoked_bearer_cannot_renew_mcp_activity(tmp_path):
 def test_streamable_http_bearer_authentication_uses_real_asgi_request_path(tmp_path, caplog):
     from mcp.client import ClientSession
     from mcp.client.streamable_http import httpx2 as httpx, streamable_http_client
-    from mcp.shared.exceptions import MCPError
-
     document = load_document()
     document["agents"] = {"default_agent": "local-agent", "entries": [
         {"id": "local-agent", "display_name": "Local MCP agent", "permission_profile": "standard"},
@@ -662,6 +672,15 @@ def test_streamable_http_bearer_authentication_uses_real_asgi_request_path(tmp_p
             async for _ in session_for(authorization):
                 pass
         except BaseExceptionGroup as error:
+            def protocol_errors(group):
+                for nested in group.exceptions:
+                    if isinstance(nested, MCPError):
+                        yield nested
+                    elif isinstance(nested, BaseExceptionGroup):
+                        yield from protocol_errors(nested)
+
+            errors = list(protocol_errors(error))
+            assert errors and all(item.message == "authentication_failed" for item in errors)
             return repr(error)
         raise AssertionError("unauthenticated MCP initialization unexpectedly succeeded")
 
@@ -675,9 +694,12 @@ def test_streamable_http_bearer_authentication_uses_real_asgi_request_path(tmp_p
                     with pytest.raises(MCPError) as denied_camera:
                         await observer.read_resource("phos://vision/snapshot")
                 allowed_second = await standard.call_tool("phos_sleep")
-            failures = [await rejected(value) for value in (None, "Bearer invalid", "Bearer", "Basic invalid")]
-            return allowed_first, allowed_second, denied, snapshot, repr(denied_camera.value), failures
-    allowed_first, allowed_second, denied, snapshot, denied_camera, failures = asyncio.run(exercise())
+            failures = [await rejected(value) for value in
+                        (None, "Bearer invalid", "Bearer", "Bearer ", "Basic invalid", "bearer invalid")]
+            AgentCredentialService(registry, store).revoke("stage3-standard")
+            revoked = await rejected(f"Bearer {standard_token}")
+            return allowed_first, allowed_second, denied, snapshot, repr(denied_camera.value), failures, revoked
+    allowed_first, allowed_second, denied, snapshot, denied_camera, failures, revoked = asyncio.run(exercise())
     assert registry.default_agent == "local-agent"
     assert registry.credential_refs == {"stage3-standard": "mcp.stage3_standard.token",
                                         "stage3-observer": "mcp.stage3_observer.token"}
@@ -687,6 +709,7 @@ def test_streamable_http_bearer_authentication_uses_real_asgi_request_path(tmp_p
     assert "permission_denied" in denied_camera
     assert all("authentication_failed" in failure and standard_token not in failure and observer_token not in failure
                for failure in failures)
+    assert "authentication_failed" in revoked and standard_token not in revoked
     assert seen_request == {"request_type": "Request", "headers_type": "Headers", "authorization_present": True}
     assert standard_token not in caplog.text and observer_token not in caplog.text
     assert application.calls == [("set_state", "sleeping"), ("get_camera_snapshot",), ("set_state", "sleeping")]

@@ -339,6 +339,7 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
     try:
         from mcp.server.mcpserver import MCPServer
         from mcp.server.mcpserver.exceptions import ToolError
+        from mcp.shared.exceptions import MCPError
         from mcp.types import ToolAnnotations
     except ImportError as error:
         raise RuntimeError("MCP support requires the optional 'mcp' dependency on Python 3.11+.") from error
@@ -358,11 +359,19 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
             trace.mark("middleware_entry")
             timing_token = request_timing.bind(trace)
         try:
-            if trace is not None:
-                with trace.span("authentication"):
+            try:
+                if trace is not None:
+                    with trace.span("authentication"):
+                        identity = await adapter._authenticator.authenticate(request_context)
+                else:
                     identity = await adapter._authenticator.authenticate(request_context)
-            else:
-                identity = await adapter._authenticator.authenticate(request_context)
+            except PermissionError as error:
+                # MCP deliberately sanitizes unexpected handler exceptions. Convert
+                # the domain's expected denial to an explicit JSON-RPC error so the
+                # client receives the stable public contract without credentials.
+                if str(error) != "authentication_failed":
+                    raise
+                raise MCPError(code=-32001, message="authentication_failed") from None
             token = _REQUEST_IDENTITY.set(identity)
             headers = getattr(getattr(request_context, "request", None), "headers", None) or {}
             authorization_token = _REQUEST_WITHOUT_AUTHORIZATION.set(
