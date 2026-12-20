@@ -230,6 +230,6 @@ def test_agent_surface_has_no_raw_hardware_renderer_or_admin_operations():
         "attention", "get_physical_context", "get_physical_assessment", "observed_expression", "presence", "set_expression",
         "signal_user", "sleep", "speak", "status", "wake", "sleep_async", "speak_async",
         "signal_user_async", "wake_async", "camera_snapshot", "camera_snapshot_with_metadata", "capture_camera_snapshot_with_metadata",
-            "query_measurements", "list_physical_transitions", "visible_objects", "request_visual_state",
+            "query_measurements", "list_physical_transitions", "visible_objects", "request_visual_state", "request_eye_intent",
     }
     assert set(OPERATION_PERMISSIONS) == set(AgentOperation)

@@ -8,6 +8,7 @@ Core state without ever mutating that state.
 from __future__ import annotations
 
 from dataclasses import dataclass
+import math
 from threading import RLock, Timer
 import time
 from typing import Callable, Protocol
@@ -185,3 +186,71 @@ class AgentVisualStateLeaseManager:
             self._scheduled_deadline = None
             self._prune_expired_locked(now)
             self._reschedule_locked(now)
+
+
+# Eye intent timing is bounded independently of thinking presentation leases.
+# A pupil is normally 52% of its iris radius (largest expression factor 1.0).
+# 1.5 therefore retains at least 22% radial iris margin in every eye shape.
+MIN_PUPIL_SCALE, MAX_PUPIL_SCALE = 0.5, 1.5
+MIN_EYE_DURATION_MS, MAX_EYE_DURATION_MS = 250, 5000
+MIN_EYE_TRANSITION_MS, MAX_EYE_TRANSITION_MS = 50, 1000
+MAX_BLINK_COUNT = 3
+MIN_BLINK_INTERVAL_MS, MAX_BLINK_INTERVAL_MS = 350, 1000
+
+
+@dataclass(frozen=True)
+class EyeIntent:
+    kind: str
+    values: tuple[float, ...]
+    duration_ms: int
+    transition_ms: int = 0
+
+    @classmethod
+    def validate(cls, kind: str, values: dict) -> "EyeIntent":
+        def integer(name, low, high):
+            value = values.get(name)
+            if type(value) is not int or not low <= value <= high:
+                raise ValueError(f"{name} must be an integer from {low} to {high}.")
+            return value
+
+        def number(name, low, high):
+            value = values.get(name)
+            if type(value) not in (int, float) or not low <= value <= high or not math.isfinite(value):
+                raise ValueError(f"{name} must be a finite number from {low} to {high}.")
+            return float(value)
+
+        if not isinstance(values, dict):
+            raise ValueError("Eye intent requires an object.")
+        if kind == "blink":
+            if set(values) != {"count", "interval_ms"}:
+                raise ValueError("Blink requires count and interval_ms.")
+            count = integer("count", 1, MAX_BLINK_COUNT)
+            interval = integer("interval_ms", MIN_BLINK_INTERVAL_MS, MAX_BLINK_INTERVAL_MS)
+            return cls(kind, (count, interval), (count - 1) * interval + 600)
+        fields = {"gaze": {"x", "y"}, "pupil": {"scale"}}.get(kind)
+        if fields is None or set(values) != fields | {"duration_ms", "transition_ms"}:
+            raise ValueError("Unsupported eye intent or fields.")
+        duration = integer("duration_ms", MIN_EYE_DURATION_MS, MAX_EYE_DURATION_MS)
+        transition = integer("transition_ms", MIN_EYE_TRANSITION_MS, MAX_EYE_TRANSITION_MS)
+        if 2 * transition > duration:
+            raise ValueError("duration_ms must cover both transitions.")
+        target = ((number("x", -1, 1), number("y", -1, 1)) if kind == "gaze"
+                  else (number("scale", MIN_PUPIL_SCALE, MAX_PUPIL_SCALE),))
+        return cls(kind, target, duration, transition)
+
+
+@dataclass(frozen=True)
+class ActiveEyeIntent:
+    agent_id: str
+    intent: EyeIntent
+    started_at: float
+
+    @property
+    def expires_at(self):
+        return self.started_at + self.intent.duration_ms / 1000
+
+    def strength(self, now: float) -> float:
+        transition = self.intent.transition_ms / 1000
+        amount = max(0.0, min(1.0, (now - self.started_at) / transition,
+                              (self.expires_at - now) / transition))
+        return amount * amount * (3 - 2 * amount)

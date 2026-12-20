@@ -11,10 +11,15 @@ from threading import RLock
 import time
 from typing import Annotated, Any, Callable
 
-from pydantic import ConfigDict, Field, StrictInt
+from pydantic import ConfigDict, Field, StrictInt, StrictFloat
+
+from robot.core.agent_visual_state import (MIN_PUPIL_SCALE, MAX_PUPIL_SCALE, MIN_EYE_DURATION_MS,
+    MAX_EYE_DURATION_MS, MIN_EYE_TRANSITION_MS, MAX_EYE_TRANSITION_MS, MAX_BLINK_COUNT,
+    MIN_BLINK_INTERVAL_MS, MAX_BLINK_INTERVAL_MS)
 
 from robot.services import (AgentApplicationService, AgentPermissionDenied, ApplicationError, SemanticEvent,
-                            USER_SIGNAL_INTENTS, AgentIdentity, AgentOperation, LocalAgentAuthenticator)
+                            USER_SIGNAL_INTENTS, AgentIdentity, AgentOperation, LocalAgentAuthenticator,
+                            BearerAgentAuthenticator, McpAuthenticationModeAuthenticator)
 from robot.services.application import COMMANDS
 from robot.services import request_timing
 
@@ -25,6 +30,7 @@ PHOS_MCP_AUTHENTICATION_ERROR_CODE = -32010
 
 
 MCP_TOOL_NAMES = frozenset({
+    "phos_set_eye_gaze", "phos_set_pupil_size", "phos_blink",
     "phos_get_status", "phos_get_physical_context", "phos_get_presence", "phos_get_attention",
     "phos_get_observed_expression", "phos_get_camera_snapshot", "phos_capture_camera_snapshot", "phos_set_expression", "phos_speak", "phos_sleep",
     "phos_wake", "phos_signal_user", "phos_query_measurements", "phos_list_physical_transitions", "phos_get_visible_objects", "phos_set_state", "phos_get_physical_assessment",
@@ -295,6 +301,16 @@ class McpSemanticAdapter:
         except ApplicationError as error:
             raise McpToolError(_application_error_message(error)) from None
 
+    async def request_eye_intent(self, kind: str, values: dict) -> dict[str, Any]:
+        identity = _REQUEST_IDENTITY.get()
+        # Existing anonymous and transitional local authentication remains
+        # compatible for old tools, but is never sufficient for new eye actions.
+        if (identity is None or _REQUEST_WITHOUT_AUTHORIZATION.get()
+                or not isinstance(self._authenticator, (BearerAgentAuthenticator, McpAuthenticationModeAuthenticator))
+                or getattr(self._authenticator, "is_anonymous_identity", lambda _: False)(identity)):
+            raise McpToolError("authentication_required: Eye intents require an authenticated agent.")
+        return await self._call_async(lambda: self._request_agent_service().request_eye_intent(kind, values))
+
     def speak(self, text: str) -> dict[str, Any]:
         return self._call("phos_speak", lambda: self._request_agent_service().speak(text))
 
@@ -507,6 +523,34 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
     argument_model.model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
     argument_model.model_rebuild(force=True)
     visual_state_tool.parameters = argument_model.model_json_schema(by_alias=True)
+
+    @tool("phos_set_eye_gaze", "Request a temporary normalized gaze: negative x is screen-left, negative y is up. PHOS owns animation and restores normal gaze.")
+    async def set_eye_gaze(x: Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)],
+                           y: Annotated[StrictFloat, Field(ge=-1, le=1, allow_inf_nan=False)],
+                           duration_ms: Annotated[StrictInt, Field(ge=MIN_EYE_DURATION_MS, le=MAX_EYE_DURATION_MS)],
+                           transition_ms: Annotated[StrictInt, Field(ge=MIN_EYE_TRANSITION_MS, le=MAX_EYE_TRANSITION_MS)]) -> dict[str, Any]:
+        return await _async_tool_result(lambda: adapter.request_eye_intent("gaze", dict(
+            x=x, y=y, duration_ms=duration_ms, transition_ms=transition_ms)), ToolError)
+
+    @tool("phos_set_pupil_size", "Request a temporary pupil scale relative to the active expression and Skin. PHOS retains eye geometry and restores normal size.")
+    async def set_pupil_size(scale: Annotated[StrictFloat, Field(ge=MIN_PUPIL_SCALE, le=MAX_PUPIL_SCALE, allow_inf_nan=False)],
+                             duration_ms: Annotated[StrictInt, Field(ge=MIN_EYE_DURATION_MS, le=MAX_EYE_DURATION_MS)],
+                             transition_ms: Annotated[StrictInt, Field(ge=MIN_EYE_TRANSITION_MS, le=MAX_EYE_TRANSITION_MS)]) -> dict[str, Any]:
+        return await _async_tool_result(lambda: adapter.request_eye_intent("pupil", dict(
+            scale=scale, duration_ms=duration_ms, transition_ms=transition_ms)), ToolError)
+
+    @tool("phos_blink", "Request one to three deliberate blinks using PHOS's local blink scheduler. A busy or protected animation rejects the request; no queue is created.")
+    async def blink(count: Annotated[StrictInt, Field(ge=1, le=MAX_BLINK_COUNT)] = 1,
+                    interval_ms: Annotated[StrictInt, Field(ge=MIN_BLINK_INTERVAL_MS, le=MAX_BLINK_INTERVAL_MS)] = 350) -> dict[str, Any]:
+        return await _async_tool_result(lambda: adapter.request_eye_intent("blink", dict(
+            count=count, interval_ms=interval_ms)), ToolError)
+
+    for name in ("phos_set_eye_gaze", "phos_set_pupil_size", "phos_blink"):
+        eye_tool = server._tool_manager.get_tool(name)
+        model = eye_tool.fn_metadata.arg_model
+        model.model_config = ConfigDict(arbitrary_types_allowed=True, extra="forbid")
+        model.model_rebuild(force=True)
+        eye_tool.parameters = model.model_json_schema(by_alias=True)
 
     @tool("phos_speak", "Request bounded semantic speech text.")
     async def speak(text: SpeechText) -> dict[str, Any]:

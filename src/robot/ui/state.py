@@ -111,6 +111,8 @@ class FaceState:
     transient_effect_duration_seconds: Optional[float] = None
     transient_effect_direction: Optional[str] = None
 
+    pupil_scale: float = 1.0
+
     def normalized(self) -> "FaceState":
         expression = self.expression if isinstance(self.expression, FaceExpression) else FaceExpression.NEUTRAL
         accent = self.accent if isinstance(self.accent, VisualAccent) else VisualAccent.NEUTRAL
@@ -123,6 +125,7 @@ class FaceState:
             squint=_clamp(self.squint, 0.0, 1.0),
             pupil_x=_clamp(self.pupil_x, -1.0, 1.0),
             pupil_y=_clamp(self.pupil_y, -1.0, 1.0),
+            pupil_scale=_clamp(self.pupil_scale, 0.5, 1.5),
             reaction_strength=_clamp(self.reaction_strength, 0.0, 1.0),
             expression=expression,
             accent=accent,

@@ -392,7 +392,8 @@ camera/provider objects, controllers, or raw runtime state. Available tools are
 `phos_query_measurements(metric, start?, end?, limit?)`, and
 `phos_list_physical_transitions(event_type?, limit?)`,
 `phos_get_physical_assessment()`, and
-`phos_set_state(state, duration_ms?)`. Input bounds, permission
+`phos_set_state(state, duration_ms?)`, `phos_set_eye_gaze`,
+`phos_set_pupil_size`, and `phos_blink`. Input bounds, permission
 checks, semantic result documents, and sanitized error mapping are
 transport-independent.
 
@@ -418,6 +419,9 @@ See [permission profiles](#permission-profiles) for the permission boundary.
 | `phos_capture_camera_snapshot` | None | `read_camera_snapshot` | Waits up to three seconds for a later pipeline frame; four pending waits maximum; same rate limit. |
 | `phos_set_expression` | `expression`: supported writable expression | `control_expression` | Semantic expression request; local behavior/rendering may supersede its visible effect. |
 | `phos_set_state` | `state`: `thinking` or `idle`; optional integer `duration_ms` | `control_visual_state` | Agent-owned temporary visual lease; `thinking` requires 250–60000 ms; `idle` releases the caller's lease. Unknown fields are rejected. |
+| `phos_set_eye_gaze` | `x`, `y` −1 to 1; `duration_ms`, `transition_ms` | `control_expression` + verified bearer | Temporary normalized gaze. |
+| `phos_set_pupil_size` | `scale` 0.5–1.5; `duration_ms`, `transition_ms` | `control_expression` + verified bearer | Temporary pupil multiplier relative to expression. |
+| `phos_blink` | `count` 1–3 (default 1); `interval_ms` 350–1000 (default 350) | `control_expression` + verified bearer | Non-queued deliberate blink sequence. |
 | `phos_speak` | `text`: non-empty string, maximum 500 characters | `control_voice` | Accepted/scheduled semantic speech request; not proof of synthesis or audible playback. |
 | `phos_sleep` / `phos_wake` | None | `control_sleep` | Request normal semantic transition to sleeping/idle. |
 | `phos_signal_user` | `signal`: `success`, `warning`, `error`, or `attention` | `signal_user` | Requests transient semantic signal; requires a running, available signal path. |
@@ -441,6 +445,53 @@ command. As an accepted MCP request, it participates in existing `follow_agent`
 arbitration: authenticated Agents may activate their assigned skin, while an
 anonymous request can use only the configured low-priority default-agent
 fallback.
+
+### Feature 39 — transient expressive eyes
+
+These tools require a verified bearer and the existing `control_expression`
+permission. Anonymous access (including MCP `none` mode) cannot invoke them.
+The established expression and thinking-state contracts remain unchanged.
+
+Example tool arguments:
+
+- `phos_set_eye_gaze`: `{"x": -0.6, "y": 0.2, "duration_ms": 1200, "transition_ms": 250}`
+- `phos_set_pupil_size`: `{"scale": 1.25, "duration_ms": 800, "transition_ms": 200}`
+- `phos_blink`: `{"count": 2, "interval_ms": 350}`
+
+Gaze coordinates are screen-relative: negative x is left, positive x right,
+negative y up, positive y down. They are semantic normalized targets, not
+pixels; expression profiles and eye contours limit physical movement.
+The pupil multiplier changes the pupil, not iris size or eye shape. All five
+built-in shapes support independent pupils. The 0.5–1.5 multiplier preserves
+iris space because the baseline pupil radius is 52% of the iris radius.
+
+Gaze/pupil duration is 250–5000 ms, transition 50–1000 ms, and the total duration
+must include both the entry and exit transitions (at least twice the transition).
+PHOS applies a smooth envelope and the renderer retains its normal interpolation.
+The maximum blink sequence validity is 2600 ms; intervals are between blink
+starts. Requests arriving during an existing blink or sequence are rejected,
+not queued. Gaze and pupil can coexist; the latest request for each effect
+replaces the preceding one without later resuming it.
+
+Example accepted response:
+
+```json
+{"accepted": true, "effect": "gaze", "remaining_expiry_ms": 1200, "suppressed_by": null, "output_mode": "memory"}
+```
+
+Acceptance schedules intent, not proof of display or frame delivery. Memory
+output does not mean eyes were physically displayed. A protected state or
+busy blink returns `accepted: false`, zero remaining expiry and a
+`suppressed_by` reason. Actual non-idle Core states, administrative and semantic
+overlays, motion and air-quality alerts take precedence; a protected state
+cancels existing eye requests without replay. The existing Skin, expression,
+and privacy/LED paths remain authoritative. Credential revocation, rotation
+or profile change through the runtime administration service cancels that
+identity's current requests; shutdown clears all requests. Disconnect does
+not extend an intent: its monotonic TTL remains authoritative because MCP
+requests are not owned by a persistent eye-control session. Out-of-process
+credential changes deny future authentication; outstanding intents expire
+within their original TTL.
 
 ## MCP Resources
 

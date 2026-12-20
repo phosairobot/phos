@@ -83,6 +83,8 @@ class ApplicationSpy:
                               0, "fresh")
     def set_expression(self, expression): return self._call("set_expression", expression)
     def request_agent_visual_state(self, agent_id, state, duration_ms=None): return self._call("request_agent_visual_state", agent_id, state, duration_ms)
+    async def request_agent_eye_intent(self, agent_id, kind, values):
+        return self._call("request_agent_eye_intent", agent_id, kind, values)
     async def wait_for_agent_visual_appearance(self): return None
     def speak(self, text): return self._call("speak", text)
     def set_state(self, state): return self._call("set_state", state)
@@ -121,7 +123,7 @@ def test_server_registers_exactly_the_stage_one_semantic_tools_without_runtime_c
     tools = asyncio.run(server.list_tools())
 
     assert {tool.name for tool in tools} == MCP_TOOL_NAMES
-    assert len(MCP_TOOL_NAMES) == 17
+    assert len(MCP_TOOL_NAMES) == 20
     source = inspect.getsource(__import__("robot.mcp.server", fromlist=["server"]))
     assert all(forbidden not in source for forbidden in (
         "robot.hardware", "serial_controller", "LEDRingController", "robot.ui.renderer", "robot.vision.provider",
@@ -149,6 +151,14 @@ def test_server_registers_exactly_the_stage_one_semantic_tools_without_runtime_c
     duration = visual_state.input_schema["properties"]["duration_ms"]
     assert duration["anyOf"][0]["type"] == "integer"
     assert visual_state.input_schema["additionalProperties"] is False
+    for name in ("phos_set_eye_gaze", "phos_set_pupil_size", "phos_blink"):
+        schema = next(tool.input_schema for tool in tools if tool.name == name)
+        assert schema["additionalProperties"] is False
+    gaze_schema = next(tool.input_schema for tool in tools if tool.name == "phos_set_eye_gaze")
+    assert gaze_schema["properties"]["x"]["minimum"] == -1
+    assert gaze_schema["properties"]["x"]["maximum"] == 1
+    assert gaze_schema["properties"]["duration_ms"]["maximum"] == 5000
+
 
 
 def test_physical_tool_discovery_and_calls_distinguish_current_and_temporal_questions():
@@ -1303,3 +1313,49 @@ def test_streamable_http_listen_delivers_presence_and_attention_resource_cues():
     assert "candidate_id" not in projection and "target_id" not in projection
     assert "authentication_failed" in rejected
     assert application.events.active_subscription_count == 0
+
+
+def test_eye_tools_require_verified_bearer_and_expression_permission(tmp_path):
+    from robot.services import McpAuthenticationModeAuthenticator
+    registry = AgentRegistry("standard", (AgentIdentity("standard", "standard"), AgentIdentity("observer", "observer")),
+                             {"standard": "mcp.standard.token", "observer": "mcp.observer.token"})
+    secrets = SecretsService(tmp_path / ".secrets")
+    credentials = AgentCredentialService(registry, secrets)
+    standard = credentials.create("standard").token
+    observer = credentials.create("observer").token
+    adapter, application = _adapter()
+    auth = McpAuthenticationModeAuthenticator(BearerAgentAuthenticator(registry, secrets), mode="mixed")
+    server = create_mcp_server(adapter._agent_service, authenticator=auth)
+    middleware = server.middleware[-1]
+
+    def context(token):
+        headers = {} if token is None else {"Authorization": f"Bearer {token}"}
+        return type("Context", (), {"request": type("Request", (), {"headers": headers})()})()
+
+    async def blink(token, arguments=None):
+        return await middleware(context(token), lambda _: server.call_tool(
+            "phos_blink", {"count": 2, "interval_ms": 350} if arguments is None else arguments))
+
+    async def exercise():
+        accepted = await blink(standard)
+        assert not accepted.is_error
+        with pytest.raises(Exception, match="permission_denied"):
+            await blink(observer)
+        with pytest.raises(Exception, match="authentication_required"):
+            await blink(None)
+        with pytest.raises(MCPError, match="authentication_failed"):
+            await blink("invalid")
+        with pytest.raises(Exception):
+            await blink(standard, {"count": 1, "interval_ms": 350, "agent_id": "observer"})
+        with pytest.raises(Exception):
+            await blink(standard, {"count": True, "interval_ms": 350})
+        credentials.revoke("standard")
+        with pytest.raises(MCPError, match="authentication_failed"):
+            await blink(standard)
+        auth.configure(mode="none", anonymous_permission_profile="standard")
+        with pytest.raises(Exception, match="authentication_required"):
+            await blink(observer)
+
+    asyncio.run(exercise())
+    assert application.calls == [("request_agent_eye_intent", "standard", "blink",
+                                  {"count": 2, "interval_ms": 350})]

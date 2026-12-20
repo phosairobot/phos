@@ -249,6 +249,9 @@ class PhosRuntime:
         """Apply validated appearance through the display runtime boundary."""
         self._eye_render_loop.request_appearance(iris_color=config.iris_color, shape=config.eye_shape)
 
+    def eye_output_mode(self) -> str:
+        return "memory" if isinstance(self._eye_render_loop._display, MemoryEyeDisplay) else "graphical"
+
     def admin_overlay_available(self) -> bool:
         """Return whether the physical display can safely receive local secrets."""
         return self._eye_render_loop.admin_overlay_available
@@ -1368,6 +1371,10 @@ def build_runtime(
         presence_led_entered_direction=config.presence_led_entered_direction,
         presence_led_left_direction=config.presence_led_left_direction,
         visual_state_supplier=lambda: agent_visual_state.resolve(core.state),
+        eye_request_guard=lambda: (
+            "core_state" if core.state is not RobotState.IDLE else
+            "administrative_overlay" if eye_render_loop.admin_overlay.mode != "hidden" else
+            "semantic_overlay" if semantic_overlay.view_state().visible else None),
     )
     behavior_engine.configure_base_visual_source(config.base_visual_source)
     behavior_engine.configure_environment_overlays(config.environment_overlays_enabled)

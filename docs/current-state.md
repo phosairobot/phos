@@ -22,6 +22,42 @@ and ESPHome measurements remain separate from native sensor snapshots and
 native retained history. Authorized current external observations are exposed
 through the existing MCP physical-context projection.
 
+## Feature 39 — Agent-Driven Expressive Eyes
+
+The authenticated MCP tools `phos_set_eye_gaze`, `phos_set_pupil_size` and
+`phos_blink` submit bounded local intents, not renderer commands. They reuse
+`control_expression` and the existing animation loop, FaceState, renderer,
+Skin resolution and protected-state precedence. Memory output acknowledges
+intent only. Automated tests cover bounds, interpolation, replacement, expiry,
+blink continuity, protected-state cancellation, permission and shape geometry.
+Physical Raspberry Pi display acceptance remains pending.
+
+### Feature 39 Hardware Acceptance
+
+1. On a Pi 3 with the configured 800×600 graphical display, start PHOS in
+   normal (non-simulation) mode. Use an authenticated standard Agent.
+2. In Idle, request gaze with x/y pairs (-1,0), (1,0), (0,-1), (0,1);
+   duration 1200 ms and transition 250 ms. Observe smooth entry and return.
+3. Request pupil scale 0.5 and 1.5 using duration 1200 ms, transition 250 ms.
+   Verify iris, eye shape and Skin colors remain unchanged.
+4. Request one blink and then three blinks at 350 ms intervals, allowing each
+   sequence to finish. Verify normal automatic blinking resumes; repeat during
+   a deliberate sequence and confirm the busy result without extra queued blinks.
+5. Repeat steps 2–4 for classic_oval, round, expressive, angular and compact;
+   repeat with happy, focused and scared semantic expressions.
+6. During an accepted gaze/pupil intent enter Sleep, and separately activate
+   a local admin overlay and a warning overlay. Verify protected output
+   remains authoritative; clear the overlay/wake and confirm no replay.
+   Use the existing authorized error-state test mechanism if available;
+   do not induce a physical fault.
+7. Revoke a test Agent credential through Web Admin during an effect. Check
+   cancellation and rejection of subsequent calls. Restart PHOS and confirm
+   no retained agent eye effects.
+8. Compare idle and repeated-request frame responsiveness using the existing
+   render diagnostics, under the same Skin, FPS and workload. Record actual
+   visual observations and measured frame timing; memory-display and automated
+   geometry tests are not physical acceptance.
+
 ## Spatial Context and Physical Source Registry
 
 Canonical YAML configuration supports a small `physical_context` registry of

@@ -373,12 +373,16 @@ class EyeRenderer:
         openness = values.eye_open_left if left else values.eye_open_right
         visible_open = max(0.0, openness * (1.0 - values.squint * 0.40) * blink_amount)
         radius_y = max(2.0, base_height * visible_open / 2)
-        if self._shape == "round": radius_y = radius_x
+        if self._shape == "round": radius_y = max(2.0, radius_x * blink_amount)
         elif self._shape == "compact": radius_y *= .62
         iris_radius = max(1.0, min(radius_x * 0.35, radius_y * 0.62) * values.iris_scale)
         pupil_radius = iris_radius * 0.52 * values.pupil_scale
         max_pupil_x = max(0.0, radius_x * 0.52 - iris_radius)
-        max_pupil_y = max(0.0, radius_y * 0.48 - iris_radius)
+        # Compact eyes previously had zero vertical travel at neutral aperture.
+        # Reserve a conservative vertical clearance; custom-contour containment
+        # below still clamps the full iris/highlights for narrow expressions.
+        vertical_travel = 0.70 if self._shape == "compact" else 0.48
+        max_pupil_y = max(0.0, radius_y * vertical_travel - iris_radius)
         eye = EyeGeometry(
             center_x=center_x,
             center_y=center_y,
@@ -435,7 +439,7 @@ def _target_values(state: FaceState, iris_color: str = "cyan") -> _AnimatedValue
         pupil_y=_clamp_unit(state.pupil_y + profile.gaze_y * strength),
         pupil_y_right=_clamp_unit(state.pupil_y + profile.gaze_y * strength),
         iris_scale=1.0 + (profile.iris_scale - 1.0) * strength,
-        pupil_scale=1.0 + (profile.pupil_scale - 1.0) * strength,
+        pupil_scale=(1.0 + (profile.pupil_scale - 1.0) * strength) * state.pupil_scale,
         background=_rgb_color(state.background),
         eye_color=eye_color,
         pupil_color=pupil_color,

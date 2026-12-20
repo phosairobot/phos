@@ -90,6 +90,15 @@ not change milestone authorization.
 
 FURIOUS and expression intensity are not implemented in this milestone.
 
+## Feature 39 — Agent-Driven Expressive Eyes
+
+- [x] Bounded authenticated gaze, pupil-size and blink tools via existing
+  application service, BehaviorEngine, FaceState and EyeRenderer.
+- [x] Deterministic expiry, arbitration, permission, and shape geometry tests;
+  authenticated memory-display integration coverage.
+- [ ] Raspberry Pi 3 physical-display acceptance and frame responsiveness
+  measurement (procedure in [Current State](current-state.md#feature-39-hardware-acceptance)).
+
 ## Transient Overlay System v1
 
 - [x] Source-scoped, bounded semantic overlay arbitration, expiry, and final

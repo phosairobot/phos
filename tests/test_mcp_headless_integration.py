@@ -59,7 +59,9 @@ def test_authenticated_mcp_without_simulation_or_physical_providers(tmp_path):
                             "authentication": {"mode": "bearer", "anonymous_permission_profile": "observer"}})
     document["agents"] = {"default_agent": "observer", "entries": [{
         "id": "observer", "display_name": "Observer", "permission_profile": "observer",
-        "credential": {"type": "bearer", "secret_ref": "mcp.p01_observer.token"}}]}
+        "credential": {"type": "bearer", "secret_ref": "mcp.p01_observer.token"}}, {
+        "id": "expressive", "display_name": "Expressive", "permission_profile": "standard",
+        "credential": {"type": "bearer", "secret_ref": "mcp.p01_expressive.token"}}]}
     for section in ("hardware_controller", "mqtt", "esphome"):
         document[section]["enabled"] = False
     for sensor in document["sensors"].values():
@@ -75,6 +77,7 @@ def test_authenticated_mcp_without_simulation_or_physical_providers(tmp_path):
     credential_service = AgentCredentialService(
         config.agent_registry, SecretsService(tmp_path / ".phos-secrets"))
     token = credential_service.create("observer").token
+    expressive_token = credential_service.create("expressive").token
     reservation.close()
 
     async def exercise():
@@ -102,6 +105,27 @@ def test_authenticated_mcp_without_simulation_or_physical_providers(tmp_path):
                     assert context["motion"]["motion_state"] is None
                     denied = await client.call_tool("phos_set_expression", {"expression": "curious"})
                     assert denied.is_error
+                    denied_eye = await client.call_tool("phos_set_eye_gaze", {
+                        "x": .5, "y": -.4, "duration_ms": 1000, "transition_ms": 200})
+                    assert denied_eye.is_error
+            finally:
+                await http.aclose()
+            http, client = await _connect(url, expressive_token)
+            try:
+                async with client:
+                    for name, arguments in (
+                        ("phos_set_eye_gaze", {"x": .5, "y": -.4, "duration_ms": 1000, "transition_ms": 200}),
+                        ("phos_set_pupil_size", {"scale": 1.25, "duration_ms": 800, "transition_ms": 200}),
+                        ("phos_blink", {"count": 2, "interval_ms": 350}),
+                    ):
+                        result = await client.call_tool(name, arguments)
+                        assert not result.is_error
+                        data = json.loads(result.content[0].text)
+                        assert data["accepted"] is True
+                        assert data["output_mode"] == "memory"
+                    result = await client.call_tool("phos_set_eye_gaze", {
+                        "x": 1, "y": 0, "duration_ms": 250, "transition_ms": 200})
+                    assert result.is_error
             finally:
                 await http.aclose()
         finally:

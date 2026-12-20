@@ -452,6 +452,7 @@ controller transports, or configuration internals. The canonical operation mappi
 | `attention`            | `READ_PERCEPTION`       |
 | `observed_expression`  | `READ_PERCEPTION`       |
 | `set_expression`       | `CONTROL_EXPRESSION`    |
+| `set_eye_gaze`, `set_pupil_size`, `blink` | `CONTROL_EXPRESSION` (verified bearer for MCP) |
 | `speak`                | `CONTROL_VOICE`         |
 | `sleep`                | `CONTROL_SLEEP`         |
 | `wake`                 | `CONTROL_SLEEP`         |
@@ -467,6 +468,17 @@ An agent visual-state request is an identity-scoped, expiring presentation lease
 lifecycle transition: only `thinking` may be acquired and `idle` releases the caller's
 lease. The effective visual state preserves Core priority for error, sleeping, speaking,
 and listening, and never mutates `RobotCore.state`.
+
+Feature 39 adds independent bounded gaze, pupil and deliberate-blink
+intents through the same Agent and application services. The existing
+BehaviorEngine owns one latest-wins slot each for gaze and pupil plus one
+non-queued blink sequence. It composes gaze/pupil intent with FaceState and
+advances deliberate blinks through its existing phase machine at the existing
+animation cadence. Core and protected overlays remain authoritative; effects
+expire on monotonic time and do not replay. EyeRenderer owns interpolation,
+geometry, contour containment and active Skin styling. No animation service,
+frame transport, secondary permission profile or new polling loop is created.
+See [MCP expressive eyes](mcp.md#feature-39-transient-expressive-eyes).
 
 This temporary visual-state lease is distinct from the `AgentAppearanceActivityTracker`
 used by the administrator-selected **Follow Active Agent** skin mode. The latter records
@@ -547,6 +559,7 @@ It exposes seventeen request/response tools.
 **Expressions, state, speech, and signals**
 
 - `phos_set_expression`
+- `phos_set_eye_gaze`, `phos_set_pupil_size`, `phos_blink`
 - `phos_speak`
 - `phos_sleep`
 - `phos_wake`

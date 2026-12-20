@@ -187,6 +187,7 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
                 agent_management = AgentManagementService(
                     lifecycle.config_repository if lifecycle is not None else ConfigRepository(),
                     registry_provider, AgentCredentialService(registry_provider, secret_store))
+                agent_management.register_eye_intent_revoker(application_service.clear_agent_eye_intents)
                 appearance_activity = AgentAppearanceActivityTracker(
                     registry_provider, agent_management.appearance_arbitration_candidates)
                 agent_management.register_appearance_activity_tracker(appearance_activity)

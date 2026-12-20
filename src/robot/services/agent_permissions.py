@@ -40,6 +40,9 @@ class AgentOperation(str, Enum):
     VISIBLE_OBJECTS = "visible_objects"
     CAMERA_SNAPSHOT = "camera_snapshot"
     SET_EXPRESSION = "set_expression"
+    SET_EYE_GAZE = "set_eye_gaze"
+    SET_PUPIL_SIZE = "set_pupil_size"
+    BLINK = "blink"
     SET_VISUAL_STATE = "set_visual_state"
     SPEAK = "speak"
     SLEEP = "sleep"
@@ -58,6 +61,9 @@ OPERATION_PERMISSIONS: Mapping[AgentOperation, AgentPermission] = MappingProxyTy
     AgentOperation.VISIBLE_OBJECTS: AgentPermission.READ_PERCEPTION,
     AgentOperation.CAMERA_SNAPSHOT: AgentPermission.READ_CAMERA_SNAPSHOT,
     AgentOperation.SET_EXPRESSION: AgentPermission.CONTROL_EXPRESSION,
+    AgentOperation.SET_EYE_GAZE: AgentPermission.CONTROL_EXPRESSION,
+    AgentOperation.SET_PUPIL_SIZE: AgentPermission.CONTROL_EXPRESSION,
+    AgentOperation.BLINK: AgentPermission.CONTROL_EXPRESSION,
     AgentOperation.SET_VISUAL_STATE: AgentPermission.CONTROL_VISUAL_STATE,
     AgentOperation.SPEAK: AgentPermission.CONTROL_VOICE,
     AgentOperation.SLEEP: AgentPermission.CONTROL_SLEEP,
@@ -288,6 +294,15 @@ class AgentApplicationService:
         self._require(AgentOperation.SET_EXPRESSION)
         value = self._application.set_expression(expression)
         return {"expression": value.get("expression", expression), "applied": True}
+
+    async def request_eye_intent(self, kind: str, values: dict) -> dict[str, Any]:
+        operation = {"gaze": AgentOperation.SET_EYE_GAZE,
+                     "pupil": AgentOperation.SET_PUPIL_SIZE, "blink": AgentOperation.BLINK}[kind]
+        self._require(operation)
+        if self._identity is None or self._identity.id == "anonymous-mcp":
+            from .application import ApplicationError
+            raise ApplicationError("authentication_required", "Eye intents require an authenticated agent.", status=403)
+        return await self._application.request_agent_eye_intent(self._identity.id, kind, values)
 
     def request_visual_state(self, state: str, duration_ms: int | None = None) -> dict[str, Any]:
         """Request only this authenticated identity's temporary visual lease."""

@@ -42,6 +42,14 @@ class AgentManagementService:
         self._skins = None
         self._effective_appearance_applier = None
         self._appearance_activity_tracker = None
+        self._eye_intent_revoker = None
+
+    def register_eye_intent_revoker(self, revoker) -> None:
+        self._eye_intent_revoker = revoker
+
+    def _revoke_eye_intents(self, agent_id: str) -> None:
+        if self._eye_intent_revoker is not None:
+            self._eye_intent_revoker(agent_id)
 
     def register_effective_appearance_applier(self, applier) -> None:
         """Install the lifecycle-owned transient display update callback."""
@@ -454,6 +462,8 @@ class AgentManagementService:
             except ValueError as error:
                 raise AgentManagementError("invalid_agent") from error
             registry = self._replace(entries=tuple(replacement if item.id == agent_id else item for item in current.entries))
+            if replacement.permission_profile != existing.permission_profile:
+                self._revoke_eye_intents(agent_id)
             self._refresh_appearance_arbitration()
             if self._repository.load().presentation_owner_agent_id == agent_id:
                 self._refresh_effective_appearance()
@@ -486,12 +496,20 @@ class AgentManagementService:
                 raise AgentManagementError(str(error)) from error
 
     def rotate_credential(self, agent_id: str):
-        try: return self._credentials.rotate(agent_id)
-        except AgentCredentialError as error: raise AgentManagementError(str(error)) from error
+        try:
+            result = self._credentials.rotate(agent_id)
+        except AgentCredentialError as error:
+            raise AgentManagementError(str(error)) from error
+        self._revoke_eye_intents(agent_id)
+        return result
 
     def revoke_credential(self, agent_id: str):
-        try: return self._credentials.revoke(agent_id)
-        except AgentCredentialError as error: raise AgentManagementError(str(error)) from error
+        try:
+            result = self._credentials.revoke(agent_id)
+        except AgentCredentialError as error:
+            raise AgentManagementError(str(error)) from error
+        self._revoke_eye_intents(agent_id)
+        return result
 
     def delete_agent(self, agent_id: str) -> None:
         with self._lock:

@@ -23,6 +23,7 @@ from .runtime import STATE_CHANGED
 from .state import RobotState, VisualSource
 from .environmental import EnvironmentalState
 from .overlay import OverlayArbiter
+from .agent_visual_state import ActiveEyeIntent, EyeIntent
 from .attention import ATTENTION_CHANGED, AttentionKind
 from .presence import PERSON_ENTERED, PERSON_LEFT
 from .expression_reaction import (EXPRESSION_REACTION_COMPLETED, EXPRESSION_REACTION_REQUESTED,
@@ -76,6 +77,7 @@ class BehaviorEngine(Behavior):
         presence_led_left_duration_seconds: Optional[float] = None, presence_led_entered_direction: Optional[str] = None,
         presence_led_left_direction: Optional[str] = None,
         visual_state_supplier: Optional[Callable[[], RobotState]] = None,
+        eye_request_guard: Callable[[], str | None] | None = None,
         clock: Callable[[], float] = time.monotonic,
         rng: random.Random | None = None,
     ) -> None:
@@ -105,6 +107,11 @@ class BehaviorEngine(Behavior):
                                      imu_shake_reaction_duration_seconds, imu_impact_reaction_duration_seconds,
                                      imu_reaction_cooldown_seconds)
         self._clock = clock
+        self._eye_request_guard = eye_request_guard or (lambda: None)
+        self._eye_intents: dict[str, ActiveEyeIntent] = {}
+        self._agent_blinks_remaining = 0
+        self._agent_blink_next = 0.0
+        self._agent_blink_in_progress = False
         self._state = FaceState()
         self._robot_state = RobotState.IDLE
         self._visual_state_supplier = visual_state_supplier or (lambda: self._robot_state)
@@ -183,7 +190,78 @@ class BehaviorEngine(Behavior):
             expression = FaceExpression(manual["expression"])
             accent = expression_reaction_accent(expression)
             resolved = replace(resolved, expression=expression, accent=accent, reaction_strength=1.0)
+        resolved = self._apply_eye_intents(resolved, visual_state, self._clock())
         return replace(resolved, ambient_overlay=overlay).normalized()
+
+    def _eye_suppressor(self, visual_state: RobotState) -> str | None:
+        if self._robot_state is not RobotState.IDLE:
+            return self._robot_state.value
+        if visual_state not in {RobotState.IDLE, RobotState.THINKING}:
+            return visual_state.value
+        if self._motion_transient is not None or self._motion_state in {MotionState.SHAKE, MotionState.IMPACT}:
+            return "motion_alert"
+        if self._environmental_state in {EnvironmentalState.AIR_QUALITY_WARNING, EnvironmentalState.AIR_QUALITY_BAD}:
+            return "environment_alert"
+        return self._eye_request_guard()
+
+    def request_eye_intent(self, agent_id: str, intent: EyeIntent) -> dict:
+        """One latest request per gaze/pupil; one non-queued deliberate blink sequence."""
+        now = self._clock()
+        suppressor = self._eye_suppressor(self.visual_state)
+        self._prune_eye_intents(now, suppressor)
+        if intent.kind == "blink" and ("blink" in self._eye_intents or self._blink_phase is not BlinkPhase.OPEN):
+            suppressor = suppressor or "blink_busy"
+        if suppressor is not None:
+            return {"accepted": False, "effect": intent.kind, "remaining_expiry_ms": 0,
+                    "suppressed_by": suppressor}
+        self._eye_intents[intent.kind] = ActiveEyeIntent(agent_id, intent, now)
+        if intent.kind == "blink":
+            self._agent_blinks_remaining = int(intent.values[0])
+            self._agent_blink_next = now
+        return {"accepted": True, "effect": intent.kind, "remaining_expiry_ms": intent.duration_ms,
+                "suppressed_by": None}
+
+    def clear_eye_intents(self, agent_id: str | None = None) -> None:
+        for kind, active in tuple(self._eye_intents.items()):
+            if agent_id is None or active.agent_id == agent_id:
+                self._eye_intents.pop(kind)
+                if kind == "blink":
+                    self._agent_blinks_remaining = 0
+                    if self._agent_blink_in_progress:
+                        self._blink_phase = BlinkPhase.OPEN
+                        self._agent_blink_in_progress = False
+                        self._next_blink_at = self._clock() + self._rng.uniform(*self._blink_interval)
+
+    def _prune_eye_intents(self, now: float, suppressor: str | None) -> None:
+        if suppressor is not None:
+            self.clear_eye_intents()
+        else:
+            for kind, active in tuple(self._eye_intents.items()):
+                if now >= active.expires_at:
+                    if kind == "blink":
+                        self._agent_blinks_remaining = 0
+                        if self._agent_blink_in_progress:
+                            self._blink_phase = BlinkPhase.OPEN
+                            self._agent_blink_in_progress = False
+                            self._next_blink_at = now + self._rng.uniform(*self._blink_interval)
+                    self._eye_intents.pop(kind)
+
+    def _apply_eye_intents(self, state: FaceState, visual_state: RobotState, now: float) -> FaceState:
+        if not self._eye_intents:
+            return state
+        # Read-only projection: status readers may run outside the runtime loop.
+        if self._eye_suppressor(visual_state) is not None:
+            return replace(state, blink_phase=BlinkPhase.OPEN, blink_progress=0.0) if self._agent_blink_in_progress else state
+        gaze = self._eye_intents.get("gaze")
+        pupil = self._eye_intents.get("pupil")
+        if gaze and now < gaze.expires_at:
+            x, y = gaze.intent.values
+            amount = gaze.strength(now)
+            state = replace(state, pupil_x=state.pupil_x + (x-state.pupil_x)*amount,
+                            pupil_y=state.pupil_y + (y-state.pupil_y)*amount)
+        if pupil and now < pupil.expires_at:
+            state = replace(state, pupil_scale=1 + (pupil.intent.values[0]-1)*pupil.strength(now))
+        return state
 
     @property
     def robot_state(self) -> RobotState:
@@ -301,6 +379,7 @@ class BehaviorEngine(Behavior):
         self._task = asyncio.create_task(self._animation_loop(), name="behavior-engine")
 
     async def stop(self) -> None:
+        self.clear_eye_intents()
         for unsubscribe in self._unsubscribers:
             unsubscribe()
         self._unsubscribers = []
@@ -324,6 +403,8 @@ class BehaviorEngine(Behavior):
         except (KeyError, ValueError) as error:
             raise ValueError("A core.state_changed event must contain a valid current state.") from error
         self._robot_state = state
+        if state is not RobotState.IDLE:
+            self.clear_eye_intents()
         self._state = _face_state_for_robot_state(state)
         now = self._clock()
         # Personality is only an idle policy.  Keep the established system
@@ -590,7 +671,17 @@ class BehaviorEngine(Behavior):
         self._state = replace(self._state, expression=expression, accent=accent, reaction_strength=strength)
 
     def _advance_blink(self, now: float) -> None:
-        if self._blink_phase is BlinkPhase.OPEN and now >= self._next_blink_at:
+        if self._eye_intents:
+            self._prune_eye_intents(now, self._eye_suppressor(self.visual_state))
+        deliberate = (self._agent_blinks_remaining > 0 and now >= self._agent_blink_next)
+        if self._blink_phase is BlinkPhase.OPEN and deliberate:
+            self._blink_phase = BlinkPhase.CLOSING
+            self._blink_started_at = now
+            self._double_blink_pending = False
+            self._agent_blink_in_progress = True
+            self._agent_blinks_remaining -= 1
+            self._agent_blink_next = now + self._eye_intents["blink"].intent.values[1] / 1000
+        elif self._blink_phase is BlinkPhase.OPEN and now >= self._next_blink_at:
             self._blink_phase = BlinkPhase.CLOSING
             self._blink_started_at = now
             self._double_blink_pending = (self._robot_state is RobotState.IDLE
@@ -610,6 +701,10 @@ class BehaviorEngine(Behavior):
                 self._double_blink_pending = False
             else:
                 self._blink_phase = BlinkPhase.OPEN
+                if self._agent_blink_in_progress:
+                    self._agent_blink_in_progress = False
+                    if self._agent_blinks_remaining == 0:
+                        self._eye_intents.pop("blink", None)
                 interval = self._blink_interval if self._robot_state is RobotState.IDLE else self._default_blink_interval
                 self._next_blink_at = now + self._rng.uniform(*interval)
         elif self._blink_phase is BlinkPhase.DOUBLE_PAUSE and now - self._blink_started_at >= self._double_blink_pause_at:

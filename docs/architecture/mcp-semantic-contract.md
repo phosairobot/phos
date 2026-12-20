@@ -28,6 +28,7 @@ runtime per client, expose providers, or move authorization into a bridge.
 | `phos_get_presence`, `phos_get_attention`, `phos_get_observed_expression`, `phos_get_visible_objects` | Qualified perception, including on-demand object labels; `read_perception` |
 | `phos_get_camera_snapshot`, `phos_capture_camera_snapshot`, `phos://vision/snapshot` | Privacy-bounded JPEG reads; dedicated `read_camera_snapshot` plus existing privacy/rate/capability guards |
 | `phos_set_expression` | Supported semantic expression; `control_expression` |
+| `phos_set_eye_gaze`, `phos_set_pupil_size`, `phos_blink` | Bounded local eye intent; `control_expression` and verified bearer |
 | `phos_set_state` | Identity-scoped expiring thinking lease or idle release; `control_visual_state`; not arbitrary Core state |
 | `phos_speak` | Bounded semantic text via existing TTS/playback service; `control_voice` |
 | `phos_sleep`, `phos_wake` | Normal semantic state transitions; `control_sleep` |

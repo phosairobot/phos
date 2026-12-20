@@ -28,6 +28,7 @@ from robot.semantics import VisualSource
 from robot.core.environmental import AirQualityOverlay, EnvironmentalState, TemperatureOverlay
 from robot.core.runtime import STATE_CHANGED
 from robot.core.behavior_engine import ENVIRONMENTAL_STATE_CHANGED, IMU_MOTION_STATE
+from robot.core.agent_visual_state import EyeIntent
 from robot.core.presence import PRESENCE_CHANGED, PERSON_ENTERED, PERSON_LEFT
 from robot.core.attention import (ATTENTION_CHANGED, ATTENTION_TARGET_ACQUIRED,
                                   ATTENTION_TARGET_CHANGED, ATTENTION_TARGET_LOST)
@@ -2770,6 +2771,33 @@ class PhosApplicationService:
         except RuntimeError as error:
             raise ApplicationError("runtime_unavailable", "PHOS visual-state service is unavailable.", status=503) from error
         return asdict(result)
+
+    async def request_agent_eye_intent(self, agent_id: str, kind: str, values: dict) -> dict:
+        """Validate and submit intent on the runtime loop; never await animation."""
+        try:
+            intent = EyeIntent.validate(kind, values)
+        except ValueError as error:
+            raise ApplicationError("invalid_eye_intent", str(error)) from error
+        loop = getattr(self._runtime, "_loop", None)
+        if not self._core.is_running or loop is None or not loop.is_running():
+            raise ApplicationError("runtime_unavailable", "PHOS runtime is not running.", status=503)
+
+        async def accept():
+            if not self._core.is_running:
+                raise ApplicationError("runtime_unavailable", "PHOS runtime is not running.", status=503)
+            result = self._behavior.request_eye_intent(agent_id, intent)
+            output_mode = getattr(self._runtime, "eye_output_mode", lambda: "unknown")()
+            return {**result, "output_mode": output_mode}
+
+        if loop is asyncio.get_running_loop():
+            return await accept()
+        return await asyncio.wrap_future(asyncio.run_coroutine_threadsafe(accept(), loop))
+
+    def clear_agent_eye_intents(self, agent_id: str) -> None:
+        """Revoke transient requests on the existing runtime event loop."""
+        loop = getattr(self._runtime, "_loop", None)
+        if loop is not None and loop.is_running():
+            loop.call_soon_threadsafe(self._behavior.clear_eye_intents, agent_id)
 
     async def wait_for_agent_visual_appearance(self) -> None:
         """Wait for already-requested appearance work at the display boundary."""

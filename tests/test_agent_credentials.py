@@ -514,3 +514,15 @@ def test_default_agent_change_persists_publishes_and_releases_previous_default(t
         management.delete_agent("observer")
     with pytest.raises(AgentManagementError, match="unknown_agent"):
         management.set_default_agent("missing")
+
+
+def test_eye_intent_revocation_follows_credential_and_permission_changes(tmp_path):
+    management, _ = _skin_management(tmp_path)
+    management.create_agent("eye-agent", "Eye Agent", "standard")
+    management.create_credential("eye-agent")
+    revoked = []
+    management.register_eye_intent_revoker(revoked.append)
+    management.rotate_credential("eye-agent")
+    management.update_agent("eye-agent", "Eye Agent", "observer")
+    management.revoke_credential("eye-agent")
+    assert revoked == ["eye-agent", "eye-agent", "eye-agent"]
