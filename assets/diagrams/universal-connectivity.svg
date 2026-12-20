@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="630" viewBox="0 0 620 630" role="img" aria-labelledby="universal_connectivity_title universal_connectivity_desc">
+<title id="universal_connectivity_title">Supported connectivity</title>
+<desc id="universal_connectivity_desc">Native Pi adapters, phos-hw v1, MQTT and ESPHome feed mapped observations through PHOS to MCP. Network providers are read-only; outputs use a separate authorized local tool path.</desc>
+<defs><marker id="universal_connectivity_arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="#8B5CF6"/></marker></defs>
+<rect x="18" y="28" width="143" height="87" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="89.5" y="63" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" text-anchor="middle">PI NATIVE</text>
+<text x="89.5" y="90" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Local sensors</text>
+<rect x="165" y="28" width="143" height="87" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="236.5" y="63" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" text-anchor="middle">PHOS-HW V1</text>
+<text x="236.5" y="90" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Serial + LED</text>
+<rect x="312" y="28" width="143" height="87" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="383.5" y="63" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" text-anchor="middle">MQTT</text>
+<text x="383.5" y="90" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Read only</text>
+<rect x="459" y="28" width="143" height="87" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="530.5" y="63" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="16" font-weight="700" text-anchor="middle">ESPHOME</text>
+<text x="530.5" y="90" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Read only</text>
+<path d="M89 118 L89 143" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M236 118 L236 143" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M383 118 L383 143" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M530 118 L530 143" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M89 143 L530 143" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M310 143 L310 171" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#universal_connectivity_arrow)"/>
+<rect x="75" y="185" width="470" height="90" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="310.0" y="220" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="middle">PHOS PROVIDER BOUNDARY</text>
+<text x="310.0" y="247" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Validation · external approval where required</text>
+<path d="M310 278 L310 306" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#universal_connectivity_arrow)"/>
+<rect x="75" y="321" width="470" height="76" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="310.0" y="352.92" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">SEMANTIC PHYSICAL CONTEXT</text>
+<text x="310.0" y="379.92" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Qualified current view</text>
+<path d="M310 400 L310 426" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#universal_connectivity_arrow)"/>
+<rect x="240" y="439" width="140" height="43" rx="14" fill="#10264B" stroke="#1976FF" stroke-width="2"/>
+<text x="310.0" y="466.28" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="17" font-weight="700" text-anchor="middle">MCP</text>
+<path d="M310 485 L310 509" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#universal_connectivity_arrow)"/>
+<rect x="135" y="523" width="350" height="54" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="310.0" y="556.12" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">EXTERNAL AI AGENT / HOST</text>
+<rect x="75" y="591" width="470" height="27" rx="14" fill="#0B1730" stroke="#A9BBD2" stroke-width="2"/>
+<text x="310.0" y="608.58" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="700" text-anchor="middle">Local outputs: separate authorized PHOS tool path</text>
+</svg>

@@ -1,0 +1,38 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="620" height="630" viewBox="0 0 620 630" role="img" aria-labelledby="semantic_perception_title semantic_perception_desc">
+<title id="semantic_perception_title">Semantic perception</title>
+<desc id="semantic_perception_desc">Supported physical and mapped external observations converge on local PHOS processing, then become qualified semantic context for authorized MCP reads. Camera snapshots remain a separate capability.</desc>
+<defs><marker id="semantic_perception_arrow" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path d="M1 1L9 5L1 9Z" fill="#8B5CF6"/></marker></defs>
+<rect x="18" y="22" width="143" height="84" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="89.5" y="57" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" text-anchor="middle">Environment</text>
+<text x="89.5" y="84" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Measurements</text>
+<rect x="165" y="22" width="143" height="84" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="236.5" y="57" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" text-anchor="middle">Motion</text>
+<text x="236.5" y="84" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Observations</text>
+<rect x="312" y="22" width="143" height="84" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="383.5" y="57" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" text-anchor="middle">Local vision</text>
+<text x="383.5" y="84" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Presence</text>
+<rect x="459" y="22" width="143" height="84" rx="14" fill="#101F3E" stroke="#8B5CF6" stroke-width="2"/>
+<text x="530.5" y="57" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="700" text-anchor="middle">External</text>
+<text x="530.5" y="84" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="400" text-anchor="middle">Mapped sources</text>
+<path d="M89 108 L89 137" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M236 108 L236 137" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M383 108 L383 137" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M530 108 L530 137" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M89 137 L530 137" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
+<path d="M310 137 L310 165" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#semantic_perception_arrow)"/>
+<rect x="55" y="180" width="510" height="106" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="310.0" y="215" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="20" font-weight="700" text-anchor="middle">PHOS · LOCAL PROCESSING</text>
+<text x="310.0" y="242" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" text-anchor="middle">Source-specific validation and interpretation</text>
+<text x="310.0" y="264" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" text-anchor="middle">Mapped external sources require approval</text>
+<path d="M310 289 L310 318" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#semantic_perception_arrow)"/>
+<rect x="55" y="334" width="510" height="125" rx="14" fill="#0B1730" stroke="#49E7FF" stroke-width="2"/>
+<text x="310.0" y="369" fill="#49E7FF" font-family="Arial, Helvetica, sans-serif" font-size="19" font-weight="700" text-anchor="middle">SEMANTIC PHYSICAL CONTEXT</text>
+<text x="310.0" y="396" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" text-anchor="middle">28.4 °C · environmental sensor · current</text>
+<text x="310.0" y="418" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="15" font-weight="400" text-anchor="middle">Source · availability · freshness · validity*</text>
+<path d="M310 462 L310 491" fill="none" stroke="#8B5CF6" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round" marker-end="url(#semantic_perception_arrow)"/>
+<rect x="110" y="506" width="400" height="65" rx="14" fill="#10264B" stroke="#1976FF" stroke-width="2"/>
+<text x="310.0" y="533.3" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="18" font-weight="700" text-anchor="middle">AUTHORIZED MCP ACCESS</text>
+<text x="310.0" y="560.3" fill="#A9BBD2" font-family="Arial, Helvetica, sans-serif" font-size="14" font-weight="400" text-anchor="middle">Resource or semantic tool read</text>
+<rect x="55" y="585" width="510" height="35" rx="14" fill="#0B1730" stroke="#A9BBD2" stroke-width="2"/>
+<text x="310.0" y="606.92" fill="#EEF6FF" font-family="Arial, Helvetica, sans-serif" font-size="13" font-weight="700" text-anchor="middle">* Metadata varies by observation type; snapshots are separate.</text>
+</svg>
