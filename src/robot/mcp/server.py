@@ -21,6 +21,7 @@ from robot.services import request_timing
 logger = logging.getLogger(__name__)
 _REQUEST_IDENTITY: ContextVar[AgentIdentity | None] = ContextVar("mcp_request_identity", default=None)
 _REQUEST_WITHOUT_AUTHORIZATION: ContextVar[bool] = ContextVar("mcp_request_without_authorization", default=False)
+PHOS_MCP_AUTHENTICATION_ERROR_CODE = -32010
 
 
 MCP_TOOL_NAMES = frozenset({
@@ -371,7 +372,8 @@ def create_mcp_server(agent_service: AgentApplicationService, *, subscriptions=N
                 # client receives the stable public contract without credentials.
                 if str(error) != "authentication_failed":
                     raise
-                raise MCPError(code=-32001, message="authentication_failed") from None
+                raise MCPError(code=PHOS_MCP_AUTHENTICATION_ERROR_CODE,
+                               message="authentication_failed") from None
             token = _REQUEST_IDENTITY.set(identity)
             headers = getattr(getattr(request_context, "request", None), "headers", None) or {}
             authorization_token = _REQUEST_WITHOUT_AUTHORIZATION.set(
