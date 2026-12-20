@@ -18,9 +18,15 @@ def test_shared_decoder_supports_six_and_eight_outputs_and_filtering():
     assert decode_outputs(outputs(),np=np)[0].confidence == pytest.approx(.9)
     assert decode_outputs(outputs(score=.2),confidence=.35,np=np) == []
 
+def test_shared_decoder_pairs_classification_and_regression_by_stride():
+    interleaved=outputs((8,16,32))
+    grouped=[interleaved[0],interleaved[2],interleaved[4],
+             interleaved[1],interleaved[3],interleaved[5]]
+    assert decode_outputs(grouped,np=np)[0].label == "car"
+
 def test_shared_decoder_rejects_invalid_layouts_and_limits_results():
     with pytest.raises(NanoDetInferenceError): decode_outputs(outputs()[:-1],np=np)
-    bad=outputs(); bad[0],bad[1]=bad[1],bad[0]
+    bad=outputs(); bad[1]=bad[0].copy()
     with pytest.raises(NanoDetInferenceError): decode_outputs(bad,np=np)
     many=outputs(); many[0][0,100,1]=.8
     assert len(decode_outputs(many,limit=1,np=np)) == 1

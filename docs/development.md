@@ -15,17 +15,15 @@ Use interfaces and fakes/mocks for hardware.
 
 ## Start contributing
 
-This repository does not define a single reproducible environment for every
-optional subsystem. The package metadata declares Python `>=3.10`: the base
-source uses Python 3.10 union syntax. Feature requirements are intentionally
-more specific:
+Python **3.11+** is the package metadata minimum and the verified baseline for
+the workstation installation. Optional subsystem dependencies may impose
+additional platform-specific requirements:
 
 | Scope | Minimum Python | Support status |
 | --- | --- | --- |
-| Base package and MQTT | 3.10 | Metadata-compatible; the MQTT library itself supports older Python, but PHOS does not. |
-| Vision and voice extras | 3.10 | Platform/provider dependencies still determine whether the feature can run. Python 3.13 additionally installs `audioop-lts`. |
-| MCP and ESPHome Native API extras | 3.11 | Enforced by dependency markers. |
-| Full Raspberry Pi installer, CI, and documented Pi baseline | 3.11 | The installer enforces this version; this is the tested baseline. |
+| Standard package and workstation CI | 3.11 | Package metadata requires 3.11 or newer; installed-package CI currently verifies Python 3.11. |
+| Optional hardware, vision and voice providers | 3.11+ | Platform/provider dependencies determine whether each feature can run. Python 3.13 additionally installs `audioop-lts`. |
+| Full Raspberry Pi installer and documented Pi baseline | 3.11 | The installer enforces this version; this is the documented hardware baseline. |
 
 The Raspberry Pi OS installation has platform-specific camera and hardware
 dependencies; a workstation can run hardware-independent tests and selected
@@ -149,6 +147,21 @@ contains these top-level sections: `web`, `mqtt`, `esphome`, `mcp`, `agents`,
 and `logging`. Optional capabilities are controlled by their configuration;
 their presence in the schema does not mean they are enabled.
 
+`display.backend` selects `auto`, `tk`, or `memory`. `auto` probes Tk in an
+isolated subprocess with a bounded timeout, exercising the configured
+fullscreen mode: it selects Tk when graphical initialization succeeds and the
+memory display otherwise. The selection does
+not inspect simulation settings. The probe handles native Tk initialization
+failure without risking the main process, but a successful probe cannot
+guarantee that the graphical session remains available later. Choose `memory`
+for deterministic headless operation; it does not enable simulated
+observations. Choose `tk` to explicitly require graphical output. Simulation
+does not require headless execution, and headless execution is not a simulation
+mode. Workflows that require headless operation must select `memory` explicitly.
+The explicit `tk` choice bypasses auto-detection and should be used when
+graphical rendering is required and startup should fail if it cannot be
+provided. This setting takes effect at startup and requires a PHOS restart.
+
 See [the canonical file](https://github.com/phosairobot/phos/blob/main/config/phos.yaml)
 for the complete structure and defaults. To start from the repository root:
 
@@ -190,6 +203,19 @@ ENS160 and AHT21 are controller-acquired. `sensors.ens160` configures the contro
 Values/defaults are maintained in `config/phos.yaml`. All numeric values must be
 finite; booleans must be YAML booleans, not quoted strings or numbers.
 
+When a configured physical source is first saved, `ConfigRepository` may add
+`physical_context._evidence_revisions` to the same atomic YAML file. This is
+internal evidence-fencing metadata, not an editable runtime setting. It holds
+a bounded entry for each active source assignment and a monotonic counter.
+Changing or recreating an assignment advances only that source's revision;
+renaming a Location by stable ID or editing unrelated settings preserves it.
+Older YAML without this member remains valid and starts existing assignments
+at revision zero. Its first canonical save assigns revisions to existing
+sources, conservatively requiring new readings once during migration. The
+public `RuntimeConfig.to_dict()` and configuration editor
+omit the internal member. A reading accepted before its assignment revision
+was activated cannot support a spatial assessment; native history is unchanged.
+
 | Section                  | Fields and purpose                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `sensors.environmental`  | `type`: `"bme280"` or `"bmp280"`; `enabled`: boolean; `i2c_address`: string `"0x76"` or `"0x77"` on bus 1; `poll_interval_seconds`: finite 1–3600 seconds; `stale_after_seconds`: finite, greater than poll interval and at most 86400 seconds. Freshness is evaluated independently for this sensor family and applies to either local or controller providers; set it comfortably above the controller publication interval when controller-backed. All five require PHOS restart. |
@@ -202,7 +228,7 @@ finite; booleans must be YAML booleans, not quoted strings or numbers.
 | `web`                    | `enabled`: start the administration worker; `host`: IPv4/IPv6 bind address; `port`: integer 1–65535. See the [web manual](web-administration.md).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `display`                | `width`, `height`: positive integer pixel dimensions; `fps`: positive integer display cadence; `fullscreen`: fullscreen startup; `transition_seconds`: positive renderer interpolation duration; `iris_color`: canonical `#RRGGBB`; existing presets cyan, blue, green, turquoise, amber, violet and white are accepted as compatibility input and normalized. `eye_shape` is `classic_oval`, `round`, `expressive`, `angular`, or `compact`; effective Skins supply it through the shared appearance lifecycle. `base_visual_source` is `manual`, `environment`, or `state`. `environment_overlays_enabled` controls semantic sweat/snow/haze decorations; they never change eye geometry, iris, or LED output. These display fields are live-reloadable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | `behavior`               | `blink_interval_seconds`, `gaze_interval_seconds`: positive ascending `[minimum, maximum]` timing ranges; `face_gaze_smoothing`: gaze smoothing coefficient in (0,1]; `reaction_decay_per_second`: positive visual reaction decay.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `vision`                 | `face_tracking_enabled`: camera/tracking without expression inference; `camera_resolution`: positive integer `[width,height]`; `capture_fps`, `detection_fps`: positive capture/detection cadences. `camera_preview` controls optional display-only picture-in-picture, disabled by default; all its fields (enabled, corner position, scale 0.1–0.4, maximum FPS 1–10 and three diagnostic toggles) are live-reloadable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `vision`                 | `camera_provider`: `auto`, `opencv` or `picamera2`; auto selects Picamera2 on Raspberry Pi and OpenCV elsewhere, and provider changes require restart. Workstation OpenCV is installed through the optional `webcam` extra; Raspberry Pi continues using OS OpenCV and Picamera2. `face_tracking_enabled`: camera/tracking without expression inference; `camera_resolution`: `auto` or a positive integer `[width,height]` pair; workstation first-run configuration uses `auto`, while existing/Pi configurations retain explicit values; `capture_fps`, `detection_fps`: positive capture/detection cadences. `camera_preview` controls optional display-only picture-in-picture, disabled by default; all its fields (enabled, corner position, scale 0.1–0.4, maximum FPS 1–10 and three diagnostic toggles) are live-reloadable.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `vision.detector`        | `cascade_path`: custom readable Haar file or null for existing platform discovery; `scale_factor`: pyramid scale greater than 1; `min_neighbors`: nonnegative integer detection support; `min_size`: positive pixel pair no larger than the camera resolution.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `expression`             | `enabled`: expression processing, also enabling local tracking; `provider`: local/aws; `inference_fps`: positive local inference/cloud polling cadence; `crop_margin`: extra square-crop margin per side in [0,0.5].                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | `expression.smoothing`   | `minimum_confidence`: additional evidence floor in [0,1]; `minimum_observations`: positive integer count of distinct samples; `local_maximum_gap_seconds`: positive maximum gap for local evidence; `neutral_enabled`: enable neutral perception only after calibration. Cloud maximum gap is derived from its TTL.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                              |
@@ -249,6 +275,38 @@ A null JSON region defers resolution to the external environment/SDK. Parsing
 never imports boto3, searches for credentials or contacts AWS.
 
 ### Validation, precedence and migration
+
+### MCP timing diagnostics
+
+Temporary MCP request timing can be enabled by setting
+`logging.mcp_timing_diagnostics: true` in the canonical YAML and restarting PHOS.
+It is `false` by default; set it back to `false` and restart to disable it.
+The INFO-level `PHOS MCP TIMING` line records one numeric request ID and only
+monotonic elapsed wall/process CPU durations for `phos_get_presence` and
+`phos_get_physical_context`. Markers include request arrival, middleware and
+handler entry/completion, permission and application work, and HTTP response
+start/first body/final body sent. Physical Context adds configuration load,
+source projection, sensor snapshot, and assessment durations. The response
+start can precede the handler on the default SSE transport. Process CPU time
+includes other PHOS threads, so it is not per-request CPU attribution.
+Each span also records calling-thread CPU time, count, and maximum duration;
+repeated configuration loads are summed and counted. `accepted_activity`
+contains appearance arbitration and its lifecycle reconciliation, including
+their YAML loads. `sdk_dispatch_entry` and `sdk_dispatch_complete` surround
+the SDK's validation, worker handoff, callback, and result conversion. The
+interval after `sdk_dispatch_complete` through `http_final_body_sent` includes
+streaming and HTTP serialization visible to ASGI. `http_final_body_sent`
+records completion of the ASGI send call, not delivery to the client socket.
+Appearance reconciliation resolves display and LED palette from one validated
+configuration snapshot. Candidate arbitration still reloads the canonical YAML
+for each accepted activity; no configuration is cached across requests. On a
+steady successful read, activity normally performs two complete configuration
+loads rather than three. Physical Context has its own separate load.
+
+The locally installed MCP SDK exposes `json_response=True` on
+`MCPServer.streamable_http_app`; PHOS production remains on its default SSE
+setting. Compare JSON response only in a separate diagnostic process using
+the same server factory and configuration, without changing production transport.
 
 ### MCP agent configuration
 

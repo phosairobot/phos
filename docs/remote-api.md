@@ -28,9 +28,9 @@ redirects. A session that still must change its initial password receives JSON
 This API is an authenticated Web Admin adapter, not an independent bearer-token
 integration identity. The `/api/v1` blueprint is explicitly exempted from the
 Flask-WTF CSRF validator; do not assume the CSRF protection on Web Admin forms
-also applies to JSON API mutations. This is a security-review limitation, not
-a claim that the session cookie is an API token. See the private Step 12 audit
-for source evidence and the recommended separate review.
+also applies to JSON API mutations. This is a documented security limitation,
+not a claim that the session cookie is an API token. Review this boundary before
+exposing the API beyond loopback.
 
 The listener uses canonical `web.host` and `web.port` configuration and requires
 a restart after changes. The committed configuration is loopback `127.0.0.1` on

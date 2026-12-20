@@ -501,7 +501,7 @@ def test_runtime_native_ingress_preserves_context_history_and_mcp_contracts():
             await reads.put(frame("motion_update", {"state": "moving", "intensity": "low"}))
             await eventually(lambda: application.get_physical_context()["motion"]["motion_state"] == "moving")
             context = adapter.get_physical_context()
-            assert set(context) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression", "external_observations"}
+            assert set(context) == {"robot", "environment", "air_quality", "motion", "presence", "attention", "observed_expression", "external_observations", "locations", "physical_sources", "assessments"}
             assert context["external_observations"] == []
             assert context["environment"]["temperature_c"] == 23
             assert context["air_quality"]["eco2_ppm"] == 400

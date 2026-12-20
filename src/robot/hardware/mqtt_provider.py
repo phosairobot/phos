@@ -584,7 +584,7 @@ class MqttPhysicalProvider:
 
         return self.review_discovery_candidate(candidate_id, revision, apply)
 
-    def delete_discovery_candidate(self, candidate_id, revision):
+    def delete_discovery_candidate(self, candidate_id, revision, before_delete=None):
         """Forget an unapproved candidate locally; never publish to MQTT.
 
         A retained configuration announcement remains broker-owned and can be
@@ -595,6 +595,8 @@ class MqttPhysicalProvider:
         def apply(_candidate, _current):
             if candidate_id in self._approvals:
                 raise ValueError("candidate_approved")
+            if before_delete is not None:
+                before_delete()
             self._candidates.pop(candidate_id, None)
             self._candidate_edits.pop(candidate_id, None)
             self._candidate_rejections.discard(candidate_id)
@@ -1035,7 +1037,6 @@ class MqttPhysicalProvider:
                     {"quantity": quantity, "value": value, "unit": mapping["unit"]},
                     device_id=mapping.get("device_id"),
                     entity_id=mapping.get("entity_id"),
-                    zone=mapping.get("zone"),
                     status=ObservationStatus.AVAILABLE,
                     observed_at=observed,
                     clock_domain=clock_domain,
@@ -1072,7 +1073,6 @@ class MqttPhysicalProvider:
             },
             device_id=mapping.get("device_id"),
             entity_id=mapping.get("entity_id"),
-            zone=mapping.get("zone"),
             status=status,
             provenance=("mqtt",),
         )

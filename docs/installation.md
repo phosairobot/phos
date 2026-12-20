@@ -19,9 +19,8 @@ OS release is not pinned in this repository. The installer checks a Debian-like
 OS and `armv7l` or `aarch64`, but those broad checks do not establish support for
 every accepted distribution, board or Python version. CI uses Python 3.11;
 repository hardware reports do not establish a complete Python-version matrix.
-Package metadata declares Python 3.10 or newer because the base source uses
-Python 3.10 syntax. MCP and ESPHome extras require Python 3.11 or newer. The
-unified installer installs all extras and therefore enforces Python 3.11+ before
+Package metadata requires Python 3.11 or newer. The unified installer installs
+all extras and therefore enforces Python 3.11+ before
 creating or reusing its virtual environment. Its smoke check imports
 `aioesphomeapi` and `zeroconf` because that complete installation includes
 ESPHome. The recommended production launch is the user systemd service below;
@@ -124,13 +123,15 @@ dynamic ESPHome discovery controls in the UI. See the
 
 ### OpenCV provider invariant
 
-PHOS intentionally uses the Raspberry Pi OS `python3-opencv` package as its
-only `cv2` provider, inherited by `.venv` through `--system-site-packages`.
-`.[all]` must not install `opencv-python`, `opencv-python-headless`, or an
-OpenCV contrib wheel: those distributions overwrite the same `cv2` namespace
-and can leave Haar cascades or binary modules mismatched. PHOS uses OpenCV for
-Haar detection and DNN/ONNX processing, not HighGUI windows; the face display
-is Tk.
+On Raspberry Pi, PHOS intentionally uses the Raspberry Pi OS
+`python3-opencv` package as its only `cv2` provider, inherited by `.venv`
+through `--system-site-packages`. The Pi installation and `.[all]` must not
+install `opencv-python`, `opencv-python-headless`, or an OpenCV contrib wheel:
+those distributions overwrite the same `cv2` namespace and can leave Haar
+cascades or binary modules mismatched. Workstation webcam support is a separate
+optional `webcam` extra and must not be installed in the Pi system-site venv.
+PHOS uses OpenCV for capture, Haar detection and DNN/ONNX processing, not
+HighGUI windows; the face display is Tk.
 The accepted PHOS runtime range is OpenCV `>=4.10,<5`; it is enforced by the
 installer smoke check because the Debian package, rather than PyPI metadata,
 owns that version selection. NumPy remains system/package-manager compatible;
@@ -250,9 +251,31 @@ for the provider-specific setup and physical-validation limits.
 
 ## Local ONNX expression model
 
-The unified installer downloads and verifies the configured MobileFaceNet model
-unless the local copy already has the expected checksum. For manual installation,
-prepare it with:
+On an installed workstation, open **Runtime → Expression** in Web Admin and
+choose **Download verified model**. PHOS downloads only the built-in OpenCV Zoo
+MobileFaceNet FP32 artifact after that explicit action, verifies its pinned
+artifact SHA-256, checks that the installed OpenCV DNN provider can load it, and
+stores it under the persistent PHOS data directory:
+`<PHOS data directory>/models/expression/`. The matching Apache-2.0 license and
+model attribution are stored beside it. This location is independent of the
+working directory and Python environment, and survives PHOS upgrades. The model
+is optional and is not included in the standard package. Downloading it does not
+enable camera capture or expression recognition.
+
+The model download requires network access. If the machine is offline, the
+download action reports that it could not reach the trusted source and can be
+retried later. A custom model path is preserved. Configure a custom local model
+through the existing `expression.local` settings and retain its matching labels
+and preprocessing; no arbitrary URL or destination is accepted by the managed
+download action. The verified model has SHA-256
+`4f61307602fc089ce20488a31d4e4614e3c9753a7d6c41578c854858b183e1a9` and is
+licensed under Apache-2.0 by OpenCV Zoo. Model accuracy limitations are recorded
+in [model evaluation](vision-model-evaluation.md).
+
+On Raspberry Pi, the existing installer continues to download and verify the
+model at the existing repository-relative location. Existing configurations and
+the manual source-install procedure remain unchanged. For a manual Pi/source
+installation, prepare it with:
 
 ```bash
 cd ~/phos
@@ -273,13 +296,25 @@ configuration source.
 
 ## Optional NanoDet object-awareness model
 
-Object awareness is disabled by default and does not download a model. To enable
-it, install the OpenCV Zoo NanoDet-m-plus-1.5x_416 FP32 ONNX asset locally,
-verify SHA-256 `4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`,
-and set `object_awareness.model_path` to that readable file. Set
-`object_awareness.enabled: true` only when VisionPipeline is otherwise active;
-requests require `read_perception`. See [MCP](mcp.md#object-awareness) for the
-model license, on-demand behavior, and error contract.
+Object awareness is disabled by default and never downloads a model during
+installation or startup. On workstation installs with the `webcam` extra,
+open **Runtime → Vision → Object Recognition** in Web Admin and choose
+**Download verified model**. PHOS accepts only the pinned OpenCV Zoo NanoDet
+`NanoDet-m-plus-1.5x_416` FP32 ONNX artifact, verifies SHA-256
+`4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186`, checks
+that OpenCV DNN can load it, and stores the model and Apache-2.0 attribution in
+`<PHOS data directory>/models/object_awareness/`. The download is explicit,
+persists across package upgrades, and does not enable Object Awareness or the
+camera. Enable Object Awareness separately in the same section. Its authorized
+MCP operation remains on-demand and requires `read_perception`; it reuses the
+existing VisionPipeline camera frame and does not record or upload images.
+
+Existing custom model paths are preserved. Raspberry Pi and source deployments
+can continue using their existing configured model locations; no model is
+moved or replaced. The managed model is optional and is not included in the
+Python distribution. A network connection is required to download it. See
+[MCP](mcp.md#object-awareness) for the model license, on-demand behavior, and
+error contract.
 
 ## Start PHOS
 

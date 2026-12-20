@@ -11,6 +11,7 @@ import logging
 import time
 
 from .agent_identity import AgentIdentity, AgentRegistryProvider
+from .request_timing import stage
 
 
 logger = logging.getLogger(__name__)
@@ -49,8 +50,9 @@ class AgentAppearanceActivityTracker:
 
     def record(self, identity: AgentIdentity) -> bool:
         """Refresh only a canonical registered identity's shared lease."""
-        registry = self._provider.get()
-        registered = registry.get(identity.id) if isinstance(identity, AgentIdentity) else None
+        with stage("activity_registry_lookup"):
+            registry = self._provider.get()
+            registered = registry.get(identity.id) if isinstance(identity, AgentIdentity) else None
         # The MCP adapter passes the exact object returned by the trusted
         # registry-backed authenticator.  Do not accept a lookalike identity
         # constructed from client-controlled fields.
@@ -58,7 +60,8 @@ class AgentAppearanceActivityTracker:
             return False
         with self._lock:
             self._leases[identity.id] = self._clock()
-        self.recompute(reason="agent_request")
+        with stage("activity_recompute"):
+            self.recompute(reason="agent_request")
         return True
 
     def record_anonymous_mcp(self) -> bool:
@@ -71,7 +74,8 @@ class AgentAppearanceActivityTracker:
         """
         with self._lock:
             self._leases["anonymous-mcp"] = self._clock()
-        self.recompute(reason="anonymous_mcp_request")
+        with stage("activity_recompute"):
+            self.recompute(reason="anonymous_mcp_request")
         return True
 
     def forget(self, agent_id: str) -> None:
@@ -100,7 +104,8 @@ class AgentAppearanceActivityTracker:
         self.recompute(reason="lease_expiry")
 
     def _compute_locked(self) -> dict:
-        supplied = self._candidate_supplier()
+        with stage("appearance_candidate_supplier"):
+            supplied = self._candidate_supplier()
         mode = supplied["mode"]
         now = self._clock()
         agents, active = [], []
@@ -149,14 +154,17 @@ class AgentAppearanceActivityTracker:
 
     def recompute(self, *, notify=True, reason="unspecified") -> dict:
         with self._lock:
-            self._result = self._compute_locked()
-            self._schedule_locked(self._result["next_expiry_monotonic"])
+            with stage("appearance_arbitration_compute"):
+                self._result = self._compute_locked()
+            with stage("appearance_timer_schedule"):
+                self._schedule_locked(self._result["next_expiry_monotonic"])
             result, callback = dict(self._result), self._on_change if notify else None
         if callback is not None:
             logger.debug("PHOS APPEARANCE activity reason=%s mode=%s selected_agent=%s next_expiry=%.6f",
                          reason, result["mode"], result["selected_agent_id"],
                          result["next_expiry_monotonic"] if result["next_expiry_monotonic"] is not None else -1.0)
-            callback(result)
+            with stage("appearance_change_callback"):
+                callback(result)
         return result
 
     def status(self) -> dict:

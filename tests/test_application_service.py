@@ -155,7 +155,7 @@ def test_esphome_device_actions_preserve_identity_and_revoke_endpoint_authorizat
     assert repository.load().to_dict()["esphome"]["devices"] == []
 
 
-def test_zone_only_edit_persists_metadata_without_changing_provider_or_mapping_authorization(esphome_candidate_persistence):
+def test_legacy_zone_edit_is_rejected_without_changing_provider_or_mapping(esphome_candidate_persistence):
     service, runtime, repository, _secrets, proposal = esphome_candidate_persistence
     service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
     document = repository.load().to_dict()
@@ -168,20 +168,109 @@ def test_zone_only_edit_persists_metadata_without_changing_provider_or_mapping_a
     def revision():
         return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
 
-    result = service.esphome_device_action({"provider_id": proposal["device"]["id"], "action": "edit", "revision": revision(),
-        "device": {"display_name": "Kitchen", "host": "192.0.2.8", "port": 6053, "zone": "salotto"}})
+    with pytest.raises(ApplicationError, match="device edit is invalid"):
+        service.esphome_device_action({"provider_id": proposal["device"]["id"], "action": "edit", "revision": revision(),
+            "device": {"display_name": "Kitchen", "host": "192.0.2.8", "port": 6053, "zone": "salotto"}})
     saved = repository.load().to_dict()["esphome"]["devices"][0]
-    assert result["applied"] and not result["authorization_invalidated"]
-    assert saved["zone"] == "salotto" and saved["id"] == proposal["device"]["id"]
+    assert "zone" not in saved and saved["id"] == proposal["device"]["id"]
     assert saved["mappings"] == [mapping]
     assert f"{saved['id']}/{mapping['id']}/1-1" == f"{proposal['device']['id']}/{mapping['id']}/1-1"
     assert saved["encryption_key_ref"] == proposal["device"]["encryption_key_ref"]
 
-    result = service.esphome_device_action({"provider_id": saved["id"], "action": "edit", "revision": revision(),
-        "device": {"display_name": "Kitchen", "host": "192.0.2.8", "port": 6053, "zone": ""}})
-    assert result["applied"]
-    assert repository.load().to_dict()["esphome"]["devices"][0]["zone"] is None
     assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"] == [mapping]
+
+
+def test_esphome_device_location_bulk_save_is_atomic_and_does_not_apply_provider(esphome_candidate_persistence, monkeypatch):
+    import copy, hashlib, json
+    service, runtime, repository, _secrets, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    document = repository.load().to_dict()
+    device = document["esphome"]["devices"][0]
+    device["mappings"] = [
+        {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+         "quantity": "temperature_c", "unit": "c", "enabled": False, "stale_after_seconds": 30, "value_map": None},
+        {"id": "humidity", "entity_key": 2, "entity_type": "numeric_sensor", "display_name": "Humidity",
+         "quantity": "humidity_percent", "unit": "%rh", "enabled": False, "stale_after_seconds": 30, "value_map": None},
+    ]
+    other = copy.deepcopy(device)
+    other["id"], other["host"] = "esphome-other", "192.0.2.9"
+    document["esphome"]["devices"].append(other)
+    document["physical_context"] = {"locations": [{"id": "study", "name": "Study"}, {"id": "hall", "name": "Hall"}],
+        "source_locations": [
+            {"provider_id": device["id"], "source_key": "temperature", "location_id": "study"},
+            {"provider_id": device["id"], "source_key": "humidity", "location_id": "hall"},
+            {"provider_id": other["id"], "source_key": "temperature", "location_id": "hall"},
+            {"provider_id": "native-controller", "source_key": "temperature", "location_id": "study"},
+        ]}
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    applied = copy.deepcopy(runtime.applied)
+    def revision():
+        return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    stale = revision()
+    request = {"provider_id": device["id"], "location_id": "study", "revision": stale}
+    assert service.esphome_device_location_action(request) == {"saved": True, "updated": 2}
+    saved = repository.load().to_dict()
+    assert {(item["provider_id"], item["source_key"]): item["location_id"] for item in saved["physical_context"]["source_locations"]} == {
+        (device["id"], "temperature"): "study", (device["id"], "humidity"): "study",
+        (other["id"], "temperature"): "hall", ("native-controller", "temperature"): "study"}
+    assert saved["esphome"] == document["esphome"] and runtime.applied == applied
+    with pytest.raises(ApplicationError, match="Configuration changed"):
+        service.esphome_device_location_action(request)
+    with pytest.raises(ApplicationError, match="Select a configured location"):
+        service.esphome_device_location_action({**request, "revision": revision(), "location_id": "unknown"})
+    assert repository.load().to_dict() == saved
+    assert service.esphome_device_location_action({**request, "revision": revision(), "location_id": ""})["updated"] == 2
+    after_clear = repository.load().to_dict()
+    assert all(item["provider_id"] != device["id"] for item in after_clear["physical_context"]["source_locations"])
+    original_save = repository.save
+    monkeypatch.setattr(repository, "save", lambda *_: (_ for _ in ()).throw(OSError("disk unavailable")))
+    with pytest.raises(ApplicationError, match="could not be saved"):
+        service.esphome_device_location_action({**request, "revision": revision()})
+    assert repository.load().to_dict() == after_clear
+    monkeypatch.setattr(repository, "save", original_save)
+    no_mappings = repository.load().to_dict()
+    no_mappings["esphome"]["devices"][0]["mappings"] = []
+    repository.save(RuntimeConfig.from_dict(no_mappings, base_dir=repository.active_path.parent))
+    with pytest.raises(ApplicationError, match="Configure measurements"):
+        service.esphome_device_location_action({**request, "revision": revision()})
+
+
+def test_new_esphome_mappings_and_locations_share_one_validated_yaml_save(esphome_candidate_persistence, monkeypatch):
+    import hashlib, json
+    service, _runtime, repository, _secrets, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    document = repository.load().to_dict()
+    document["physical_context"]["locations"] = [{"id": "study", "name": "Study"}]
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    provider_id = proposal["device"]["id"]
+    def revision():
+        return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    temperature = {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+                   "quantity": "temperature_c", "unit": "c", "enabled": False, "stale_after_seconds": 30, "value_map": None}
+    humidity = {**temperature, "id": "humidity", "entity_key": 2, "display_name": "Humidity",
+                "quantity": "humidity_percent", "unit": "%rh"}
+    old_revision = revision()
+    result = service.esphome_mapping_batch({"provider_id": provider_id, "revision": old_revision,
+        "mappings": [temperature, humidity], "mapping_locations": {"temperature": "study", "humidity": "study"}})
+    assert result["updated"] == 2
+    saved = repository.load().to_dict()
+    assert {item["id"] for item in saved["esphome"]["devices"][0]["mappings"]} == {"temperature", "humidity"}
+    assert all(not item["enabled"] for item in saved["esphome"]["devices"][0]["mappings"])
+    assert {(item["provider_id"], item["source_key"], item["location_id"])
+            for item in saved["physical_context"]["source_locations"]} == {
+                (provider_id, "temperature", "study"), (provider_id, "humidity", "study")}
+    with pytest.raises(ApplicationError, match="Configuration changed"):
+        service.esphome_mapping_batch({"provider_id": provider_id, "revision": old_revision,
+            "mappings": [{**temperature, "id": "third", "entity_key": 3}], "mapping_locations": {"third": "study"}})
+    with pytest.raises(ApplicationError, match="Select a configured location"):
+        service.esphome_mapping_action({"provider_id": provider_id, "mapping_id": "third", "action": "create",
+            "revision": revision(), "mapping": {**temperature, "id": "third", "entity_key": 3}, "location_id": "missing"})
+    assert repository.load().to_dict() == saved
+    monkeypatch.setattr(repository, "save", lambda *_: (_ for _ in ()).throw(OSError("disk unavailable")))
+    with pytest.raises(ApplicationError, match="could not be saved"):
+        service.esphome_mapping_action({"provider_id": provider_id, "mapping_id": "third", "action": "create",
+            "revision": revision(), "mapping": {**temperature, "id": "third", "entity_key": 3}, "location_id": "study"})
+    assert repository.load().to_dict() == saved
 
 
 def test_esphome_device_action_rejects_unknown_invalid_and_stale_requests(esphome_candidate_persistence):
@@ -301,6 +390,52 @@ def test_esphome_mapping_batch_is_atomic_and_fail_closed(esphome_candidate_persi
         service.esphome_mapping_batch({"provider_id": proposal["device"]["id"], "revision": "stale", "mappings": mappings})
 
 
+def test_esphome_mapping_deletion_atomically_retires_only_its_spatial_assignment(esphome_candidate_persistence, monkeypatch):
+    import hashlib, json
+    service, _runtime, repository, _secrets, proposal = esphome_candidate_persistence
+    service.configure_esphome_candidate(_candidate_handoff_request(repository, proposal))
+    provider_id = proposal["device"]["id"]
+    mapping = {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Temperature",
+               "quantity": "temperature_c", "unit": "c", "enabled": False, "stale_after_seconds": 30, "value_map": None}
+    other = dict(mapping, id="humidity", entity_key=2, display_name="Humidity", quantity="humidity_percent", unit="%rh")
+    document = repository.load().to_dict()
+    document["esphome"]["devices"][0]["mappings"] = [mapping, other]
+    document["physical_context"] = {"locations": [{"id": "study", "name": "Study"}], "source_locations": [
+        {"provider_id": provider_id, "source_key": "temperature", "location_id": "study"},
+        {"provider_id": provider_id, "source_key": "humidity", "location_id": "study"},
+        {"provider_id": "mqtt-room", "source_key": "temperature", "location_id": "study"},
+        {"provider_id": "native-controller", "source_key": "humidity", "location_id": "study"}]}
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    def revision(): return hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    def action(name, mapping_id="temperature", **extra):
+        return service.esphome_mapping_action({"provider_id": provider_id, "mapping_id": mapping_id,
+                                               "action": name, "revision": revision(), **extra})
+
+    before = repository.load().to_dict()
+    action("revoke")
+    assert repository.load().to_dict()["physical_context"] == before["physical_context"]
+    assert service.get_physical_context()["external_observations"] == []
+    assert service.get_physical_context()["locations"] == []
+
+    original_save = repository.save
+    def failed_save(_candidate): raise OSError("simulated write failure")
+    monkeypatch.setattr(repository, "save", failed_save)
+    with pytest.raises(ApplicationError, match="could not be saved"):
+        action("remove")
+    assert repository.load().to_dict()["physical_context"] == before["physical_context"]
+    assert len(repository.load().to_dict()["esphome"]["devices"][0]["mappings"]) == 2
+    monkeypatch.setattr(repository, "save", original_save)
+
+    action("remove")
+    saved = RuntimeConfig.from_file(repository.active_path).to_dict()
+    assert [item["id"] for item in saved["esphome"]["devices"][0]["mappings"]] == ["humidity"]
+    assert saved["physical_context"]["source_locations"] == before["physical_context"]["source_locations"][1:]
+    action("create", mapping=mapping)
+    recreated = RuntimeConfig.from_file(repository.active_path).to_dict()
+    assert recreated["esphome"]["devices"][0]["mappings"][-1]["enabled"] is False
+    assert recreated["physical_context"]["source_locations"] == saved["physical_context"]["source_locations"]
+
+
 @pytest.fixture
 def esphome_device_observation_integration():
     class NativeClient:
@@ -350,15 +485,19 @@ def test_esphome_runtime_observation_reaches_physical_context(esphome_device_obs
     asyncio.run(exercise())
 
 
-def test_configured_zone_projects_to_each_authorized_observation_with_one_config_read(esphome_lifecycle_integration, monkeypatch):
+def test_canonical_location_projects_to_authorized_observation_with_one_config_read(esphome_lifecycle_integration, monkeypatch):
     async def exercise():
         runtime, service, provider, client, repository, _secrets = esphome_lifecycle_integration
         import hashlib, json
         revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
         result = service.esphome_device_action({"provider_id": provider.provider_id, "action": "edit", "revision": revision,
-            "device": {"display_name": "ESP32 Sala", "host": "192.0.2.8", "port": 6053, "zone": "salotto"}})
+            "device": {"display_name": "ESP32 Sala", "host": "192.0.2.8", "port": 6053}})
         assert result["applied"] and not result["authorization_invalidated"]
-        assert service.esphome_devices()["devices"][0]["zone"] == "salotto"
+        assert "zone" not in service.esphome_devices()["devices"][0]
+        spatial = repository.load().to_dict()
+        spatial["physical_context"] = {"locations": [{"id": "study", "name": "Study"}],
+                                       "source_locations": [{"provider_id": provider.provider_id, "source_key": "temperature", "location_id": "study"}]}
+        repository.save(RuntimeConfig.from_dict(spatial, base_dir=repository.active_path.parent))
         await runtime.core.start()
         while client.states is None:
             await asyncio.sleep(.001)
@@ -377,7 +516,14 @@ def test_configured_zone_projects_to_each_authorized_observation_with_one_config
         observations = service.get_physical_context()["external_observations"]
         assert loads == 1
         assert len(observations) == 2
-        assert {item["zone"] for item in observations} == {"salotto"}
+        assert {item["zone"] for item in observations} == {None}
+        temperature = next(item for item in observations if item["quantity"] == "temperature_c")
+        humidity = next(item for item in observations if item["quantity"] == "humidity_percent")
+        assert temperature["source"] == {"provider_id": provider.provider_id, "source_key": "temperature"}
+        assert temperature["location"] == {"id": "study", "name": "Study"}
+        assert humidity["location"] is None
+        assert service.get_physical_context()["locations"] == [{"id": "study", "name": "Study"}]
+        assert len(service.get_physical_context()["physical_sources"]) == 2
         assert {item["device_name"] for item in observations} == {"ESP32 Sala"}
         assert {(item["display_name"], item["quantity"], item["value"], item["unit"]) for item in observations} == {
             ("Temperature", "temperature_c", 21.0, "c"), ("Humidity", "humidity_percent", 48.0, "%rh")}
@@ -501,9 +647,28 @@ def test_esphome_lifecycle_device_disable_updates_persistence_and_context(esphom
     asyncio.run(exercise())
 
 
+def test_removing_esphome_device_retires_its_mapping_assignments(esphome_lifecycle_integration):
+    import hashlib, json
+    _runtime, service, provider, _client, repository, _secrets = esphome_lifecycle_integration
+    document = repository.load().to_dict()
+    document["physical_context"] = {"locations": [{"id": "study", "name": "Study"}], "source_locations": [
+        {"provider_id": provider.provider_id, "source_key": "temperature", "location_id": "study"},
+        {"provider_id": "mqtt-room", "source_key": "temperature", "location_id": "study"}]}
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    revision = hashlib.sha256(json.dumps(repository.load().to_dict(), sort_keys=True).encode()).hexdigest()
+    service.esphome_device_action({"provider_id": provider.provider_id, "action": "remove", "revision": revision})
+    saved = RuntimeConfig.from_file(repository.active_path).to_dict()
+    assert saved["esphome"]["devices"] == []
+    assert saved["physical_context"]["source_locations"] == document["physical_context"]["source_locations"][1:]
+
+
 def test_esphome_mapping_revocation_isolated_and_reapproval_fences_obsolete_observations(esphome_lifecycle_integration):
     async def exercise():
         runtime, service, provider, client, repository, _ = esphome_lifecycle_integration
+        spatial = repository.load().to_dict()
+        spatial["physical_context"] = {"locations": [{"id": "study", "name": "Study"}],
+            "source_locations": [{"provider_id": provider.provider_id, "source_key": "temperature", "location_id": "study"}]}
+        repository.save(RuntimeConfig.from_dict(spatial, base_dir=repository.active_path.parent))
         await runtime.core.start()
         while client.states is None: await asyncio.sleep(.001)
         callback = client.states
@@ -515,6 +680,8 @@ def test_esphome_mapping_revocation_isolated_and_reapproval_fences_obsolete_obse
                                                   "action": "revoke", "revision": revision()})
         assert result["saved"] and result["applied"] and not provider.retired and not client.disconnected and client.states is callback
         assert repository.load().to_dict()["esphome"]["devices"][0]["mappings"][0]["enabled"] is False
+        assert repository.load().to_dict()["physical_context"] == spatial["physical_context"]
+        assert service.get_physical_context()["locations"] == []
         context = service.get_physical_context()["external_observations"]
         assert len(context) == 1 and context[0]["quantity"] == "humidity_percent" and context[0]["value"] == 40.0
         callback(SimpleNamespace(key=1, state=22.0)); callback(SimpleNamespace(key=2, state=41.0)); await asyncio.sleep(.01)
@@ -522,11 +689,13 @@ def test_esphome_mapping_revocation_isolated_and_reapproval_fences_obsolete_obse
         assert len(context) == 1 and context[0]["value"] == 41.0
         service.esphome_mapping_action({"provider_id": provider.provider_id, "mapping_id": "temperature",
                                         "action": "reapprove", "revision": revision()})
+        assert repository.load().to_dict()["physical_context"] == spatial["physical_context"]
         assert len(service.get_physical_context()["external_observations"]) == 1
         callback(SimpleNamespace(key=1, state=23.0))
         while len(service.get_physical_context()["external_observations"]) != 2: await asyncio.sleep(.001)
         temperature = next(item for item in service.get_physical_context()["external_observations"] if item["quantity"] == "temperature_c")
         assert temperature["value"] == 23.0
+        assert temperature["location"] == {"id": "study", "name": "Study"}
         await runtime.core.stop()
     asyncio.run(exercise())
 

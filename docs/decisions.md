@@ -487,3 +487,101 @@ current authorized physical-context projection. The original decision remains
 the security and scope boundary: encrypted explicit devices, observation-only
 access, and no authorization from connectivity. See the [current ESPHome guide](esphome-native-api.md)
 and [roadmap](roadmap.md) for present status and verification limits.
+
+## ADR-030 — ESPHome uses canonical Physical Context locations
+
+**Status:** Accepted for the ESPHome Location replacement.
+
+ESPHome device `zone` is removed from canonical YAML and rejected on load,
+including null legacy values. Existing values require an explicit, reviewed
+migration to `physical_context.locations` and stable device/mapping assignments;
+PHOS does not infer a match or keep a parallel location field. MQTT `zone` is
+also removed with an explicit, reviewed migration to the same registry. ESPHome
+Web keeps Location selection during onboarding and mapping
+editing. Bulk reassignment is centralized in Sensors → Physical Context; Advanced
+device settings has no Location control. A device with no mappings stores no
+location preference. Location assignment does not authorize measurements or
+reconnect providers. The shared observation schema retains
+`zone` as a null compatibility field; MQTT and ESPHome observations expose
+canonical `location` and have `zone: null`.
+
+Add device may carry a Location preference through its redirect and subsequent
+Enable/Test actions. It is never written to device YAML. A newly saved mapping
+and its selected source location share one validated configuration write; the
+mapping remains unauthorized. Every mapping row also permits an explicit
+location choice when the temporary preference has been lost.
+
+## ADR-031 — Source-specific spatial evidence revisions
+
+**Status:** Accepted for Milestone 07B source-specific fencing.
+
+Store internal per-assignment evidence revisions in the canonical YAML file,
+atomically with Location assignments. `ConfigRepository` advances the revision
+for a source when its assignment changes or is recreated; it preserves revisions
+for unrelated sources and settings. Existing YAML without revision metadata
+remains valid. The internal metadata is omitted from the public RuntimeConfig
+editor document. Current assessments compare the observation's captured source
+revision with the request's authorized assignment revision and require a new
+receipt after the changed assignment begins. Provider authorization, lifecycle
+generation, freshness, and native sensor availability remain separate gates.
+
+## ADR-032 — Native Python as the cross-platform reference distribution
+
+**Status:** Accepted (maintainer approval, 2026-12-10).
+
+PHOS uses one Python codebase, runtime, canonical configuration model, MCP
+implementation, application-service boundary, and authorization model. Native
+Python with platform-specific optional dependencies is the reference runtime
+for ordinary computers and physical-I/O deployments. Workstation support is
+introduced incrementally after platform-specific verification; Python 3.11 is
+the initial workstation MCP verification baseline. This does not change the
+global Python compatibility metadata or existing Raspberry Pi configurations.
+
+Runtime execution, display selection, and physical observation sources are
+independent. Display and simulation are separate subsystems: display selection
+controls graphical representation of PHOS state, while simulation controls
+observation generation only. `display.backend: auto` selects `TkEyeDisplay`
+when an isolated bounded Tk probe succeeds using the configured fullscreen
+mode, and `MemoryEyeDisplay` otherwise. The probe does not inspect simulation
+configuration. Explicit
+`display.backend: memory` always selects the memory display without probing or
+initializing Tk. Simulation does not require headless execution, and headless
+execution is not a simulation mode. Workflows that require deterministic
+headless execution must select `display.backend: memory` explicitly. The
+existing `robot.simulation prepare` workflow now writes that setting into its
+generated configuration; it does not change the simulation provider's
+requirements. Physical observations remain unavailable when no real providers
+are configured.
+
+The probe limits the risk of native Tk initialization terminating the main
+runtime process, but it cannot guarantee later window creation: the GUI session
+may disappear or become unusable after the probe succeeds.
+
+`display.backend: tk` remains an explicit override for deployments that require
+graphical rendering and prefer a visible startup failure over automatic
+headless fallback. `auto` is the safe workstation default; `memory` is the
+deterministic headless choice.
+
+Docker is optional and is not the primary installation prerequisite. A general
+Linux runtime container may be proposed later for demonstrated headless/server
+needs, but is outside this decision's P0.1 implementation. The existing
+OpenAI Cookbook/Agents SDK simulation files, scenarios, preparation and
+credential commands, examples, and documented workflows remain unchanged.
+Native OS installers and package publication are deferred. Workstation
+`phos start` may issue the local observer credential once through an
+interactive terminal, using the existing identity and secret services; it
+does not add a credential-management system. The cross-platform assessment is recorded in
+`docs-audit/cross-platform-installation-assessment.md`; the P0.1 root-cause,
+implementation, compatibility, and verification handoff is in
+`docs-audit/p0.1-headless-runtime.md`. P0.3 installation and artifact
+verification is recorded in `docs-audit/p0.3-native-installation.md`.
+
+The standard workstation installation includes Core, MCP, REST API, and Web
+Admin dependencies without extras; hardware-specific dependencies remain
+optional. New workstation configuration enables these services on loopback,
+keeps simulation and physical providers disabled, and preserves automatic
+display selection. Web Admin reuses the existing `PasswordStore` bootstrap
+password (`phos`) and mandatory first-login change. Its combined REST/Web
+listener must refuse non-loopback binding while that change is pending. This
+does not change existing configurations or the Raspberry Pi installation
+defaults. See `docs/workstation-installation.md` for first-run instructions.

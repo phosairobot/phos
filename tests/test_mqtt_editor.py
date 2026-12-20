@@ -36,6 +36,88 @@ def broker_form(client, original=''):
     raise AssertionError('Broker form missing')
 
 
+def source_form(client, provider='mqtt-room', source_id=''):
+    page = client.get('/configuration/mqtt').get_data(as_text=True)
+    for markup in re.findall(r'<form[^>]*class="mqtt-source-form".*?</form>', page, re.DOTALL):
+        parser = FormParser(); parser.feed(markup)
+        if parser.values['provider_id'] == provider and parser.values['source_id'] == source_id:
+            return dict(parser.values, action='source_save')
+    raise AssertionError('MQTT source form missing')
+
+
+def test_manual_source_location_create_update_unassign_remove_and_revision(tmp_path):
+    _, client, path = editor(tmp_path, [broker()])
+    document = load_document(path)
+    document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}, {'id': 'hall', 'name': 'Hall'}]
+    RuntimeConfig.from_dict(document, base_dir=tmp_path).save(path)
+    page = client.get('/configuration/mqtt').get_data(as_text=True)
+    assert 'Manual sources' in page and 'name="location_id"' in page
+    assert '<option value="study"' in page and 'Study</option>' in page
+    data = source_form(client)
+    data.update(name='Hall temperature', topic='hall/temp', quantity='temperature_c', format='scalar',
+                unit='c', stale_after_seconds='120', location_id='study')
+    assert client.post('/configuration/mqtt', data=data).status_code == 302
+    saved = load_document(path)
+    created = next(item for item in saved['mqtt']['brokers'][0]['sources'] if item['topic'] == 'hall/temp')
+    source_id = created['id']
+    assert source_id.startswith('manual-') and created['entity_id'] == 'Hall temperature'
+    assert {'provider_id': 'mqtt-room', 'source_key': source_id, 'location_id': 'study'} in saved['physical_context']['source_locations']
+    assert client.post('/configuration/mqtt', data=data).status_code == 400
+    edit = source_form(client, source_id=source_id)
+    edit['location_id'] = 'hall'
+    assert client.post('/configuration/mqtt', data=edit).status_code == 302
+    changed = load_document(path)
+    assert changed['mqtt'] == saved['mqtt']
+    assert {'provider_id': 'mqtt-room', 'source_key': source_id, 'location_id': 'hall'} in changed['physical_context']['source_locations']
+    edit = source_form(client, source_id=source_id)
+    edit['location_id'] = ''
+    assert client.post('/configuration/mqtt', data=edit).status_code == 302
+    assert not any(item['source_key'] == source_id for item in load_document(path)['physical_context']['source_locations'])
+    edit = source_form(client, source_id=source_id)
+    edit['location_id'] = 'missing'
+    assert client.post('/configuration/mqtt', data=edit).status_code == 400
+    assert source_id in {item['id'] for item in load_document(path)['mqtt']['brokers'][0]['sources']}
+    edit = source_form(client, source_id=source_id)
+    edit['action'] = 'source_remove'
+    assert client.post('/configuration/mqtt', data=edit).status_code == 302
+    assert source_id not in {item['id'] for item in load_document(path)['mqtt']['brokers'][0]['sources']}
+
+
+def test_mqtt_source_editor_empty_locations_and_broker_cleanup(tmp_path):
+    _, client, path = editor(tmp_path, [broker()])
+    page = client.get('/configuration/mqtt').get_data(as_text=True)
+    assert 'No locations configured.' in page
+    assert 'Sensors → Physical Context' in page and '>Unassigned</option>' in page
+    document = load_document(path)
+    document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}]
+    document['physical_context']['source_locations'] = [
+        {'provider_id': 'mqtt-room', 'source_key': 'room', 'location_id': 'study'},
+        {'provider_id': 'native-controller', 'source_key': 'temperature', 'location_id': 'study'}]
+    RuntimeConfig.from_dict(document, base_dir=tmp_path).save(path)
+    data = broker_form(client, 'mqtt-room'); data['action'] = 'remove'
+    assert client.post('/configuration/mqtt', data=data).status_code == 302
+    assert load_document(path)['physical_context']['source_locations'] == [
+        {'provider_id': 'native-controller', 'source_key': 'temperature', 'location_id': 'study'}]
+
+
+def test_legacy_mqtt_zone_requires_explicit_canonical_migration(tmp_path):
+    from robot.config import ConfigurationError
+    document = load_document()
+    document['mqtt']['brokers'] = [broker(sources=[source(id='room', zone='Kitchen')])]
+    with pytest.raises(ConfigurationError, match='mqtt: invalid broker or source configuration'):
+        RuntimeConfig.from_dict(document, base_dir=tmp_path)
+    document['mqtt']['brokers'][0]['sources'][0]['zone'] = None
+    with pytest.raises(ConfigurationError, match='migrate legacy MQTT zone'):
+        RuntimeConfig.from_dict(document, base_dir=tmp_path)
+    document['mqtt']['brokers'][0]['sources'][0].pop('zone')
+    document['physical_context']['locations'] = [{'id': 'kitchen', 'name': 'Kitchen'}]
+    document['physical_context']['source_locations'] = [
+        {'provider_id': 'mqtt-room', 'source_key': 'room', 'location_id': 'kitchen'}]
+    path = tmp_path / 'phos.yaml'
+    RuntimeConfig.from_dict(document, base_dir=tmp_path).save(path)
+    assert load_document(path)['physical_context']['source_locations'][0]['location_id'] == 'kitchen'
+
+
 @pytest.mark.parametrize('host', ['192.168.1.100', 'mqtt.local', '2001:db8::1'])
 def test_add_reload_structured_broker(tmp_path, host):
     app, client, path = editor(tmp_path)

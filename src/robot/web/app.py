@@ -25,6 +25,9 @@ from robot.web.auth import PasswordStore
 from robot.web.configuration import ConfigurationService
 from robot.web.domains import DOMAINS, GROUPS, domain_sections, error_domain
 from robot.web.secrets import WebSecretsService
+from robot.vision.model_store import (LEGACY_DEFAULT_PATH, MODEL_RELATIVE_PATH,
+                                      OBJECT_MODEL_RELATIVE_PATH, ExpressionModelStore,
+                                      ObjectAwarenessModelStore, ModelDownloadError)
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +95,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                lifecycle=None, application_service=None, secrets_service=None):
     app = Flask(__name__)
     config = ConfigurationService(config_path)
+    expression_model_store = ExpressionModelStore(config.path.parent)
+    object_awareness_model_store = ObjectAwarenessModelStore(config.path.parent)
     max_upload_bytes = config.read()["display"]["backgrounds"]["max_upload_bytes"]
     # Multipart framing is bounded separately while the canonical image limit
     # remains the service's source of truth.
@@ -107,7 +112,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
     web_secrets = WebSecretsService(secret_store)
     auth = AuthenticationState(clock)
     app.extensions.update(phos_auth=auth, phos_passwords=passwords, phos_config=config, phos_secrets=web_secrets,
-                          )
+                          phos_expression_model_store=expression_model_store,
+                          phos_object_awareness_model_store=object_awareness_model_store)
     if lifecycle is None:
         initial_registry = RuntimeConfig.from_dict(config.read(), base_dir=config.path.parent,
                                                    check_paths=False).agent_registry
@@ -202,6 +208,65 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     return jsonify({"error": {"code": "forbidden", "message": "Complete the required password change first.",
                                                "details": {}}}), 403
                 return redirect(url_for("password"))
+
+    @app.post("/configuration/runtime/expression/model")
+    def download_expression_model():
+        """Download the one trusted model on a Web worker, outside PHOS's runtime loop."""
+        if set(request.form) - {"csrf_token"}:
+            abort(400)
+        if passwords.must_change:
+            abort(403)
+        try:
+            expression_model_store.install()
+            # Preserve custom paths. Only an unset path or the former
+            # repository-relative workstation default is migrated.
+            with config.lock:
+                document = config.repository.document()
+                configured_path = document["expression"]["local"].get("model_path")
+                if configured_path in (None, LEGACY_DEFAULT_PATH,
+                                       MODEL_RELATIVE_PATH.as_posix()):
+                    document["expression"]["local"]["model_path"] = MODEL_RELATIVE_PATH.as_posix()
+                    candidate = RuntimeConfig.from_dict(document, base_dir=config.path.parent)
+                    config.repository.save(candidate)
+                    flash("Verified MobileFaceNet model downloaded and configured. Camera and expression recognition remain unchanged until explicitly enabled and PHOS is restarted.")
+                else:
+                    flash("Verified MobileFaceNet model downloaded. Your existing custom model path was preserved; select the managed model explicitly if desired.")
+            return redirect(url_for("runtime_configuration", section="expression"))
+        except ModelDownloadError as error:
+            flash(str(error), "error")
+            return redirect(url_for("runtime_configuration", section="expression"))
+        except (ConfigurationError, OSError):
+            logger.exception("PHOS WEB: verified expression model could not be configured")
+            flash("The model is verified and stored, but PHOS could not update the configuration. Check local file permissions and retry.", "error")
+            return redirect(url_for("runtime_configuration", section="expression"))
+
+    @app.post("/configuration/runtime/vision/object-model")
+    def download_object_awareness_model():
+        """Install the one trusted NanoDet model outside PHOS's runtime loop."""
+        if set(request.form) - {"csrf_token"}:
+            abort(400)
+        if passwords.must_change:
+            abort(403)
+        try:
+            object_awareness_model_store.install()
+            with config.lock:
+                document = config.repository.document()
+                configured_path = document["object_awareness"].get("model_path")
+                if configured_path in (None, OBJECT_MODEL_RELATIVE_PATH.as_posix()):
+                    document["object_awareness"]["model_path"] = OBJECT_MODEL_RELATIVE_PATH.as_posix()
+                    candidate = RuntimeConfig.from_dict(document, base_dir=config.path.parent)
+                    config.repository.save(candidate)
+                    flash("Verified NanoDet model downloaded and configured. Object Awareness and camera capture remain unchanged until explicitly enabled.")
+                else:
+                    flash("Verified NanoDet model downloaded. Your existing custom model path was preserved; select the managed model explicitly if desired.")
+            return redirect(url_for("runtime_configuration", section="vision"))
+        except ModelDownloadError as error:
+            flash(str(error), "error")
+            return redirect(url_for("runtime_configuration", section="vision"))
+        except (ConfigurationError, OSError):
+            logger.exception("PHOS WEB: verified NanoDet model could not be configured")
+            flash("The model is verified and stored, but PHOS could not update the configuration. Check local file permissions and retry.", "error")
+            return redirect(url_for("runtime_configuration", section="vision"))
 
     @app.after_request
     def security_headers(response):
@@ -665,9 +730,12 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             abort(503)
         try:
             operation = {key: request.form.get(key, "") for key in ("action", "provider_id", "candidate_id", "revision", "provider_token")}
+            operation["config_revision"] = request.form.get("config_revision", "")
             requested_action = operation["action"]
-            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete"}:
+            if requested_action not in {"edit", "approve", "save_approve", "reject", "revoke", "delete", "location"}:
                 raise ApplicationError("invalid_request", "Invalid discovery action.")
+            if requested_action in {"approve", "save_approve", "location"}:
+                operation["location_id"] = request.form.get("location_id", "")
             if requested_action in {"edit", "approve", "save_approve"}:
                 if "mapping" in request.form:
                     mapping = json.loads(request.form.get("mapping", ""))
@@ -701,7 +769,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         saved.get("provider_token", "") != operation["provider_token"] or
                         not saved.get("edit") or saved["edit"]["mapping"] != mapping):
                     raise ApplicationError("stale_review", "Mapping was saved but the candidate changed. Review it again before approval.", status=409)
-                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token")}
+                approval = {key: operation[key] for key in ("provider_id", "candidate_id", "provider_token", "config_revision", "location_id")}
+                # Saving the proposal can advance the YAML revision before the
+                # approval half of this existing two-step action runs.
+                approval["config_revision"] = config.revision(config.read())
                 approval.update(action="approve", revision=saved["revision"], mapping=mapping)
                 try:
                     result = application_service.mqtt_discovery_action(approval)
@@ -711,7 +782,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             if wants_json:
                 candidates = application_service.mqtt_discovery_candidates()
                 current = next((c for c in candidates if c["candidate_id"] == operation["candidate_id"] and c["provider_id"] == operation["provider_id"]), None)
-                return jsonify({"result": result, "candidate": current})
+                return jsonify({"result": result, "candidate": current,
+                                "config_revision": config.revision(config.read())})
             flash("Discovery source " + result["status"] + ("; activation is pending." if result.get("activation") == "pending" else "."))
         except ApplicationError as error:
             if wants_json:
@@ -735,20 +807,31 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
         if application_service is None:
             abort(503)
         action = request.form.get("action", "")
+        onboarding_device, onboarding_location = None, None
         try:
+            if action in {"manual_onboard", "device_edit"} and "zone" in request.form:
+                raise ApplicationError("legacy_zone", "ESPHome Zone is no longer supported. Assign mapped measurements in Physical Context.")
+            if action in {"device_enable", "device_test"} and request.form.get("onboarding_location"):
+                hint = request.form["onboarding_location"]
+                if hint in {item["id"] for item in config.read()["physical_context"]["locations"]}:
+                    onboarding_device, onboarding_location = request.form.get("provider_id"), hint
             if action == "manual":
                 application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
             elif action == "manual_onboard":
+                location_id = request.form.get("location_id", "")
+                if location_id and location_id not in {item["id"] for item in config.read()["physical_context"]["locations"]}:
+                    raise ApplicationError("invalid_location", "Select a configured location or Unassigned.")
                 candidate = application_service.esphome_discovery_action({"action": "manual", "host": request.form.get("host", ""),
                     "port": int(request.form.get("port", "6053")), "display_name": request.form.get("display_name") or None})
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": candidate["candidate_id"]})
                 device = dict(proposal["device"], display_name=request.form.get("display_name", "").strip(),
-                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")),
-                              zone=request.form.get("zone", "").strip() or None)
+                              host=request.form.get("host", "").strip(), port=int(request.form.get("port", "0")))
                 result = application_service.configure_esphome_candidate({"candidate_id": proposal["candidate_id"],
                     "candidate_last_seen": proposal["candidate_last_seen"], "device": device,
                     "encryption_key": request.form.get("encryption_key", ""), "revision": request.form.get("revision", "")})
+                if result.get("saved") and location_id:
+                    onboarding_device, onboarding_location = result.get("provider_id") or device["id"], location_id
                 flash("ESPHome device was added disabled with no authorized measurements." if result.get("saved") else "ESPHome device could not be applied.")
             elif action in {"mdns_start", "mdns_stop", "dismiss"}:
                 payload = {"action": action, "candidate_id": request.form.get("candidate_id")}
@@ -758,8 +841,7 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                            "action": action.removeprefix("device_")}
                 if payload["action"] == "edit":
                     payload["device"] = {"display_name": request.form.get("display_name", ""),
-                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0")),
-                                         "zone": request.form.get("zone", "").strip() or None}
+                                         "host": request.form.get("host", ""), "port": int(request.form.get("port", "0"))}
                 result = application_service.esphome_device_action(payload)
                 if result.get("applied"):
                     flash("Configuration saved.", "success")
@@ -798,8 +880,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                     "quantity": request.form.get("quantity", ""), "unit": (application_service.esphome_mapping_options()["numeric"].get(request.form.get("quantity", "")) if request.form.get("entity_type") == "numeric_sensor" else None),
                     "enabled": False, "stale_after_seconds": float(request.form.get("stale_after_seconds", "0")),
                     "value_map": ({"true": request.form.get("true_value", ""), "false": request.form.get("false_value", "")} if request.form.get("entity_type") == "binary_sensor" else None)}
-                application_service.esphome_mapping_action({"provider_id": request.form.get("provider_id", ""),
-                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping})
+                payload = {"provider_id": request.form.get("provider_id", ""),
+                    "mapping_id": mapping["id"], "action": "create", "revision": request.form.get("revision", ""), "mapping": mapping}
+                if "location_id" in request.form:
+                    payload["location_id"] = request.form["location_id"]
+                application_service.esphome_mapping_action(payload)
                 flash("Mapping saved for review. It is not authorized.")
             elif action == "mapping_edit":
                 mapping = {"id": request.form.get("mapping_id", ""), "entity_key": int(request.form.get("entity_key", "-1")),
@@ -825,8 +910,13 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         "quantity": quantity, "unit": numeric.get(quantity) if entity_type == "numeric_sensor" else None,
                         "enabled": False, "stale_after_seconds": float(request.form.get(prefix + "freshness", "0")),
                         "value_map": ({"true": request.form.get(prefix + "true", ""), "false": request.form.get(prefix + "false", "")} if entity_type == "binary_sensor" else None)})
-                result = application_service.esphome_mapping_batch({"provider_id": provider_id,
-                    "revision": request.form.get("revision", ""), "mappings": mappings})
+                payload = {"provider_id": provider_id, "revision": request.form.get("revision", ""), "mappings": mappings}
+                selected_locations = {request.form.get(f"mapping_{index}_id", ""):
+                    request.form[f"mapping_{index}_location_id"] for index in selected
+                    if f"mapping_{index}_location_id" in request.form}
+                if selected_locations:
+                    payload["mapping_locations"] = selected_locations
+                result = application_service.esphome_mapping_batch(payload)
                 flash(f"{result['updated']} mapping(s) saved for review; authorization was not restored.")
             elif action == "proposal":
                 proposal = application_service.esphome_candidate_proposal({"candidate_id": request.form.get("candidate_id", "")})
@@ -861,6 +951,9 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             flash("ESPHome action completed.")
         except (ApplicationError, ValueError) as error:
             flash(getattr(error, "message", "ESPHome request is invalid."), "error")
+        if onboarding_device and onboarding_location:
+            return redirect(url_for("configuration", area="esphome", onboarding_device=onboarding_device,
+                                    onboarding_location=onboarding_location))
         return redirect(url_for("configuration", area="esphome"))
 
     @app.get("/configuration/esphome/status")
@@ -943,6 +1036,11 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                 if not auth.valid(session.get("sid")) or passwords.must_change:
                     return redirect(url_for("login"))
                 try:
+                    if area == "physical_context":
+                        from robot.web.physical_context import save_action
+                        save_action(config, request.form)
+                        flash("Physical Context saved.")
+                        return redirect(url_for("configuration", area=area))
                     if area == "mqtt":
                         if request.form.get("action") == "test":
                             if application_service is None:
@@ -957,9 +1055,15 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                 "connection_failed": "Connection failed. Check broker address and network."}
                             flash(messages.get(result.get("status"), "Connection test unavailable."))
                             return redirect(url_for("configuration", area=area))
-                        from robot.web.mqtt import prepare
+                        from robot.web.mqtt import prepare, prepare_source
                         with config.lock:
-                            candidate, writes = prepare(config, request.form)
+                            source_action = request.form.get("action") in {"source_save", "source_remove"}
+                            if source_action:
+                                candidate, mapping_locations = prepare_source(config, request.form)
+                                writes = []
+                            else:
+                                candidate, writes = prepare(config, request.form)
+                                mapping_locations = None
                             written, dispatched = [], False
                             try:
                                 for ref, value in writes:
@@ -967,8 +1071,10 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                     written.append(ref)
                                 if application_service is not None:
                                     dispatched = True
-                                    result = application_service.configure_mqtt({
-                                        "mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")})
+                                    payload = {"mqtt": candidate.to_dict()["mqtt"], "revision": request.form.get("revision")}
+                                    if mapping_locations is not None:
+                                        payload["mapping_locations"] = mapping_locations
+                                    result = application_service.configure_mqtt(payload)
                                 else:
                                     config.repository.save(candidate)
                                     result = {"saved": True, "applied": False}
@@ -982,7 +1088,9 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                     for ref in written:
                                         web_secrets.remove_mqtt_secret(ref)
                                 raise
-                        if result.get("applied"):
+                        if source_action and result.get("saved"):
+                            flash("MQTT source saved." if request.form.get("action") == "source_save" else "MQTT source removed.")
+                        elif result.get("applied"):
                             flash("MQTT configuration applied. Broker connection and sensor availability are reported separately below.")
                         else:
                             flash(result.get("error") or "MQTT configuration saved; runtime application is pending or failed. Check status and retry Apply MQTT. No PHOS restart is required.")
@@ -1062,7 +1170,8 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                         pending = result.get("pending", [])
                         object_applied = "object_awareness.enabled" in result.get("applied", [])
                         if object_applied:
-                            message = ("Object Recognition enabled and applied live."
+                            message = ("Object Recognition enabled for on-demand use. "
+                                       "NanoDet initializes on the first authorized observation."
                                        if prepared.document["object_awareness"]["enabled"]
                                        else "Object Recognition disabled live.")
                         else:
@@ -1098,6 +1207,14 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
             document = config.read()
         except (ConfigurationError, OSError):
             return render_template("error.html", error="Cannot load configuration. Repair the configuration file locally and reload."), 503
+        if area == "physical_context":
+            from robot.web.physical_context import sources
+            assignments = document["physical_context"]["source_locations"]
+            return render_template("physical_context.html", area=area, document=document,
+                                   physical_sources=sources(document),
+                                   assigned_ids={item["location_id"] for item in assignments},
+                                   revision=config.revision(document), error=error,
+                                   submitted=request.form if error else None), status
         # Sensors are a read-only status view just like System / Status.  The
         # lifecycle status service owns the cross-process, provider-neutral
         # runtime snapshot; the web worker must not reach into sensor adapters.
@@ -1199,10 +1316,24 @@ def create_app(config_path: Path, *, active_document=None, password_store=None, 
                                controller_status=controller_status, controller_ports=controller_ports,
                                controller_messages=controller_messages, controller_filter=controller_filter,
                                mqtt_candidates=mqtt_candidates,
+                               expression_model=(expression_model_store.state(
+                                   document["expression"]["local"]["model_path"], base_dir=config.path.parent)
+                                   if area == "runtime_expression" else None),
+                               object_awareness_model=(object_awareness_model_store.state(
+                                   document["object_awareness"]["model_path"], base_dir=config.path.parent)
+                                   if area == "runtime_vision" else None),
                                discovery_quantities=sorted(set(MEASUREMENT_UNITS) | set(_ENUMS)),
                                discovery_units=discovery_units, discovery_states=_ENUMS,
                                mqtt_diagnostics=mqtt_diagnostics,
+                               mqtt_locations=document["physical_context"]["locations"],
+                               mqtt_assignment_lookup={(entry["provider_id"], entry["source_key"]): entry["location_id"]
+                                                       for entry in document["physical_context"]["source_locations"]},
                                esphome_devices=esphome_devices,
+                               esphome_locations=document["physical_context"]["locations"],
+                               esphome_assignment_lookup={(entry["provider_id"], entry["source_key"]): entry["location_id"]
+                                                           for entry in document["physical_context"]["source_locations"]},
+                               esphome_onboarding_device=request.args.get("onboarding_device", ""),
+                               esphome_onboarding_location=request.args.get("onboarding_location", ""),
                                esphome_summary=esphome_summary,
                                esphome_mapping_options=esphome_mapping_options,
                                esphome_credential_impacts=esphome_credential_impacts,

@@ -43,9 +43,10 @@ since the historical 1.9.1 tag; it does not create or move a Git tag.
 
 - `robot.__version__`, dynamic setuptools metadata, and OpenAPI metadata are
   consistent at 1.10.0.
-- Base package metadata supports Python 3.10 or newer. MQTT supports the base
-  minimum; MCP, ESPHome, and the complete Raspberry Pi installer require
-  Python 3.11 or newer.
+- At the 1.10.0 release, base package metadata supported Python 3.10 or newer;
+  MCP, ESPHome, and the complete Raspberry Pi installer required Python 3.11
+  or newer. Current package metadata requires Python 3.11+; see the
+  [current installation guide](installation-overview.md).
 - The established source-based Raspberry Pi installer remains the supported
   complete installation path. It uses Raspberry Pi OS system OpenCV rather than
   installing a competing PyPI OpenCV distribution.

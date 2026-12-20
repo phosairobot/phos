@@ -31,6 +31,7 @@ DOMAINS = {
     "mqtt": {"title": "MQTT", "description": "Optional MQTT observation provider configuration and runtime diagnostics."},
     "mqtt_discovery": {"title": "MQTT Discovery", "description": "Review, authorize and monitor MQTT discovery candidates."},
     "esphome": {"title": "ESPHome", "description": "Discover and explicitly configure encrypted ESPHome Native API devices."},
+    "physical_context": {"title": "Physical Context", "description": "Manage explicit source-to-location metadata without changing provider authorization."},
     "mcp": {"title": "MCP", "description": "Local MCP listener settings and live runtime status."},
 }
 
@@ -46,7 +47,7 @@ GROUPS = {
                 ("led-ring", "WS2812B LED ring", ("led_ring.enabled", "led_ring.led_count", "led_ring.gpio_pin", "led_ring.brightness", "led_ring.base_color", "led_ring.follow_visual_state", "led_ring.update_rate_hz"), None),
                 ("imu-led-reactions", "IMU LED reactions", ("led_ring.imu_reactions_enabled", "led_ring.directional_strength", "led_ring.directional_sector_size", "led_ring.shake_strength", "led_ring.impact_strength", "led_ring.forward_led_index", "led_ring.clockwise"), None),
                 ("behavior", "Eye behavior", ("behavior.",), None)],
-    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
+    "vision": [("vision", "Camera & tracking", ("vision.face_tracking_enabled", "vision.camera_provider", "vision.camera_resolution", "vision.capture_fps", "vision.detection_fps"), None),
                ("camera-preview", "Camera picture-in-picture preview", ("vision.camera_preview.",), None),
                ("detector", "Face detection", ("vision.detector.",), None),
                ("object-recognition", "Object Recognition", ("object_awareness.",), None)],
@@ -63,7 +64,7 @@ GROUPS = {
 
 # The unified Settings editor keeps the existing canonical groups and schema;
 # it changes navigation only, not configuration meaning or validation.
-GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.fullscreen"), None), *GROUPS["display"][1:3]]
+GROUPS["appearance"] = [("display", "Display", ("display.width", "display.height", "display.fps", "display.backend", "display.fullscreen"), None), *GROUPS["display"][1:3]]
 GROUPS["eyes"] = [("eyes", "Eye appearance", ("display.iris_color", "display.base_visual_source", "display.environment_overlays_enabled"), None)]
 GROUPS["runtime_vision"] = [GROUPS["vision"][0], GROUPS["vision"][2], GROUPS["vision"][3]]
 GROUPS["runtime_camera_preview"] = [GROUPS["vision"][1]]
@@ -85,6 +86,7 @@ GROUPS["voice"] = [("stt", "Speech-to-text", ("voice.enabled", "voice.stt.provid
                     ("audio", "Audio output", ("tts.audio_output.",), None)]
 GROUPS["controller"] = [("controller", "External hardware controller", ("hardware_controller.",), None)]
 GROUPS["mcp"] = [("mcp", "MCP", ("mcp.enabled", "mcp.port", "mcp.authentication."), None)]
+GROUPS["physical_context"] = [("physical-context", "Locations and source assignments", ("physical_context.",), None)]
 
 # Validator messages are discovered against the internal field group that owns
 # a setting.  Settings navigation deliberately uses different, user-facing
@@ -110,6 +112,7 @@ ERROR_DESTINATIONS = {
     "mqtt": "mqtt",
     "mqtt_discovery": "mqtt_discovery",
     "esphome": "esphome",
+    "physical_context": "physical_context",
 }
 
 

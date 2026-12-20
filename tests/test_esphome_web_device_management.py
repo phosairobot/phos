@@ -64,10 +64,89 @@ def test_configured_device_controls_and_csrf(tmp_path):
     page = c.get("/configuration/esphome"); html = page.get_data(as_text=True)
     for action in ("device_edit", "device_disable", "device_remove", "device_test", "replace_key"): assert action in html
     assert c.post("/configuration/esphome/action", data={"action": "device_enable"}).status_code == 400
-    assert 'name="zone" value=""' in html
-    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node", "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054", "zone": "salotto"})
+    assert 'name="zone"' not in html
+    assert 'No locations configured.' in html and '/configuration/physical_context' in html
+    legacy = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node",
+        "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054", "zone": "salotto"})
+    assert legacy.status_code == 302 and not service.calls
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_edit", "provider_id": "node", "revision": "r", "display_name": "Changed", "host": "192.0.2.9", "port": "6054"})
     assert response.status_code == 302
-    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "edit", "device": {"display_name": "Changed", "host": "192.0.2.9", "port": 6054, "zone": "salotto"}})
+    assert service.calls[-1] == ("action", {"provider_id": "node", "revision": "r", "action": "edit", "device": {"display_name": "Changed", "host": "192.0.2.9", "port": 6054}})
+
+
+def test_existing_device_has_no_bulk_location_control_and_preserves_assignments(tmp_path):
+    c, service = authenticated(tmp_path)
+    path = Path(tmp_path) / "phos.yaml"
+    document = load_document(path)
+    document["physical_context"] = {"locations": [{"id": "study", "name": "Study"}, {"id": "hall", "name": "Hall"}],
+        "source_locations": [{"provider_id": "node", "source_key": "temperature", "location_id": "study"},
+                             {"provider_id": "node", "source_key": "humidity", "location_id": "hall"}]}
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    service.devices[0]["mappings"] = [{"id": "temperature"}, {"id": "humidity"}]
+    page = c.get("/configuration/esphome")
+    html = page.get_data(as_text=True)
+    advanced = html.split('<details class="esphome-device-advanced">', 1)[1].split('</details>', 1)[0]
+    assert 'Location' not in advanced
+    assert 'Location for all configured measurements' not in html
+    assert 'Apply location' not in html and 'value="device_location"' not in html
+    assert 'class="esphome-sensor-setup"' not in html
+    assert 'name="mapping_0_location_id"' in html
+    assert 'name="zone"' not in html
+    before = load_document(path)["physical_context"]["source_locations"]
+    obsolete = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_location",
+        "provider_id": "node", "revision": re.search(r'name="revision" value="([^"]+)"', html).group(1), "location_id": "study"})
+    assert obsolete.status_code == 302 and service.calls == []
+    assert load_document(path)["physical_context"]["source_locations"] == before
+    physical = c.get("/configuration/physical_context").get_data(as_text=True)
+    assert 'data-physical-context-bulk' in physical and 'name="action" value="assign"' in physical
+    assert 'Study' in physical and 'Hall' in physical
+
+
+def test_device_without_mappings_has_no_location_form(tmp_path):
+    c, service = authenticated(tmp_path)
+    path = Path(tmp_path) / "phos.yaml"
+    document = load_document(path)
+    document["physical_context"]["locations"] = [{"id": "study", "name": "Study"}]
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    service.devices[0]["enabled"] = False
+    service.devices[0]["inventory"] = []
+    html = c.get("/configuration/esphome").get_data(as_text=True)
+    assert 'No sensor mappings configured yet.' in html
+    assert 'Locations belong to sensor mappings, not to the device itself.' in html
+    assert 'This device is disabled. Enable it to connect and discover its sensor entities.' in html
+    assert 'form="esphome-toggle-node" name="action" value="device_enable">Enable device</button>' in html
+    assert 'class="esphome-sensor-setup"' in html
+    assert 'value="device_location"' not in html
+    assert service.calls == []
+
+
+def test_unmapped_enabled_device_guides_to_connection_or_existing_editor(tmp_path):
+    c, service = authenticated(tmp_path)
+    html = c.get("/configuration/esphome").get_data(as_text=True)
+    assert 'data-esphome-configure-sensors>Configure sensors</button>' in html
+    assert '<details data-esphome-entities class="esphome-entities">' in html
+    assert 'Edit mappings (3 entities)' in html
+    assert b'[data-esphome-configure-sensors]' in c.get("/static/esphome.js").data
+    service.devices[0]["inventory"] = []
+    html = c.get("/configuration/esphome").get_data(as_text=True)
+    assert 'This device is enabled, but no sensor entities are available yet.' in html
+    assert 'form="esphome-device-node" name="action" value="device_test">Test connection</button>' in html
+    assert 'data-esphome-configure-sensors' not in html
+
+
+def test_test_connection_retains_valid_onboarding_location(tmp_path):
+    c, service = authenticated(tmp_path)
+    path = Path(tmp_path) / "phos.yaml"
+    document = load_document(path)
+    document["physical_context"]["locations"] = [{"id": "study", "name": "Study"}]
+    path.write_text(yaml.safe_dump(document, sort_keys=False))
+    service.devices[0]["inventory"] = []
+    page = c.get("/configuration/esphome?onboarding_device=node&onboarding_location=study")
+    assert 'name="onboarding_location" value="study"' in page.get_data(as_text=True)
+    response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "device_test",
+        "provider_id": "node", "onboarding_location": "study"})
+    assert response.status_code == 302 and "onboarding_location=study" in response.location
+    assert service.calls[-1] == ("test", {"provider_id": "node"})
 
 
 def test_enabled_device_has_one_native_disable_action_and_preserves_mappings(tmp_path):
@@ -177,11 +256,12 @@ def test_esphome_client_dialog_refresh_and_revoke_dom_paths():
 def test_mapping_batch_route_preserves_selected_rows_and_canonical_unit(tmp_path):
     c, service = authenticated(tmp_path); page = c.get("/configuration/esphome")
     response = c.post("/configuration/esphome/action", data={"csrf_token": csrf(page), "action": "mapping_batch", "provider_id": "node", "revision": "r", "selected_mapping": ["0", "1"],
-        "mapping_0_id": "temperature", "mapping_0_entity_key": "1", "mapping_0_entity_type": "numeric_sensor", "mapping_0_name": "Temperature", "mapping_0_quantity": "temperature_c", "mapping_0_freshness": "30",
-        "mapping_1_id": "motion", "mapping_1_entity_key": "2", "mapping_1_entity_type": "binary_sensor", "mapping_1_name": "Motion", "mapping_1_quantity": "motion", "mapping_1_freshness": "30", "mapping_1_true": "moving", "mapping_1_false": "stationary"})
+        "mapping_0_id": "temperature", "mapping_0_entity_key": "1", "mapping_0_entity_type": "numeric_sensor", "mapping_0_name": "Temperature", "mapping_0_quantity": "temperature_c", "mapping_0_freshness": "30", "mapping_0_location_id": "study",
+        "mapping_1_id": "motion", "mapping_1_entity_key": "2", "mapping_1_entity_type": "binary_sensor", "mapping_1_name": "Motion", "mapping_1_quantity": "motion", "mapping_1_freshness": "30", "mapping_1_true": "moving", "mapping_1_false": "stationary", "mapping_1_location_id": ""})
     assert response.status_code == 302
     operation, payload = service.calls[-1]
     assert operation == "batch" and payload["provider_id"] == "node" and payload["revision"] == "r"
+    assert payload["mapping_locations"] == {"temperature": "study", "motion": ""}
     mappings = {item["id"]: item for item in payload["mappings"]}
     assert mappings["temperature"]["unit"] == "c" and mappings["motion"]["value_map"] == {"true": "moving", "false": "stationary"}
 

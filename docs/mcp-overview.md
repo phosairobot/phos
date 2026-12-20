@@ -192,8 +192,7 @@ does not check read permission for each URI in the subscription filter. A client
 may learn that a protected resource changed without permission to read its
 contents. Resource reads themselves still require permission. Until this is
 addressed, grant endpoint access only to trusted clients and do not treat URI
-subscriptions as per-resource confidentiality boundaries. This limitation is
-also recorded in the Step 08 audit report.
+subscriptions as per-resource confidentiality boundaries.
 
 See [event and resource details](mcp.md#async-resource-change-subscriptions)
 for the complete technical contract.

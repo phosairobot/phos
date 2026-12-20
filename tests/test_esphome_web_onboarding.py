@@ -7,7 +7,7 @@ from types import SimpleNamespace
 import yaml
 import pytest
 
-from robot.config import ConfigRepository, load_document
+from robot.config import ConfigRepository, RuntimeConfig, load_document
 from robot.core.behavior_engine import BehaviorEngine
 from robot.core.runtime import RobotCore
 from robot.secrets import SecretsService
@@ -110,7 +110,12 @@ def test_add_dialog_is_the_only_onboarding_ui(tmp_path):
     assert 'type="button" class="agent-icon-action" data-esphome-add aria-controls="esphome-add-dialog"' in html
     assert html.count('src="/static/esphome-dialog.js"') == 1
     assert 'name="display_name"' in html and 'name="host"' in html and 'name="port"' in html
-    assert 'name="zone"' in html and 'Zone (optional)' in html
+    assert 'name="zone"' not in html and 'Sensors → Physical Context' in html
+    assert '<select name="location_id"><option value="">Unassigned</option>' in html
+    assert 'No locations configured.' in html
+    assert 'class="secondary-action" data-esphome-add-cancel>Cancel</button>' in html
+    assert 'class="esphome-add-actions"' in html
+    assert '.esphome-add-actions' in c.get('/static/admin.css').get_data(as_text=True)
     assert 'name="encryption_key" type="password" autocomplete="new-password"' in html
     assert 'name="action" value="manual_onboard"' in html
     assert "default-src 'self'" in page.headers["Content-Security-Policy"]
@@ -145,17 +150,64 @@ def test_manual_onboard_uses_authenticated_secure_service_and_write_only_storage
         "host": "192.0.2.8", "port": "6053", "encryption_key": KEY}).status_code == 400
     response = c.post("/configuration/esphome/action", data={"csrf_token": token(page), "action": "manual_onboard",
         "display_name": "Kitchen", "host": "192.0.2.8", "port": "6053", "encryption_key": KEY,
-        "zone": "  salotto  ",
         "revision": revision(page)})
     assert response.status_code == 302
     persisted = app.extensions["test_esphome_repository"].load().to_dict()["esphome"]["devices"]
     assert len(persisted) == 1 and persisted[0]["enabled"] is False and persisted[0]["mappings"] == []
-    assert persisted[0]["zone"] == "salotto"
+    assert "zone" not in persisted[0]
     assert app.extensions["test_esphome_secrets"].has_secret(persisted[0]["encryption_key_ref"])
     assert service.esphome_devices()["devices"][0]["id"] == persisted[0]["id"]
     assert KEY not in response.get_data(as_text=True) and KEY not in response.headers.get("Location", "")
     assert KEY not in app.extensions["test_esphome_repository"].active_path.read_text()
     assert KEY not in c.get("/configuration/esphome").get_data(as_text=True)
+
+
+def test_onboarding_location_is_redirect_preference_without_dangling_assignment(tmp_path):
+    c, app, service = secure_client(tmp_path)
+    repository = app.extensions["test_esphome_repository"]
+    document = repository.load().to_dict()
+    document["physical_context"]["locations"] = [{"id": "study", "name": "Study"}]
+    repository.save(RuntimeConfig.from_dict(document, base_dir=repository.active_path.parent))
+    page = c.get("/configuration/esphome")
+    html = page.get_data(as_text=True)
+    assert '<option value="study">Study</option>' in html
+    assert 'No locations configured.' not in html
+    invalid = c.post("/configuration/esphome/action", data={"csrf_token": token(page), "action": "manual_onboard",
+        "display_name": "Kitchen", "host": "192.0.2.8", "port": "6053", "encryption_key": KEY,
+        "location_id": "missing", "revision": revision(page)})
+    assert invalid.status_code == 302 and repository.load().to_dict()["esphome"]["devices"] == []
+    response = c.post("/configuration/esphome/action", data={"csrf_token": token(page), "action": "manual_onboard",
+        "display_name": "Kitchen", "host": "192.0.2.8", "port": "6053", "encryption_key": KEY,
+        "location_id": "study", "revision": revision(page)})
+    assert response.status_code == 302
+    assert "onboarding_location=study" in response.location
+    saved = repository.load().to_dict()
+    assert saved["physical_context"]["source_locations"] == []
+    assert "location_id" not in saved["esphome"]["devices"][0]
+    assert saved["esphome"]["devices"][0]["mappings"] == []
+    provider_id = saved["esphome"]["devices"][0]["id"]
+    assert f'{provider_id}/' not in c.get("/configuration/physical_context").get_data(as_text=True)
+    following_page = c.get(response.location)
+    following = following_page.get_data(as_text=True)
+    assert 'name="onboarding_location" value="study"' in following
+    enable = c.post("/configuration/esphome/action", data={"csrf_token": token(following_page),
+        "action": "device_enable", "provider_id": saved["esphome"]["devices"][0]["id"],
+        "revision": revision(following_page), "onboarding_location": "study"})
+    assert enable.status_code == 302 and "onboarding_location=study" in enable.location
+    assert repository.load().to_dict()["physical_context"]["source_locations"] == []
+    service.esphome_mapping_action({"provider_id": provider_id, "mapping_id": "temperature", "action": "create",
+        "revision": revision(c.get("/configuration/esphome")), "location_id": "study",
+        "mapping": {"id": "temperature", "entity_key": 1, "entity_type": "numeric_sensor", "display_name": "Kitchen temperature",
+                    "quantity": "temperature_c", "unit": "c", "enabled": False, "stale_after_seconds": 120,
+                    "value_map": None}})
+    saved = repository.load().to_dict()
+    assert saved["esphome"]["devices"][0]["mappings"][0]["enabled"] is False
+    assert saved["physical_context"]["source_locations"] == [
+        {"provider_id": provider_id, "source_key": "temperature", "location_id": "study"}]
+    sources_html = c.get("/configuration/physical_context").get_data(as_text=True)
+    assert f'value="{provider_id}/temperature"' in sources_html
+    assert 'physical-context-provider-badge--esphome' in sources_html
+    assert 'Kitchen temperature' in sources_html and '>Kitchen</span>' in sources_html
 
 
 @pytest.mark.parametrize("key", ["", "not-a-valid-encryption-key"])

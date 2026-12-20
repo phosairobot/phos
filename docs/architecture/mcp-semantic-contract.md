@@ -7,10 +7,9 @@ classes:
 
 # MCP semantic contract and compatibility strategy
 
-Status: current-contract audit plus proposed evolution. The implemented protocol
+Status: current contract and proposed evolution. The implemented protocol
 reference remains [MCP reference](../mcp.md). No tools, resources, permissions or
-SDK changes are introduced here. The
-[architecture audit](physical-intelligence-vision.md) identifies the source baseline.
+SDK changes are introduced here.
 
 ## Existing boundary and contracts
 

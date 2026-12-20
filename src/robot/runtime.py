@@ -37,6 +37,7 @@ from robot.core.expression_reaction import ExpressionReactionPolicy
 from robot.core.startup import StartupReadiness, StartupState
 from robot.ui import (CameraPreviewSettings, CameraPreviewView, EyeDisplay, EyeRenderer, LEDRingController,
                       LEDRingSettings, MemoryEyeDisplay, TkEyeDisplay)
+from robot.ui.display_detection import graphical_environment_available
 from robot.ui.backgrounds import BackgroundResolver
 from robot.ui.eye_safe import EyeSafeResolver
 from robot.ui.state_effects import StateEffectResolver
@@ -53,9 +54,10 @@ from robot.vision import (
     ExpressionSmoother,
     OpenCVExpressionProvider,
     OpenCVFaceDetector,
-    Picamera2CameraProvider,
     VisionPipeline,
 )
+from robot.vision.camera import CameraProviderUnavailable
+from robot.vision.camera_factory import create_camera_provider, require_camera_provider_dependencies
 from robot.vision.nanodet import NanoDetDetector
 from robot.vision.object_awareness import ObjectAwarenessCoordinator
 
@@ -64,6 +66,26 @@ from robot.admin_access import AdminOverlayState, NetworkInfoService, QRMatrixCa
 from robot.services.temporal_history import TemporalHistoryService
 
 logger = logging.getLogger(__name__)
+CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS = 7.0
+
+
+def _configured_eye_display(backend: str, *, fullscreen: bool = True) -> EyeDisplay:
+    """Resolve output backend from display configuration and GUI availability."""
+    if backend == "memory":
+        # MemoryEyeDisplay keeps histories for tests by default. A long-running
+        # headless runtime retains only current data, including admin overlays.
+        logger.info("PHOS display backend selected: memory")
+        return MemoryEyeDisplay(history_limit=1)
+    if backend == "auto":
+        if not graphical_environment_available(fullscreen=fullscreen):
+            logger.info("PHOS display backend selected: memory (no usable graphical session)")
+            return MemoryEyeDisplay(history_limit=1)
+        logger.info("PHOS display backend selected: tk")
+        return TkEyeDisplay()
+    if backend == "tk":
+        logger.info("PHOS display backend selected: tk (explicit configuration)")
+        return TkEyeDisplay()
+    raise ValueError(f"Unsupported display backend: {backend}")
 
 
 def _esphome_authorization_only(current, replacement):
@@ -705,7 +727,17 @@ class PhosRuntime:
             caller_loop = None
         if caller_loop is loop:
             raise RuntimeError("Object Recognition changes must use the lifecycle thread")
-        asyncio.run_coroutine_threadsafe(self._apply_object_awareness(config), loop).result()
+        started = time.monotonic()
+        logger.info("Object Awareness lifecycle apply entered")
+        future = asyncio.run_coroutine_threadsafe(self._apply_object_awareness(config), loop)
+        try:
+            future.result()
+        except Exception:
+            logger.warning("Object Awareness lifecycle apply failed duration_seconds=%.3f",
+                           time.monotonic() - started)
+            raise
+        logger.info("Object Awareness lifecycle apply completed duration_seconds=%.3f",
+                    time.monotonic() - started)
 
     def _new_object_awareness(self, config: RuntimeConfig) -> ObjectAwarenessCoordinator:
         if self._vision_pipeline is None:
@@ -745,16 +777,19 @@ class PhosRuntime:
                     raise RuntimeError("PHOS runtime is stopping")
                 if config.object_awareness_enabled:
                     if self._object_awareness is None:
+                        started = time.monotonic()
                         candidate = self._new_object_awareness(config)
-                        try:
-                            await candidate.prepare()
-                        except BaseException:
-                            await candidate.close()
-                            raise
+                        # The coordinator deliberately initializes NanoDet on
+                        # the first authorized on-demand observation. Keeping
+                        # model loading out of this lifecycle transaction makes
+                        # enablement bounded and matches the documented lazy
+                        # model-loading contract.
                         if self._stopping:
                             await candidate.close()
                             raise RuntimeError("PHOS runtime is stopping")
                         self._object_awareness = candidate
+                        logger.info("Object Awareness coordinator published model_initialization=deferred duration_seconds=%.3f",
+                                    time.monotonic() - started)
                     self._config = self._updated_object_awareness_config(config, enabled_only=False)
                     return
                 previous = self._object_awareness
@@ -900,6 +935,11 @@ class PhosRuntime:
 
     def apply_camera_preview(self, config: RuntimeConfig) -> None:
         """Apply from the lifecycle thread and acknowledge runtime acceptance."""
+        # Reject an explicitly selected Pi-only provider before dispatching to
+        # the runtime loop. Also reject a missing optional workstation SDK
+        # before any camera lifecycle operation begins.
+        if config.camera_preview_enabled and self._config is not None:
+            require_camera_provider_dependencies(self._config.camera_provider)
         loop = self._loop
         if loop is None or not self._started or self._stopping:
             raise RuntimeError("PHOS runtime is not ready for preview reload")
@@ -910,11 +950,17 @@ class PhosRuntime:
         if caller_loop is loop:
             raise RuntimeError("Preview reload must use the lifecycle thread")
         future = asyncio.run_coroutine_threadsafe(self._apply_camera_preview(config), loop)
-        # The IPC client bounds its response wait and reports an in-flight result
-        # as uncertain. Keep this acknowledgement tied to actual completion:
-        # native camera startup may outlast the HTTP request. Shutdown cancels
-        # and drains the task, so it cannot start a camera after runtime exit.
-        future.result()
+        # A camera backend can stall despite running on its own worker. Bound
+        # this synchronous lifecycle bridge below the Web/API request deadline;
+        # cancellation makes the runtime coroutine roll back and stop the
+        # provider rather than leaving the caller waiting on an in-flight task.
+        try:
+            future.result(timeout=CAMERA_PREVIEW_APPLY_TIMEOUT_SECONDS)
+        except TimeoutError as error:
+            future.cancel()
+            raise RuntimeError(
+                "Camera Preview activation timed out. PHOS remains available; check camera support and permissions."
+            ) from error
 
     async def _apply_camera_preview(self, config):
         task = asyncio.current_task()
@@ -972,6 +1018,18 @@ class PhosRuntime:
                     wait_task.result()
                     if self._vision_started:
                         raise RuntimeError("Vision pipeline stopped unexpectedly.")
+                except CameraProviderUnavailable as error:
+                    # Camera loss is an optional-provider failure. Keep the
+                    # application services alive and expose the degraded state.
+                    self._vision_started = False
+                    self._vision_changed.set()
+                    self._startup.set("vision", StartupState.DEGRADED, str(error))
+                    try:
+                        await self._vision_pipeline.stop()
+                    except Exception:
+                        logger.exception("Vision cleanup failed after camera loss")
+                    logger.warning("PHOS Vision became unavailable: %s", error)
+                    continue
                 except asyncio.CancelledError:
                     if self._vision_started:
                         raise RuntimeError("Vision pipeline was cancelled unexpectedly.")
@@ -987,11 +1045,29 @@ class PhosRuntime:
             self._vision_started = True
             try:
                 await self._vision_pipeline.start()
+                self._startup.set("vision", StartupState.READY)
                 logger.info("PHOS vision pipeline started for camera preview")
-            except BaseException:
+                if self._config.camera_preview_enabled and isinstance(
+                        getattr(self._eye_render_loop, "_display", None), MemoryEyeDisplay):
+                    logger.warning(
+                        "Camera Preview is enabled but the selected display backend is memory; "
+                        "camera capture can run, but no visible preview can be rendered."
+                    )
+            except CameraProviderUnavailable as error:
                 # Camera ownership may already have been acquired before failure.
-                await self._vision_pipeline.stop()
+                try:
+                    await self._vision_pipeline.stop()
+                except Exception:
+                    logger.exception("Vision cleanup failed after camera initialization failure")
                 self._vision_started = False
+                self._startup.set("vision", StartupState.DEGRADED, str(error))
+                raise
+            except BaseException:
+                # Preserve cancellation and programming-error behavior.
+                try:
+                    await self._vision_pipeline.stop()
+                finally:
+                    self._vision_started = False
                 raise
             finally:
                 self._vision_changed.set()
@@ -1006,6 +1082,7 @@ class PhosRuntime:
                 self._vision_started = True
                 self._vision_changed.set()
                 raise
+            self._startup.set("vision", StartupState.UNAVAILABLE, "optional vision disabled")
             logger.info("PHOS vision pipeline stopped after preview was disabled")
 
     async def start(self) -> None:
@@ -1060,9 +1137,20 @@ class PhosRuntime:
             if self._vision_pipeline is not None and self._config is not None and (self._config.vision_enabled or self._vision_forced):
                 # Stop must also release a partially started camera/pipeline.
                 self._vision_started = True
-                await self._vision_pipeline.start()
-                logger.info("PHOS vision pipeline and camera started")
-                self._startup.set("vision", StartupState.READY)
+                try:
+                    await self._vision_pipeline.start()
+                except CameraProviderUnavailable as error:
+                    try:
+                        await self._vision_pipeline.stop()
+                    except Exception:
+                        logger.exception("Vision cleanup failed after startup camera failure")
+                    self._vision_started = False
+                    self._startup.set("vision", StartupState.DEGRADED, str(error))
+                    self._vision_changed.set()
+                    logger.warning("PHOS started with Vision unavailable: %s", error)
+                else:
+                    logger.info("PHOS vision pipeline and camera started")
+                    self._startup.set("vision", StartupState.READY)
             else:
                 self._startup.set("vision", StartupState.UNAVAILABLE, "optional vision disabled")
             self._started = True
@@ -1454,7 +1542,8 @@ def build_runtime(
         EyeRenderer(width=config.display_width, height=config.display_height,
                     transition_seconds=config.display_transition_seconds, iris_color=config.iris_color,
                     shape=config.eye_shape),
-        eye_display or (MemoryEyeDisplay() if config.simulation_enabled else TkEyeDisplay()),
+        eye_display if eye_display is not None else _configured_eye_display(
+            config.display_backend, fullscreen=config.fullscreen),
         lambda: behavior_engine.face_state,
         fps=config.display_fps,
         fullscreen=config.fullscreen,
@@ -1719,8 +1808,12 @@ def _build_configured_vision(config: RuntimeConfig, events: EventBus) -> Optiona
             neutral_enabled=config.expression_neutral_enabled,
         )
     logger.info("Expression provider: %s", config.expression_provider if expression_provider else "disabled")
+    camera_provider = create_camera_provider(
+        config.camera_provider, config.camera_resolution, capture_fps=config.vision_capture_fps,
+    )
+    logger.info("Camera provider selected: %s", type(camera_provider).__name__)
     return VisionPipeline(
-        Picamera2CameraProvider(config.camera_resolution),
+        camera_provider,
         OpenCVFaceDetector(
             config.resolve_path(config.cascade_path), scale_factor=config.detector_scale_factor,
             min_neighbors=config.detector_min_neighbors, min_size=config.detector_min_size,

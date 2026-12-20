@@ -656,7 +656,7 @@ if (ttsProvider) {
     if (value && typeof value === 'object') return Object.fromEntries(Object.keys(value).sort().map((key) => [key, stable(value[key])]));
     return value;
   };
-  const serialized = (form) => JSON.stringify([...new FormData(form).entries()].filter(([key]) => !['csrf_token', 'action'].includes(key)));
+  const serialized = (form) => JSON.stringify([...new FormData(form).entries()].filter(([key]) => !['csrf_token', 'action', 'location_id', 'config_revision'].includes(key)));
   const pairs = rows.map((row) => {
     const details = document.getElementById(row.querySelector('[data-discovery-expand]').getAttribute('aria-controls'));
     const form = details.querySelector('[data-discovery-form]');
@@ -695,6 +695,9 @@ if (ttsProvider) {
     setAction('reject', !allowed || item.row.dataset.rejected === 'true' || item.row.dataset.hasApproval === 'true', 'Reject candidate', item.busy ? 'Rejection unavailable while an operation is in progress.' : item.stale ? 'Rejection unavailable because this candidate changed.' : item.row.dataset.hasApproval === 'true' ? 'Rejection unavailable while this sensor is approved.' : 'Rejection unavailable because this candidate is already rejected.');
     setAction('revoke', item.busy || item.row.dataset.hasApproval !== 'true', 'Revoke approval', item.busy ? 'Revocation unavailable while an operation is in progress.' : 'Revocation unavailable because this sensor is not approved.');
     setAction('delete', item.busy || item.row.dataset.hasApproval === 'true', 'Delete candidate', item.busy ? 'Deletion unavailable while an operation is in progress.' : 'Revoke approval before deleting this candidate.');
+    const locationButton = item.form.querySelector('[data-discovery-location]');
+    if (locationButton) locationButton.disabled = !allowed || item.row.dataset.approved !== 'true' ||
+      item.form.elements.location_id.value === item.form.dataset.savedLocation;
   };
   const applyFilter = () => {
     let visible = 0;
@@ -744,6 +747,7 @@ if (ttsProvider) {
     controls(item);
   };
   pairs.forEach((item) => {
+    item.form.dataset.savedLocation = item.form.elements.location_id.value;
     const expand = item.row.querySelector('[data-discovery-expand]');
     const toggle = () => {
       const open = expand.getAttribute('aria-expanded') !== 'true';
@@ -790,6 +794,8 @@ if (ttsProvider) {
         }
         if (!result) throw Error('The server returned an unexpected response. Reload and retry.');
         if (action === 'edit' || action === 'save_approve') item.baseline = serialized(item.form);
+        if (['approve', 'save_approve', 'location'].includes(action)) item.form.dataset.savedLocation = item.form.elements.location_id.value;
+        if (result.config_revision) item.form.elements.config_revision.value = result.config_revision;
         if (action === 'delete') {
           item.details.remove(); item.row.remove();
           pairs.splice(pairs.indexOf(item), 1);

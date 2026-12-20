@@ -313,7 +313,9 @@ class LifecycleService:
 
     def _appearance_arbitration_changed(self, result) -> None:
         """Apply a new automatic intent; the tracker calls this after its lock."""
-        self.reconcile_effective_appearance(arbitration=result, reason="agent_activity_arbitration")
+        from robot.services.request_timing import stage
+        with stage("appearance_reconcile"):
+            self.reconcile_effective_appearance(arbitration=result, reason="agent_activity_arbitration")
 
     def appearance_arbitration_status(self) -> dict:
         if self._appearance_activity_tracker is None:
@@ -323,6 +325,7 @@ class LifecycleService:
 
     def reconcile_effective_appearance(self, *, arbitration=None, reason="unspecified") -> dict:
         """Apply mode-authoritative appearance without saving display config."""
+        from robot.services.request_timing import stage
         with self._lock:
             if self._agent_management_service is None:
                 self._presentation_activation = {"state": "unavailable", "message": "Presentation service is not ready."}
@@ -330,11 +333,8 @@ class LifecycleService:
             try:
                 if arbitration is None:
                     arbitration = self.appearance_arbitration_status()
-                candidate, resolved = self._agent_management_service.automatic_appearance_config(arbitration)
-                # Resolve the LED palette from the *applied* appearance.  A
-                # selected agent whose appearance has fallen back to global
-                # must not leave a mismatched LED theme behind.
-                palette = self._agent_management_service.effective_led_palette(arbitration, resolved=resolved)
+                with stage("appearance_bundle_resolution"):
+                    candidate, resolved, palette = self._agent_management_service.automatic_appearance_bundle(arbitration)
             except (ConfigurationError, OSError):
                 self._presentation_activation = {"state": "failed", "message": "Effective appearance could not be resolved."}
                 return {"ok": False, "error": self._presentation_activation["message"]}
@@ -351,7 +351,8 @@ class LifecycleService:
                          resolved.get("effective_skin_id"))
             self._presentation_activation = {"state": "applying", "message": "Applying resolved appearance.",
                                              "mode": resolved.get("mode"), "arbitration": arbitration}
-            result = self.apply_temporary_appearance(candidate)
+            with stage("appearance_apply"):
+                result = self.apply_temporary_appearance(candidate)
             if result.get("ok"):
                 if self._apply_physical_personality is not None:
                     self._apply_physical_personality(resolved.get("effective_personality", "analytical"))
@@ -412,6 +413,7 @@ class LifecycleService:
         """
         if not isinstance(candidate, RuntimeConfig):
             return {"ok": False, "error": "Runtime settings are invalid."}
+        operation_started = time.monotonic()
         with self._lock:
             saved = candidate.to_dict()
             previous = RuntimeConfig.from_dict(self.active, base_dir=self.path.parent)
@@ -427,27 +429,39 @@ class LifecycleService:
             if object_enabled_changed and self._apply_object_awareness is None:
                 return {"ok": False, "error": "Object Recognition runtime service is not ready. No settings were saved."}
             applied = []
+            preview_applied = False
             try:
                 if object_enabled_changed:
+                    logger.info("Object Awareness lifecycle operation started enabled=%s",
+                                saved["object_awareness"]["enabled"])
                     self._apply_object_awareness(candidate)
+                    logger.info("Object Awareness runtime apply returned duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
                     if saved["object_awareness"]["enabled"]:
-                        # Enablement constructs the coordinator from this
-                        # complete section, so those values are live together.
+                        # The coordinator captures the complete section,
+                        # including inference settings, for its on-demand use.
                         applied.extend(object_paths)
                     else:
                         applied.append("object_awareness.enabled")
                 if preview_paths:
                     self._apply_camera_preview(candidate)
+                    preview_applied = True
                     applied.extend(preview_paths)
                 if level_changed:
                     self._set_log_level(candidate.log_level)
                     applied.append("logging.level")
                 self.config_repository.save(candidate)
+                if object_enabled_changed:
+                    logger.info("Object Awareness configuration persisted duration_seconds=%.3f",
+                                time.monotonic() - operation_started)
             except Exception:
-                # Do not leave a browser save reporting an active value that
-                # failed to persist.  Preview application already has its own
-                # runtime-side rollback; this compensates after a disk failure.
-                if preview_paths:
+                if object_enabled_changed:
+                    logger.warning("Object Awareness lifecycle operation failed; rolling back duration_seconds=%.3f",
+                                   time.monotonic() - operation_started)
+                # The runtime applier owns rollback when activation itself
+                # fails. If activation succeeded but persistence failed later,
+                # restore the previous effective settings here.
+                if preview_paths and preview_applied:
                     try:
                         self._apply_camera_preview(previous)
                     except Exception:
@@ -459,6 +473,13 @@ class LifecycleService:
                         self._apply_object_awareness(previous)
                     except Exception:
                         logger.exception("Object Recognition rollback failed")
+                if preview_paths:
+                    return {"ok": False, "error": (
+                        "Camera Preview could not be activated. PHOS remains running and the requested settings "
+                        "were not saved. Check that the platform and camera are supported, Picamera2 is installed "
+                        "on a supported Raspberry Pi, and camera permissions and device availability are correct; "
+                        "otherwise disable Camera Preview."
+                    )}
                 return {"ok": False, "error": "Runtime settings could not be applied and saved. No new active configuration was recorded."}
             if object_enabled_changed:
                 if saved["object_awareness"]["enabled"]:
@@ -746,6 +767,7 @@ class LifecycleService:
             "application.esphome_mapping_action": lambda: self._application_service.esphome_mapping_action(payload),
             "application.esphome_mapping_batch": lambda: self._application_service.esphome_mapping_batch(payload),
             "application.esphome_device_action": lambda: self._application_service.esphome_device_action(payload),
+            "application.esphome_device_location_action": lambda: self._application_service.esphome_device_location_action(payload),
             "application.esphome_credentials": lambda: self._application_service.esphome_credentials(),
             "application.set_esphome_credential": lambda: self._application_service.set_esphome_credential(payload),
             "application.esphome_credential_impact": lambda: self._application_service.esphome_credential_impact(payload.get("provider_id", "")),

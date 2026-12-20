@@ -1,5 +1,5 @@
 site_name: PHOS
-site_description: Bringing AI agents into the physical world. Eyes, voice and senses through MCP.
+site_description: Open-source physical I/O for AI agents. Explore semantic physical context through MCP and try headless simulation.
 site_url: https://phosairobot.github.io/phos/
 
 repo_url: https://github.com/phosairobot/phos
@@ -95,7 +95,8 @@ nav:
 
   - AI Agent Integration:
       - Overview: ai-agent-integration.md
-      - MCP client quickstart: developer-quickstart.md
+      - Developer Quickstart: developer-quickstart.md
+      - Headless Simulation: headless-simulation.md
       - MCP capabilities and transports: mcp-overview.md
       - ChatGPT integration: chatgpt-integration.md
       - OpenAI Agents SDK: openai-agents-sdk.md
@@ -106,14 +107,14 @@ nav:
           - Core capabilities: features.md
           - How PHOS works: how-phos-works.md
           - Use cases: use-cases.md
-          - Headless simulation: headless-simulation.md
       - Hardware & Requirements:
           - Build overview: build-phos.md
           - Hardware requirements: hardware-overview.md
           - Hardware BOM: hardware-bom.md
       - Installation & Setup:
-          - Installation overview: installation-overview.md
-          - Installation & setup: installation.md
+          - Installation options: installation-overview.md
+          - Workstation installation: workstation-installation.md
+          - Raspberry Pi installation: installation.md
       - Using PHOS:
           - Web Admin overview: web-admin-overview.md
           - Web Admin manual: web-administration.md
@@ -135,7 +136,6 @@ nav:
       - Architecture:
           - Architecture overview: architecture.md
           - Accepted decisions: decisions.md
-          - Physical intelligence vision: architecture/physical-intelligence-vision.md
           - Universal connectivity: architecture/universal-connectivity.md
           - Physical provider interface: architecture/physical-provider-interface.md
           - Physical observation model: architecture/physical-observation-model.md
@@ -182,6 +182,4 @@ nav:
           - PHOS 1.2.0: release-1.2.0.md
           - PHOS 1.1.0: release-1.1.0.md
           - PHOS 1.0.0: release-1.0.0.md
-          - Website audit: website-audit.md
-          - License audit: LICENSE_AUDIT.md
 ##

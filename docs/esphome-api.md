@@ -144,13 +144,18 @@ it has not been compiled, flashed, or physically tested.
 
 Use the **Connectivity → ESPHome** page in Web Admin:
 
-1. Select **Add ESPHome device** and enter a device name, optional zone,
+1. Select **Add ESPHome device** and enter a device name, optional Location,
    reachable host name or IP, API port, and encryption key. The key field is
    write-only. PHOS stores it through its secret service; it is not shown again
    or written to the runtime YAML configuration.
 2. The device is added disabled and with no authorized measurements. Use its
    **Enable device** action to start the long-lived connection. The row reports
    the runtime state; enabling does not by itself mean the device is connected.
+
+The Add device Location is an onboarding preference. It preselects the Location
+for new measurement mappings but creates no device-level location field or
+assignment before a mapping is saved. Each mapping row can select a different
+location if the onboarding page is interrupted.
 3. Use **Test connection** to make a one-time encrypted connection. PHOS reads
    sanitized device information and a bounded entity inventory, then disconnects.
    A successful test does not enable the device or prove its long-lived provider
@@ -187,7 +192,6 @@ esphome:
   devices:
     - id: room-sensor
       display_name: Room sensor
-      zone: living-room
       enabled: true
       host: 192.0.2.10
       port: 6053
@@ -219,7 +223,7 @@ esphome:
 The two entity keys above are illustrative integers, not IDs promised by the
 example firmware. Use the keys in PHOS's current entity inventory. Mapping
 `enabled: false` means saved but not authorized. The reference schema, mapping
-constraints, and backwards-compatible optional zone are described in the
+constraints, and canonical location assignments are described in the
 [technical reference](esphome-native-api.md).
 
 ## Supported entities and mappings
@@ -308,7 +312,7 @@ PHOS's built-in environmental readings. For example:
 ```
 
 This is an illustrative subset; the response also carries source identity,
-entity identity, zone, receipt time, age, and other status metadata. A stale or
+entity identity, canonical location, receipt time, age, and other status metadata. A stale or
 unavailable entry has no current measurement value. MCP authentication and the
 agent's `read_physical_context` permission are separate from ESPHome's Native
 API encryption. Receiving a sensor update does not invoke an AI model; the

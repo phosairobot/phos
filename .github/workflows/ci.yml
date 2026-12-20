@@ -4,7 +4,7 @@ on:
   pull_request:
     branches: [dev, main]
   push:
-    branches: [dev]
+    branches: [dev, cross-platform, 'fix/**']
   release:
     types: [published]
 
@@ -16,6 +16,186 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  workstation-wheel-validation:
+    name: Workstation wheel (${{ matrix.platform }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-24.04
+            platform: linux-x86_64
+            machine: x86_64
+          - runner: macos-15-intel
+            platform: macos-intel
+            machine: x86_64
+          - runner: macos-15
+            platform: macos-apple-silicon
+            machine: aarch64
+          - runner: windows-2025
+            platform: windows-x86_64
+            machine: x86_64
+          - runner: ubuntu-24.04-arm
+            platform: linux-arm64
+            machine: aarch64
+    env:
+      PHOS_CI_EXPECTED_MACHINE: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Verify actual runner architecture
+        if: runner.os != 'Windows'
+        shell: bash
+        run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
+      - name: Verify actual runner architecture (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: python -c "import os, platform; expected=os.environ['PHOS_CI_EXPECTED_MACHINE']; actual={'amd64':'x86_64','x64':'x86_64','arm64':'aarch64'}.get(platform.machine().lower(),platform.machine().lower()); print(f'runner={platform.system()} machine={platform.machine()}'); assert actual == expected, f'{actual} != {expected}'"
+      - name: Build wheel and source distribution
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          python -m pip install build pipx
+          python -m build --sdist --wheel --outdir "$RUNNER_TEMP/phos-dist" .
+          python scripts/ci_distribution_artifact.py "$RUNNER_TEMP/phos-dist" --pipx-upgrade-fixture
+      - name: Build wheel and source distribution (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          python -m pip install build pipx
+          python -m build --sdist --wheel --outdir "$env:RUNNER_TEMP\phos-dist" .
+          python scripts/ci_distribution_artifact.py "$env:RUNNER_TEMP\phos-dist" --pipx-upgrade-fixture
+      - name: Install source distribution
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          sdist="$(find "$RUNNER_TEMP/phos-dist" -maxdepth 1 -name 'phos_robot-*.tar.gz' -print -quit)"
+          test -n "$sdist"
+          python -m venv "$RUNNER_TEMP/phos-sdist-venv"
+          sdist_python="$RUNNER_TEMP/phos-sdist-venv/bin/python"
+          "$sdist_python" -m pip install "$sdist"
+          "$sdist_python" -m pip check
+          "$RUNNER_TEMP/phos-sdist-venv/bin/phos" start --help
+          cd "$RUNNER_TEMP"
+          "$sdist_python" "$GITHUB_WORKSPACE/scripts/ci_check_packaged_resources.py"
+      - name: Install source distribution (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $sdist = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\phos_robot-*.tar.gz" | Select-Object -First 1
+          if (-not $sdist) { throw 'Built PHOS source distribution not found' }
+          python -m venv "$env:RUNNER_TEMP\phos-sdist-venv"
+          $python = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\python.exe"
+          $phos = "$env:RUNNER_TEMP\phos-sdist-venv\Scripts\phos.exe"
+          & $python -m pip install "$($sdist.FullName)"
+          & $python -m pip check
+          & $phos start --help
+          Push-Location $env:RUNNER_TEMP
+          & $python "$env:GITHUB_WORKSPACE\scripts\ci_check_packaged_resources.py"
+          Pop-Location
+      - name: Install wheel with pipx and run installed-package smoke
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          wheel="$(find "$RUNNER_TEMP/phos-dist" -maxdepth 1 -name 'phos_robot-*.whl' -print -quit)"
+          test -n "$wheel"
+          export PIPX_HOME="$RUNNER_TEMP/phos-pipx"
+          export PIPX_BIN_DIR="$RUNNER_TEMP/phos-pipx-bin"
+          export PIPX_MAN_DIR="$RUNNER_TEMP/phos-pipx-man"
+          python -m pip install uv
+          uv python install 3.11
+          pipx_python="$(uv python find 3.11 --no-project --managed-python)"
+          fixture="$(find "$RUNNER_TEMP/phos-dist/pipx-upgrade-fixture" -maxdepth 1 -name 'phos_robot-0.0.0-*.whl' -print -quit)"
+          test -n "$fixture"
+          wheelhouse="$RUNNER_TEMP/phos-wheelhouse"
+          mkdir -p "$wheelhouse"
+          python -m pip download --only-binary=:all: --dest "$wheelhouse" "$fixture"
+          python -m pip download --only-binary=:all: --dest "$wheelhouse" pip
+          started="$(python -c 'import time; print(time.monotonic())')"
+          pipx install --skip-maintenance --backend pip --python "$pipx_python" --pip-args="--no-index --find-links=$wheelhouse" phos-robot
+          python -c 'import sys,time; print("pipx_install_seconds=" + format(time.monotonic() - float(sys.argv[1]), ".2f"))' "$started"
+          "$PIPX_HOME/venvs/phos-robot/bin/python" -m pip check
+          export PHOS_CI_EXPECTED_MACHINE='${{ matrix.machine }}'
+          export PHOS_CI_PYTHON="$pipx_python"
+          export PHOS_CI_ENTRYPOINT="$PIPX_BIN_DIR/phos"
+          export PHOS_CI_PIPX="$(command -v pipx)"
+          export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-user-data"
+          export PHOS_CI_UPGRADE_WHEEL="$wheel"
+          export PHOS_CI_PIPX_WHEELHOUSE="$wheelhouse"
+          "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          pipx inject phos-robot 'opencv-python-headless>=4.10,<5'
+          pipx runpip phos-robot check
+          (cd "$RUNNER_TEMP" && "$PIPX_HOME/venvs/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_camera_provider_smoke.py")
+          pipx uninstall phos-robot
+          python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
+          export UV_TOOL_DIR="$RUNNER_TEMP/phos-uv-tools"
+          export UV_TOOL_BIN_DIR="$RUNNER_TEMP/phos-uv-bin"
+          uv tool install --with 'opencv-python-headless>=4.10,<5' --python "$pipx_python" "$wheel"
+          export PHOS_CI_ENTRYPOINT="$UV_TOOL_BIN_DIR/phos"
+          export PHOS_CI_PERSIST_ROOT="$RUNNER_TEMP/phos-uv-user-data"
+          unset PHOS_CI_PIPX PHOS_CI_UPGRADE_WHEEL PHOS_CI_PIPX_WHEELHOUSE
+          uv pip check --python "$UV_TOOL_DIR/phos-robot/bin/python"
+          "$UV_TOOL_DIR/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_workstation_smoke.py"
+          (cd "$RUNNER_TEMP" && "$UV_TOOL_DIR/phos-robot/bin/python" "$GITHUB_WORKSPACE/scripts/ci_camera_provider_smoke.py")
+          uv tool uninstall phos-robot
+          python "$GITHUB_WORKSPACE/scripts/ci_pipx_uninstall_check.py"
+      - name: Install wheel with pipx and run installed-package smoke (Windows)
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $wheel = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\phos_robot-*.whl" | Select-Object -First 1
+          if (-not $wheel) { throw 'Built PHOS wheel not found' }
+          $env:PIPX_HOME = "$env:RUNNER_TEMP\phos-pipx"
+          $env:PIPX_BIN_DIR = "$env:RUNNER_TEMP\phos-pipx-bin"
+          $env:PIPX_MAN_DIR = "$env:RUNNER_TEMP\phos-pipx-man"
+          python -m pip install uv
+          uv python install 3.11
+          $pipxPython = uv python find 3.11 --no-project --managed-python
+          $fixture = Get-ChildItem "$env:RUNNER_TEMP\phos-dist\pipx-upgrade-fixture\phos_robot-0.0.0-*.whl" | Select-Object -First 1
+          if (-not $fixture) { throw 'Built pipx upgrade fixture not found' }
+          $wheelhouse = "$env:RUNNER_TEMP\phos-wheelhouse"
+          New-Item -ItemType Directory -Force -Path $wheelhouse | Out-Null
+          python -m pip download --only-binary=:all: --dest $wheelhouse "$($fixture.FullName)"
+          python -m pip download --only-binary=:all: --dest $wheelhouse pip
+          $timer = [Diagnostics.Stopwatch]::StartNew()
+          pipx install --skip-maintenance --backend pip --python $pipxPython --pip-args "--no-index --find-links=$wheelhouse" phos-robot
+          $timer.Stop()
+          Write-Host ("pipx_install_seconds={0:N2}" -f $timer.Elapsed.TotalSeconds)
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" -m pip check
+          $env:PHOS_CI_EXPECTED_MACHINE = '${{ matrix.machine }}'
+          $env:PHOS_CI_PYTHON = $pipxPython
+          $env:PHOS_CI_ENTRYPOINT = "$env:PIPX_BIN_DIR\phos.exe"
+          $env:PHOS_CI_PIPX = (Get-Command pipx).Source
+          $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-user-data"
+          $env:PHOS_CI_UPGRADE_WHEEL = $wheel.FullName
+          $env:PHOS_CI_PIPX_WHEELHOUSE = $wheelhouse
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          pipx inject phos-robot "opencv-python-headless>=4.10,<5"
+          pipx runpip phos-robot check
+          Push-Location $env:RUNNER_TEMP
+          & "$env:PIPX_HOME\venvs\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_camera_provider_smoke.py"
+          Pop-Location
+          pipx uninstall phos-robot
+          python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
+          $env:UV_TOOL_DIR = "$env:RUNNER_TEMP\phos-uv-tools"
+          $env:UV_TOOL_BIN_DIR = "$env:RUNNER_TEMP\phos-uv-bin"
+          uv tool install --with "opencv-python-headless>=4.10,<5" --python $pipxPython $wheel.FullName
+          $env:PHOS_CI_ENTRYPOINT = "$env:UV_TOOL_BIN_DIR\phos.exe"
+          $env:PHOS_CI_PERSIST_ROOT = "$env:RUNNER_TEMP\phos-uv-user-data"
+          Remove-Item Env:PHOS_CI_PIPX -ErrorAction SilentlyContinue
+          Remove-Item Env:PHOS_CI_UPGRADE_WHEEL -ErrorAction SilentlyContinue
+          Remove-Item Env:PHOS_CI_PIPX_WHEELHOUSE -ErrorAction SilentlyContinue
+          uv pip check --python "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe"
+          & "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_workstation_smoke.py"
+          Push-Location $env:RUNNER_TEMP
+          & "$env:UV_TOOL_DIR\phos-robot\Scripts\python.exe" "$env:GITHUB_WORKSPACE\scripts\ci_camera_provider_smoke.py"
+          Pop-Location
+          uv tool uninstall phos-robot
+          python "$env:GITHUB_WORKSPACE\scripts\ci_pipx_uninstall_check.py"
+
   software-tests:
     if: github.event_name != 'release'
     runs-on: ubuntu-latest
@@ -30,7 +210,7 @@ jobs:
       - name: Install CI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
+          python -m pip install -c requirements-ci-constraints.txt -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
           python -m pip install -r requirements-docs.txt
       - name: Verify optional integration dependencies
         run: python -c "from aioesphomeapi.model import SensorInfo; import zeroconf, aiomqtt, amqtt.broker; print(SensorInfo.__name__)"
@@ -38,6 +218,7 @@ jobs:
         run: |
           mkdir -p artifacts
           { echo "event=${{ github.event_name }}"; echo "ref=${{ github.ref }}"; echo "sha=${{ github.sha }}"; uname -a; python --version; } > artifacts/environment.txt
+          python -m pip freeze | grep -E '^(mcp|mcp-types|httpx2|httpx|starlette|sse-starlette|uvicorn)==' >> artifacts/environment.txt
       - name: Validate software
         id: validate
         run: bash scripts/ci_validate.sh
@@ -78,7 +259,7 @@ jobs:
       - name: Install CI dependencies
         run: |
           python -m pip install --upgrade pip
-          python -m pip install -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
+          python -m pip install -c requirements-ci-constraints.txt -e '.[web,mcp,aws,voice,mqtt,mqtt-test,esphome]' pytest
           python -m pip install -r requirements-docs.txt
       - name: Verify optional integration dependencies
         run: python -c "from aioesphomeapi.model import SensorInfo; import zeroconf, aiomqtt, amqtt.broker; print(SensorInfo.__name__)"
@@ -88,6 +269,7 @@ jobs:
         run: |
           mkdir -p artifacts
           { echo "event=release"; printf 'tag=%s\n' "$RELEASE_TAG"; echo "sha=$(cat artifacts/release-commit.txt)"; uname -a; python --version; } > artifacts/environment.txt
+          python -m pip freeze | grep -E '^(mcp|mcp-types|httpx2|httpx|starlette|sse-starlette|uvicorn)==' >> artifacts/environment.txt
       - name: Validate release software
         run: bash scripts/ci_validate.sh
       - name: Write summary

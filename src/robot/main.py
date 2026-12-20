@@ -108,6 +108,14 @@ def _install_shutdown_handlers(loop: asyncio.AbstractEventLoop, stop_event: asyn
         except NotImplementedError:
             # Signal handlers are unavailable on some event-loop platforms.
             pass
+    # asyncio's Proactor event loop on Windows cannot register signal handlers.
+    # The console's Ctrl+Break event is delivered as SIGBREAK by Python; bridge
+    # it back to the event loop so normal component cleanup still runs.
+    if sys.platform == "win32" and hasattr(signal, "SIGBREAK"):
+        signal.signal(
+            signal.SIGBREAK,
+            lambda *_args: loop.call_soon_threadsafe(stop_event.set),
+        )
 
 
 async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web_server=None) -> None:
@@ -130,6 +138,27 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
     application_service = None
     mcp_manager = None
     mcp_start_task = None
+
+    def endpoint_host(host: str) -> str:
+        return f"[{host}]" if ":" in host else host
+
+    def log_service_readiness():
+        if config is None:
+            logger.info("PHOS runtime ready")
+            return
+        logger.info("PHOS runtime ready")
+        if config.mcp_enabled:
+            logger.info("PHOS MCP endpoint: http://%s:%s%s", endpoint_host(config.mcp_host),
+                        config.mcp_port, config.mcp_path)
+        if config.web_enabled:
+            base = f"http://{endpoint_host(config.web_host)}:{config.web_port}"
+            logger.info("PHOS REST API: %s/api/v1", base)
+            logger.info("PHOS Web Admin: %s/", base)
+            logger.info("PHOS Web Admin first access uses the documented bootstrap password and requires an immediate change")
+
+    async def start_mcp_and_report_readiness():
+        await mcp_manager.start()
+        log_service_readiness()
     try:
         runtime = build_application(config=config)
         if hasattr(runtime, "core"):
@@ -189,6 +218,7 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
                     host=config.mcp_host, port=config.mcp_port, path=config.mcp_path,
                     authenticator=authenticator,
                     enabled=config.mcp_enabled,
+                    timing_enabled=config.mcp_timing_diagnostics,
                     activity_tracker=appearance_activity,
                 )
                 application_service.register_mcp_manager(mcp_manager)
@@ -197,7 +227,7 @@ async def async_main(*, config: RuntimeConfig | None = None, lifecycle=None, web
             nonlocal mcp_start_task
             if mcp_manager is not None:
                 mcp_manager.attach_loop()
-                mcp_start_task = asyncio.create_task(mcp_manager.start(), name="mcp-supervisor")
+                mcp_start_task = asyncio.create_task(start_mcp_and_report_readiness(), name="mcp-supervisor")
 
         register_mcp_start = getattr(runtime, "register_started_callback", None)
         if mcp_manager is not None and callable(register_mcp_start):

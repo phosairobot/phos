@@ -32,12 +32,36 @@ Raspberry Pi Camera
 
 ## CameraProvider
 
-Initial implementation: `Picamera2CameraProvider`.
+The provider-neutral `CameraProvider` interface has two adapters:
 
-Default target:
-- 640x480 BGR arrays, requested from Picamera2 as `RGB888` on the supported Pi build
-- Picamera2 hidden behind the provider abstraction
+- `Picamera2CameraProvider` preserves Raspberry Pi Camera capture.
+- `OpenCVCameraProvider` captures the default workstation webcam through
+  OpenCV `VideoCapture` and returns the same BGR frame contract.
+
+`vision.camera_provider: auto` selects Picamera2 when Linux device-tree data
+identifies Raspberry Pi hardware; it selects OpenCV on macOS, Windows and
+generic Linux (including ARM64). Explicit `opencv` or `picamera2` selection is
+available under Web Admin → Runtime → Vision. Provider changes require restart.
+OpenCV is an optional dependency: install the `webcam` extra on workstations.
+The Raspberry Pi installer continues using the OS `python3-opencv` package and
+Picamera2; the workstation OpenCV wheel is not included in the Pi extras.
+
+Resolution selection:
+- New workstation configurations use `vision.camera_resolution: auto`.
+- Auto requests a 640x480 real-time perception target on both providers;
+  Picamera2 requests `RGB888`, and OpenCV asks the OS webcam backend for the
+  same dimensions. Each provider reports the actual negotiated frame size in
+  the runtime log. Neither selects the camera's maximum sensor resolution.
+- Existing explicit pairs such as `[640, 480]` remain supported. If an explicit
+  output size is rejected by the camera stack, PHOS retries at the 640x480
+  real-time target and reports the actual negotiated frame size.
+- The canonical and Raspberry Pi configuration files retain their existing
+  640x480 setting; existing user configurations are not rewritten.
 - capture frequency may be higher than inference frequency
+
+Camera output size is independent of the PHOS display resolution. In Web Admin
+→ Runtime → Vision, set the camera resolution to `auto` or enter a manual JSON
+pair such as `[640, 480]`; YAML editing is not required.
 
 ## Local camera picture-in-picture preview
 
@@ -52,8 +76,17 @@ prevent backlog; preview refresh is capped at 5 FPS by default. The resize runs
 off the Tk eye-render thread.
 
 The display passes raw binary PPM data to Tk. Preview encoding or image-loading
-failures are logged as `Could not render camera preview` once per failure streak,
-so a missing overlay can be diagnosed without flooding the log or stopping eyes.
+failures are logged separately for image encoding and Tk image creation, once per
+failure streak. A successful Tk render logs the preview dimensions and placement.
+
+Camera startup is optional to PHOS Core. If an enabled camera provider cannot
+initialize or stops returning frames, PHOS keeps its required runtime and
+interfaces available, marks Vision degraded, clears stale frames/observations,
+and records the actionable provider reason in startup status. The requested
+Vision configuration is retained so it can be retried through the existing
+lifecycle controls. OpenCV startup logs identify import, native backend open and
+first-frame acquisition stages; on macOS, operating-system camera authorization
+is mediated by TCC and PHOS cannot independently read its permission state.
 
 Manage the preview in Web Admin → Runtime → Camera Preview. Its enabled state,
 corner, scale, maximum FPS and diagnostic labels apply immediately when saved.
@@ -63,6 +96,33 @@ disabling it releases that pipeline when face tracking and expression
 recognition are also disabled. Changing preview options while Vision is already
 running does not restart Vision or the camera. Camera/display geometry and
 other Vision settings remain restart-required.
+
+Camera initialization and capture run on provider-owned worker threads. Startup
+and shutdown waits are bounded, so missing hardware, camera privacy denial,
+missing OpenCV dependencies and native driver failures do not block PHOS Core,
+REST, MCP or Web Admin. Camera Preview remains off by default. Camera frames
+remain local to the existing single `VisionPipeline`; the OpenCV adapter does
+not create a second camera owner or a network frame path.
+
+On macOS, OpenCV's AVFoundation backend cannot reliably run its authorization
+prompt path from PHOS's camera worker. When the webcam is activated, PHOS
+temporarily sets `OPENCV_AVFOUNDATION_SKIP_AUTH=1` only around the AVFoundation
+open call, then restores the prior process environment. This skips OpenCV's
+prompt path; macOS TCC still enforces access. Users do not set the variable
+themselves. Grant camera access to the terminal or IDE hosting PHOS in System
+Settings → Privacy & Security → Camera, then restart that terminal or IDE.
+OpenCV does not expose the TCC authorization status, so PHOS logs that
+authorization is delegated to macOS and that the exact TCC state is unavailable
+through OpenCV. PHOS confirms actual frame acquisition separately. Camera
+access is not attempted until Camera Preview or another Vision feature is
+enabled.
+
+Sparse runtime logs distinguish the selected provider/backend, authorization,
+camera open, first negotiated BGR frame, first VisionPipeline publication,
+delivery to the eye renderer, preview encoding, Tk image creation and successful
+preview placement. These logs do not establish that visible rendering occurred;
+the final Tk render message does. A memory display backend cannot show a visible
+preview even though camera capture and MCP snapshots may work.
 
 ## MCP camera snapshot Resource
 
@@ -74,12 +134,25 @@ lazily only after an authorized on-demand request. Results are semantic labels
 and confidences only: PHOS retains no object history, image, bounding box,
 identity, or tracking data.
 
+On workstation installs, use Web Admin → Runtime → Vision → Object Recognition
+→ **Download verified model** to fetch the pinned OpenCV Zoo
+NanoDet-m-plus-1.5x_416 FP32 artifact. PHOS verifies the SHA-256 and confirms
+OpenCV DNN can load it before installing the model and Apache-2.0 attribution
+under the persistent PHOS data directory at `models/object_awareness/`. The
+download only configures the model path; camera capture and Object Awareness
+remain separately disabled until explicitly enabled. Custom paths and existing
+Raspberry Pi model locations are preserved.
+
 Configure it in Web Admin → Runtime → Vision → Object Recognition. Enablement
-and disablement take effect live: PHOS prepares or closes the existing
-coordinator while preserving the one VisionPipeline camera owner. Model path,
+and disablement take effect live: PHOS publishes or closes the existing
+coordinator while preserving the one VisionPipeline camera owner. NanoDet is
+initialized off the runtime event loop on the first authorized on-demand
+observation, so enabling the feature does not load the model in the lifecycle
+request. Model path,
 confidence, maximum detections, and request timeout remain restart-required
 when changed independently. When those settings are saved together with an
-enable action, that newly prepared coordinator uses them immediately.
+enable action, the new coordinator uses them for subsequent on-demand
+observations while keeping model initialization deferred.
 Live updates retain the configuration selected at PHOS startup; the documented
 user service passes `~/phos/config/phos.yaml` explicitly. They never rediscover
 or write a package-default configuration under the Python virtual environment.
@@ -472,6 +545,17 @@ react. Reactions are suppressed outside IDLE or during a motion transient, and
 preserve attention gaze and environmental overlays.
 
 ## Selectable local / AWS expressions
+
+For installed workstation users, the Runtime → Expression page can download the
+supported OpenCV Zoo MobileFaceNet FP32 model on explicit request. PHOS pins the
+upstream artifact revision and verifies its SHA-256 before installing it below
+the persistent user data directory at `models/expression/`. It also validates
+that the existing OpenCV DNN provider loads the artifact and stores the
+Apache-2.0 license and model attribution beside it. The canonical workstation
+default points to that managed location, but expression recognition and camera
+capture remain disabled until explicitly enabled. Existing custom model paths
+are preserved. This workflow needs network access; an offline user can retry
+later or continue using an existing local/AWS provider configuration.
 
 `expression.provider` in `config/phos.yaml` selects `local` (existing ONNX
 settings) or `aws` (`AWSExpressionProvider`). With `expression.enabled=true`,

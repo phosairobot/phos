@@ -8,7 +8,7 @@ classes:
 # Physical world model and semantic evidence
 
 Status: proposed build-on-read projection; no world-state runtime or database is
-introduced. Ownership follows the [architecture audit](physical-intelligence-vision.md)
+introduced. Ownership follows the [physical provider interface](physical-provider-interface.md)
 and [observation model](physical-observation-model.md).
 
 ## Existing foundation and limits

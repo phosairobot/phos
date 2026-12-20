@@ -21,6 +21,8 @@ def test_authorized_external_observation_is_fresh_then_revocation_excludes_it():
     stale = service.document(lambda _: state)[0]
     assert stale["status"] == "stale" and stale["value"] is None and stale["fresh"] is False
     assert service.document(lambda _: None) == []
+    service.revoke("mqtt-room", "mqtt-room/discovery-a")
+    assert service.document(lambda _: state) == []
 
 
 def test_unavailable_external_source_never_reports_a_current_value():

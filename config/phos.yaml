@@ -2,6 +2,9 @@ web:
   enabled: false
   host: 127.0.0.1
   port: 8080
+physical_context:
+  locations: []
+  source_locations: []
 mqtt:
   enabled: false
   brokers: []
@@ -36,6 +39,7 @@ display:
   width: 800
   height: 600
   fps: 30
+  backend: auto
   fullscreen: true
   transition_seconds: 0.18
   iris_color: "#28CEEB"
@@ -227,6 +231,7 @@ behavior:
     recovery_seconds: 60.0
 vision:
   face_tracking_enabled: false
+  camera_provider: auto
   camera_resolution:
   - 640
   - 480
@@ -337,3 +342,4 @@ logging:
   level: INFO
   file: ../phos.log
   expression_diagnostics: false
+  mcp_timing_diagnostics: false

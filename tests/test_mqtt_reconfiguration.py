@@ -51,6 +51,50 @@ def observation(provider_id, value=20):
                                {'quantity': 'temperature_c', 'value': value, 'unit': 'c'})
 
 
+def test_mqtt_location_only_save_skips_broker_reconcile_and_deletion_clears_assignment(tmp_path, monkeypatch):
+    runtime, service, lifecycle, _clients = compose(tmp_path, monkeypatch, [broker()])
+    document = lifecycle.config_repository.load().to_dict()
+    document['physical_context']['locations'] = [{'id': 'study', 'name': 'Study'}]
+    document['physical_context']['source_locations'] = [
+        {'provider_id': 'native-controller', 'source_key': 'temperature', 'location_id': 'study'},
+        {'provider_id': 'esphome-room', 'source_key': 'humidity', 'location_id': 'study'}]
+    lifecycle.config_repository.save(RuntimeConfig.from_dict(document, base_dir=tmp_path))
+    broker_settings = lifecycle.config_repository.load().to_dict()['mqtt']
+    monkeypatch.setattr(lifecycle, 'apply_mqtt_settings', lambda *_: (_ for _ in ()).throw(AssertionError('broker reconciled')))
+    selected = request(lifecycle, broker_settings)
+    selected['mapping_locations'] = {'provider_id': 'mqtt-room', 'assignments': {'room': 'study'}}
+    assert service.configure_mqtt(selected)['applied']
+    saved = lifecycle.config_repository.load().to_dict()
+    assert saved['mqtt'] == broker_settings
+    assert {'provider_id': 'mqtt-room', 'source_key': 'room', 'location_id': 'study'} in saved['physical_context']['source_locations']
+    assert len(saved['physical_context']['source_locations']) == 3
+    with pytest.raises(ApplicationError, match='Configuration changed'):
+        service.configure_mqtt(selected)
+    invalid = request(lifecycle, broker_settings)
+    invalid['mapping_locations'] = {'provider_id': 'mqtt-room', 'assignments': {'room': 'unknown'}}
+    with pytest.raises(ApplicationError, match='configured location'):
+        service.configure_mqtt(invalid)
+    assert lifecycle.config_repository.load().to_dict() == saved
+    original_save = lifecycle.config_repository.save
+    monkeypatch.setattr(lifecycle.config_repository, 'save', lambda *_: (_ for _ in ()).throw(OSError('disk unavailable')))
+    with pytest.raises(ApplicationError, match='could not be saved'):
+        service.configure_mqtt({**request(lifecycle, broker_settings),
+            'mapping_locations': {'provider_id': 'mqtt-room', 'assignments': {'room': ''}}})
+    assert lifecycle.config_repository.load().to_dict() == saved
+    monkeypatch.setattr(lifecycle.config_repository, 'save', original_save)
+    def persist(candidate):
+        lifecycle.config_repository.save(candidate)
+        return {'saved': True, 'ok': True}
+    monkeypatch.setattr(lifecycle, 'apply_mqtt_settings', persist)
+    desired = {'enabled': True, 'brokers': [dict(broker_settings['brokers'][0], sources=[],
+                                                  discovery={'enabled': True, 'prefix': 'homeassistant'})]}
+    # A broker with no manual mappings still requires discovery enabled.
+    assert service.configure_mqtt(request(lifecycle, desired))['applied']
+    assert lifecycle.config_repository.load().to_dict()['physical_context']['source_locations'] == [
+        {'provider_id': 'native-controller', 'source_key': 'temperature', 'location_id': 'study'},
+        {'provider_id': 'esphome-room', 'source_key': 'humidity', 'location_id': 'study'}]
+
+
 def test_add_edit_remove_enable_disable_preserve_connections_and_shutdown(tmp_path, monkeypatch):
     async def exercise():
         a, b = broker(), broker(id='other', client_id='other')

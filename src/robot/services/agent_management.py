@@ -144,8 +144,11 @@ class AgentManagementService:
 
     def appearance_arbitration_candidates(self) -> dict:
         """Read-only configuration projection consumed by activity arbitration."""
+        from .request_timing import stage
         with self._lock:
-            config, registry = self._repository.load(), self._provider.get()
+            with stage("appearance_candidate_config_load"):
+                config = self._repository.load()
+            registry = self._provider.get()
             agents = [{"agent_id": item.id, "display_name": item.display_name,
                        "appearance_policy": self._appearance_policy_view(item)}
                       for item in registry.entries]
@@ -285,32 +288,42 @@ class AgentManagementService:
         mutate either the global display configuration or that legacy value.
         """
         with self._lock:
-            global_config = self._repository.load()
-            mode = global_config.appearance_mode
-            selected_id = arbitration.get("selected_agent_id") if mode == "follow_agent" else None
-            base = {"authority": "automatic", "mode": mode,
-                    "legacy_presentation_owner_id": global_config.presentation_owner_agent_id,
-                    "selected_agent_id": selected_id,
-                    "selected_display_name": arbitration.get("selected_display_name") if selected_id else None,
-                    "selection_reason": arbitration.get("selection_reason")}
-            if selected_id is None:
-                reason = "global_mode" if mode == "global" else arbitration.get("selection_reason", "no_active_eligible_agents")
-                return self._global_skin_config(global_config, base, reason)
-            identity = (self._provider.get().default_identity if selected_id == "anonymous-mcp"
-                        else self._provider.get().get(selected_id))
-            assignment = self._skin_view(identity) if identity is not None else {"state": "missing", "id": None}
-            if assignment["state"] != "assigned":
-                return self._global_skin_config(global_config, base, "selection_skin_unavailable")
-            skin = self._skin_repository().get(assignment["id"])
-            snapshot, missing = available_appearance_snapshot(skin.appearance, self._repository.active_path.parent)
-            if missing:
-                candidate, resolved = self._global_skin_config(global_config, base, "missing_skin_assets")
-                return candidate, {**resolved, "missing_assets": missing}
-            return RuntimeConfig.from_dict(apply_appearance_snapshot(global_config.to_dict(), snapshot),
-                                           base_dir=self._repository.active_path.parent), {
-                **base, "state": "assigned", "effective_skin_id": skin.id,
-                "skin_display_name": skin.name, "effective_personality": skin.physical_personality or "analytical", "fallback_reason": None,
-            }
+            return self._automatic_appearance_from(self._repository.load(), arbitration)
+
+    def automatic_appearance_bundle(self, arbitration: dict) -> tuple[RuntimeConfig, dict, dict]:
+        """Resolve display and LED intent from one validated configuration generation."""
+        with self._lock:
+            config = self._repository.load()
+            candidate, resolved = self._automatic_appearance_from(config, arbitration)
+            palette = self._effective_led_palette_from(config, arbitration, resolved)
+            return candidate, resolved, palette
+
+    def _automatic_appearance_from(self, global_config: RuntimeConfig, arbitration: dict) -> tuple[RuntimeConfig, dict]:
+        mode = global_config.appearance_mode
+        selected_id = arbitration.get("selected_agent_id") if mode == "follow_agent" else None
+        base = {"authority": "automatic", "mode": mode,
+                "legacy_presentation_owner_id": global_config.presentation_owner_agent_id,
+                "selected_agent_id": selected_id,
+                "selected_display_name": arbitration.get("selected_display_name") if selected_id else None,
+                "selection_reason": arbitration.get("selection_reason")}
+        if selected_id is None:
+            reason = "global_mode" if mode == "global" else arbitration.get("selection_reason", "no_active_eligible_agents")
+            return self._global_skin_config(global_config, base, reason)
+        identity = (self._provider.get().default_identity if selected_id == "anonymous-mcp"
+                    else self._provider.get().get(selected_id))
+        assignment = self._skin_view(identity) if identity is not None else {"state": "missing", "id": None}
+        if assignment["state"] != "assigned":
+            return self._global_skin_config(global_config, base, "selection_skin_unavailable")
+        skin = self._skin_repository().get(assignment["id"])
+        snapshot, missing = available_appearance_snapshot(skin.appearance, self._repository.active_path.parent)
+        if missing:
+            candidate, resolved = self._global_skin_config(global_config, base, "missing_skin_assets")
+            return candidate, {**resolved, "missing_assets": missing}
+        return RuntimeConfig.from_dict(apply_appearance_snapshot(global_config.to_dict(), snapshot),
+                                       base_dir=self._repository.active_path.parent), {
+            **base, "state": "assigned", "effective_skin_id": skin.id,
+            "skin_display_name": skin.name, "effective_personality": skin.physical_personality or "analytical", "fallback_reason": None,
+        }
 
     def _global_skin_config(self, global_config: RuntimeConfig, base: dict, reason: str) -> tuple[RuntimeConfig, dict]:
         """Resolve the persisted global Skin, or retain legacy global values."""
@@ -342,29 +355,29 @@ class AgentManagementService:
         """
         with self._lock:
             config = self._repository.load()
-            arbitration = arbitration or self.appearance_arbitration()
-            selected = arbitration.get("selected_agent_id") if config.appearance_mode == "follow_agent" else None
-            # The LED theme is part of the transient appearance, not a second
-            # arbitration result.  If resolving the selected skin fell back to
-            # global appearance (for example because an image asset is gone),
-            # keep the semantic LEDs global too.
-            if resolved is not None and resolved.get("effective_skin_id") is not None:
-                result = self._skin_repository().resolve_led_palette(resolved["effective_skin_id"])
-                return {**result, "selected_agent_id": selected,
-                        "fallback_reason": None if result["state"] == "configured" else result["state"]}
-            if resolved is not None and resolved.get("state") != "assigned":
-                return {"state": "global", "skin_id": None, "colors": {},
-                        "fallback_reason": resolved.get("fallback_reason", "appearance_not_applied")}
-            if selected is None:
-                return {"state": "global", "skin_id": None, "colors": {},
-                        "fallback_reason": "global_mode" if config.appearance_mode == "global" else arbitration.get("selection_reason")}
-            identity = self._provider.get().default_identity if selected == "anonymous-mcp" else self._provider.get().get(selected)
-            assignment = self._skin_view(identity) if identity is not None else {"state": "missing"}
-            if assignment["state"] != "assigned":
-                return {"state": "global", "skin_id": None, "colors": {}, "fallback_reason": "selection_skin_unavailable"}
-            result = self._skin_repository().resolve_led_palette(assignment["id"])
+            return self._effective_led_palette_from(config, arbitration, resolved)
+
+    def _effective_led_palette_from(self, config: RuntimeConfig, arbitration: dict | None, resolved: dict | None) -> dict:
+        arbitration = arbitration or self.appearance_arbitration()
+        selected = arbitration.get("selected_agent_id") if config.appearance_mode == "follow_agent" else None
+        # The LED theme follows the resolved display skin, including fallback.
+        if resolved is not None and resolved.get("effective_skin_id") is not None:
+            result = self._skin_repository().resolve_led_palette(resolved["effective_skin_id"])
             return {**result, "selected_agent_id": selected,
                     "fallback_reason": None if result["state"] == "configured" else result["state"]}
+        if resolved is not None and resolved.get("state") != "assigned":
+            return {"state": "global", "skin_id": None, "colors": {},
+                    "fallback_reason": resolved.get("fallback_reason", "appearance_not_applied")}
+        if selected is None:
+            return {"state": "global", "skin_id": None, "colors": {},
+                    "fallback_reason": "global_mode" if config.appearance_mode == "global" else arbitration.get("selection_reason")}
+        identity = self._provider.get().default_identity if selected == "anonymous-mcp" else self._provider.get().get(selected)
+        assignment = self._skin_view(identity) if identity is not None else {"state": "missing"}
+        if assignment["state"] != "assigned":
+            return {"state": "global", "skin_id": None, "colors": {}, "fallback_reason": "selection_skin_unavailable"}
+        result = self._skin_repository().resolve_led_palette(assignment["id"])
+        return {**result, "selected_agent_id": selected,
+                "fallback_reason": None if result["state"] == "configured" else result["state"]}
 
     def set_presentation_owner(self, agent_id: str) -> dict:
         with self._lock:

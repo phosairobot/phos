@@ -250,12 +250,19 @@ class EyeDisplay(ABC):
 
 
 class MemoryEyeDisplay(EyeDisplay):
-    """Headless display adapter used by tests."""
+    """Headless display adapter used by tests and configured headless runtime."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, history_limit: Optional[int] = None) -> None:
+        if history_limit is not None and (type(history_limit) is not int or history_limit <= 0):
+            raise ValueError("history_limit must be a positive integer or None")
+        self._history_limit = history_limit
         self.frames: List[EyeFrame] = []
         self.startup_frames: List[tuple[str, str]] = []
         self.admin_overlays: List[AdminOverlayState] = []
+
+    def _retain_latest(self, history: list) -> None:
+        if self._history_limit is not None and len(history) > self._history_limit:
+            del history[:-self._history_limit]
 
     def open(self, width: int, height: int, *, fullscreen: bool) -> None:
         return None
@@ -264,9 +271,11 @@ class MemoryEyeDisplay(EyeDisplay):
              preview_settings: Optional[CameraPreviewSettings] = None, *, background: Optional[BackgroundAsset] = None,
              eye_safe: Optional[EyeSafeParams] = None, state_effect: Optional[StateEffectParams] = None, effect_timestamp: float = 0.0, transient_overlay: Optional[OverlayViewState] = None) -> None:
         self.frames.append(frame)
+        self._retain_latest(self.frames)
 
     def draw_startup(self, *, state: str, message: str, image_path=None, title="PHOS", subtitle="Starting...") -> None:
         self.startup_frames.append((state, message))
+        self._retain_latest(self.startup_frames)
 
     def poll_keys(self) -> List[str]:
         return []
@@ -276,6 +285,7 @@ class MemoryEyeDisplay(EyeDisplay):
 
     def set_admin_overlay(self, overlay: AdminOverlayState) -> None:
         self.admin_overlays.append(overlay)
+        self._retain_latest(self.admin_overlays)
 
 
 class TkEyeDisplay(EyeDisplay):
@@ -291,6 +301,7 @@ class TkEyeDisplay(EyeDisplay):
         self._preview_photo = None
         self._preview_next_at = 0.0
         self._preview_failed = False
+        self._preview_rendered_logged = False
         self._preview_image_item = None
         self._preview_overlay_items = []
         self._startup_photo = None
@@ -360,6 +371,7 @@ class TkEyeDisplay(EyeDisplay):
             self._preview_photo = None
             self._preview_image_item = None
             self._preview_overlay_items = []
+            self._preview_rendered_logged = False
             if self._preview_future is not None:
                 self._preview_future.cancel()
                 self._preview_future = None
@@ -683,17 +695,10 @@ class TkEyeDisplay(EyeDisplay):
         if key in self._background_failed:
             return None
         try:
-            import cv2
-            image = cv2.imread(str(asset.path), cv2.IMREAD_COLOR)
-            if image is None:
-                raise ValueError("invalid_image")
-            source_height, source_width = image.shape[:2]
-            scale = max(width / source_width, height / source_height)
-            resized = cv2.resize(image, (round(source_width * scale), round(source_height * scale)), interpolation=cv2.INTER_AREA)
-            left, top = (resized.shape[1] - width) // 2, (resized.shape[0] - height) // 2
-            cropped = resized[top:top + height, left:left + width]
-            rgb = cv2.cvtColor(cropped, cv2.COLOR_BGR2RGB)
-            encoded = f"P6 {width} {height} 255\n".encode("ascii") + rgb.tobytes()
+            from PIL import Image, ImageOps
+            with Image.open(asset.path) as source:
+                image = ImageOps.fit(source.convert("RGB"), (width, height), method=Image.Resampling.LANCZOS)
+                encoded = f"P6 {width} {height} 255\n".encode("ascii") + image.tobytes()
             return self._tk.PhotoImage(data=encoded, format="PPM")
         except Exception:
             self._background_failed.add(key)
@@ -831,13 +836,21 @@ class TkEyeDisplay(EyeDisplay):
         if self._preview_future is not None and self._preview_future.done():
             try:
                 _width, _height, encoded = self._preview_future.result()
-                self._preview_photo = self._tk.PhotoImage(data=encoded, format="PPM")
-                self._preview_failed = False
             except Exception:
                 self._preview_photo = None
                 if not self._preview_failed:
-                    logger.exception("Could not render camera preview")
+                    logger.exception("Camera preview encoding failed")
                 self._preview_failed = True
+            else:
+                try:
+                    self._preview_photo = self._tk.PhotoImage(data=encoded, format="PPM")
+                except Exception:
+                    self._preview_photo = None
+                    if not self._preview_failed:
+                        logger.exception("Camera preview Tk image creation failed")
+                    self._preview_failed = True
+                else:
+                    self._preview_failed = False
             self._preview_future = None
         if self._preview_future is None and now >= self._preview_next_at:
             shape = getattr(preview.frame, "shape", ())
@@ -854,6 +867,11 @@ class TkEyeDisplay(EyeDisplay):
         self._canvas.create_rectangle(layout.x, layout.y, layout.x + layout.width, layout.y + layout.height,
                                       fill="#06111b", outline="#61d8e8", width=2)
         self._canvas.create_image(x, y, image=self._preview_photo, anchor="nw")
+        if not self._preview_rendered_logged:
+            logger.info("Camera preview rendered by Tk: image=%sx%s position=%s box=(%s,%s,%s,%s)",
+                        image_width, image_height, settings.position,
+                        layout.x, layout.y, layout.width, layout.height)
+            self._preview_rendered_logged = True
         shape = getattr(preview.frame, "shape", ())
         if settings.show_face_box and preview.face_box and len(shape) >= 2:
             sx, sy = image_width / shape[1], image_height / shape[0]
